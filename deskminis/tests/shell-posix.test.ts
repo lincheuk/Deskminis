@@ -6,7 +6,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PersistentShell, ShellManager } from '../src/minisd/tools/shell';
+import { makeShellTool, PersistentShell, ShellManager } from '../src/minisd/tools/shell';
 
 const shells: PersistentShell[] = [];
 afterAll(() => { for (const s of shells) void s.dispose(); });
@@ -107,6 +107,18 @@ describe.skipIf(process.platform === 'win32')('PersistentShell（真实 bash）'
       expect(r.output).toBe('id=S1 hint=[]');
     } finally {
       await shells.disposeAll();
+    }
+  });
+});
+
+describe('shell_execute 的说明按平台给', () => {
+  it('Windows 上说 PowerShell，别的平台说 bash、没有终端', () => {
+    const def = (platform: string) => makeShellTool(new ShellManager({ platform })).definition;
+    expect(def('win32').description).toContain('长驻 PowerShell');
+    expect((def('win32').parameters.command as { description: string }).description).toBe('PowerShell 命令，可多行');
+    for (const p of ['linux', 'darwin']) {
+      expect(def(p).description).toBe('在会话的长驻 bash 中执行命令。cwd 初始为会话工作区，cd 与环境变量跨命令持久。stderr 并入输出。没有终端，标准输入为空。');
+      expect((def(p).parameters.command as { description: string }).description).toBe('bash 命令，可多行');
     }
   });
 });

@@ -967,11 +967,10 @@ function tailBuffer(limit = 8192) {
   return { push(s) { text = (text + s).slice(-limit); }, get text() { return text; } };
 }
 
-/** 起引擎、等握手行。按完整行扫描，致命行先认（照 src/main/index.ts 的 startMinisdProcess）；握手之后的行照样收进末尾缓冲。
- *  cwd 缺省沿用脚本的 cwd（见 engineCwd）。 */
-function startMinisd(electronBin, entry, env, engine, cwd) {
+/** 起引擎、等握手行。按完整行扫描，致命行先认（照 src/main/index.ts 的 startMinisdProcess）；握手之后的行照样收进末尾缓冲。 */
+function startMinisd(electronBin, entry, env, engine) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(electronBin, [entry], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(electronBin, [entry], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     engine.child = child;
     let settled = false;
     const settle = (fn) => { if (!settled) { settled = true; clearTimeout(timer); fn(); } };
@@ -1430,16 +1429,6 @@ function engineStarted(child) {
 }
 
 /**
- * 引擎的 cwd。非 Windows 上桥的命名管道 \\.\pipe\deskminis-<哈希>（src/minisd/bridge/server.ts 的 bridgePipePath）是相对路径，
- * 套接字文件落在引擎的 cwd，引擎被结束后留着：沿用脚本的 cwd（应用目录）时每跑一次 --mock 就在那里留一个。
- * 以临时根为 cwd，它就随临时根一起删。Windows 上命名管道不落盘，cwd 保持原样（沿用脚本的 cwd），不改真机上的行为。
- * 按本机平台判（不是 ctx.platform）：套接字落不落盘由真实的操作系统决定。
- */
-export function engineCwd(hostPlatform, tempRoot) {
-  return hostPlatform === 'win32' ? undefined : tempRoot;
-}
-
-/**
  * 停引擎，返回它是否已经退出（没起来过、早已退出的也算退出）。shutdown 消息只在 utilityProcess 下有通道，这里用 kill()：
  * POSIX 上是 SIGTERM，没有 parentPort 的引擎按它有序关停（了结 run、结束它亲手起的进程、关库、放锁，几秒内退出）；
  * Windows 上是 TerminateProcess，当场结束。10 秒还没退就强杀，再等 5 秒。
@@ -1637,7 +1626,7 @@ export async function runSmoke({ mock, memoryVault, only, deepseekModel = DEEPSE
   if (plan.some((p) => !p.skip)) {
     try {
       const minisdEnv = buildMinisdEnv(env, { dataRoot, logDir, keyringService: vault.kind === 'keyring' ? vault.service : undefined });
-      const hs = await startMinisd(electronBin, minisdEntry, minisdEnv, ctx.engine, engineCwd(process.platform, tempRoot));
+      const hs = await startMinisd(electronBin, minisdEntry, minisdEnv, ctx.engine);
       ctx.engine.booted = true;
       ctx.client = await connectRpc(hs.port, hs.token);
       say(`引擎：pid ${ctx.engine.child.pid}，端口 ${hs.port}`);

@@ -36,6 +36,9 @@ async function writeCard(c: Parameters<typeof cards>[0], sid: string, name: stri
   return cards(c, sid)[0].params.requestId as string;
 }
 
+/** 命中危险规则的删除命令：引擎按宿主选规则，Windows 上是 PowerShell 的，别的平台是 bash 的（src/minisd/tools/bash-rules.ts）。 */
+const DELETE_CMD = process.platform === 'win32' ? 'Remove-Item x' : 'rm x';
+
 describe('先红 M1 / M2：超时不是用户拒绝；超时之后的批准不生效', () => {
   it('M1 超时：模型拿到「没有人答复」，广播与审计的 reason 是 timeout，文件没写', async () => {
     const m = await bootMinisd(cleanups, { permTimeoutMs: 300 });
@@ -229,6 +232,18 @@ describe('V1 各种原因的输出与审计 reason', () => {
     expect(auditOf(m.dataDir, 'permission.request', requestId)[0].payload.meta.toolUseId).toBe(started[0].toolUseId);
   }, 30000);
 
+  it.skipIf(process.platform === 'win32')('别的平台上按 bash 的规则判：ps aux 弹卡（PowerShell 那套里它是只读），Remove-Item 也弹卡（它不是 bash 的危险命令），卡上的风险都是 gated；没有能力桥，卡上不提桥', async () => {
+    const m = await bootMinisd(cleanups);
+    for (const command of ['ps aux', 'Remove-Item x', 'windows-clipboard get']) {
+      const sid = await newSession(m.c);
+      await promptTool(m.c, sid, 'shell_execute', { command, tool_title: '查' });
+      await waitFor('permission.request', () => cards(m.c, sid).length > 0);
+      const meta = cards(m.c, sid)[0].params.meta;
+      expect(meta.riskClass, command).toBe('gated');
+      expect(meta.bridgeTriggers, command).toBeUndefined();
+    }
+  }, 30000);
+
   it('M4 规则阻止：危险命令（ask 与 full 两档）与核心数据都不弹卡；审计各有一条 permission.denied', async () => {
     const m = await bootMinisd(cleanups);
     const run = async (name: string, input: Record<string, unknown>): Promise<{ sid: string; output: string }> => {
@@ -247,10 +262,10 @@ describe('V1 各种原因的输出与审计 reason', () => {
       expect(output).not.toContain('被用户拒绝');
       expect(output).not.toContain('可在设置-权限中调整');
     };
-    const shellAsk = await run('shell_execute', { command: 'Remove-Item x', tool_title: '删' });
+    const shellAsk = await run('shell_execute', { command: DELETE_CMD, tool_title: '删' });
     expectRuleBlocked(shellAsk.output);
     expect((await m.c.call('permission.setPreset', { preset: 'full' })).error).toBeUndefined();
-    const shellFull = await run('shell_execute', { command: 'Remove-Item x', tool_title: '删' });
+    const shellFull = await run('shell_execute', { command: DELETE_CMD, tool_title: '删' });
     expectRuleBlocked(shellFull.output);
 
     // 核心数据：full 档也照拒，不进网关
@@ -558,7 +573,7 @@ describe('V4 审计写入失败：卡片照常了结、引擎存活', () => {
     const m = await bootMinisd(cleanups);
     failAuditOn(m.dataDir, 'permission.denied');
     const sid = await newSession(m.c);
-    await promptTool(m.c, sid, 'shell_execute', { command: 'Remove-Item x', tool_title: '删' });
+    await promptTool(m.c, sid, 'shell_execute', { command: DELETE_CMD, tool_title: '删' });
     await waitFor('回合结束', () => turnEnded(m.c, sid), 10000);
     expect(toolResults(m.dataDir, sid)[0].output.startsWith(RULE_BLOCKED_HEAD)).toBe(true);
     expect(warns.some(w => w.includes('审计') && w.includes('权限拒绝'))).toBe(true);

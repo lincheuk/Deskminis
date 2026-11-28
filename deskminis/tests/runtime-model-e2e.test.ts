@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { startMinisd } from '../src/minisd/index';
 import { ModelCatalog } from '../src/minisd/providers/model-catalog';
 import { catalogFixtureF01R, jsonResponse } from './runtime-model-fixture';
+import { stableIdentity } from '../src/minisd/agent/system-prompt';
 
 let mock: Server;
 let mockPort = 0;
@@ -461,7 +462,8 @@ describe('F01R 端到端：复核确认的问题', () => {
     const ta = await turn(c, { sessionId: sa, text: '把 a.txt 改名为 b.txt' });
     expect(ta.requests[0].body.tools.length).toBeGreaterThan(0);
     const full = systemOf(ta.requests[0].body);
-    expect(full).toContain('你是 DeskMinis，一个运行在用户 Windows 电脑上的 AI Agent。你可以读写文件、执行 PowerShell 命令来帮助用户完成任务。危险操作会请求用户确认。');
+    // 身份段按宿主给：Windows 上就是原来那句（逐字核对在 system-prompt.test.ts），别的平台上说 Linux / macOS 与 bash
+    expect(full).toContain(stableIdentity(process.platform));
     expect(full).toContain('操作纪律');
     // 带工具的槽位：技能确实装上了，索引照常给
     expect(full).toContain('<available_skills>');

@@ -294,7 +294,7 @@ describe('minisd JSON-RPC', () => {
     c.close();
   });
 
-  it('permission.request 广播 meta：桥命令带 bridgeTriggers（深等于探测结果，大小写不敏感）', async () => {
+  it('permission.request 广播 meta：桥命令带 bridgeTriggers（深等于探测结果，大小写不敏感）；别的平台上没有能力桥，不带', async () => {
     const { port, authToken } = await boot();
     const c = rpcClient(port, authToken); await c.ready;
     const s = (await c.call('chat.sessions.create', {})).result;
@@ -305,7 +305,7 @@ describe('minisd JSON-RPC', () => {
     const n = c.notifications.find(x => x.method === 'permission.request')!;
     expect(n.params.meta.timeoutMs).toBe(90000);
     expect(n.params.meta.riskClass).toBe('gated');
-    expect(n.params.meta.bridgeTriggers).toEqual(['bridge-clipboard-read', 'bridge-screenshot']);
+    expect(n.params.meta.bridgeTriggers).toEqual(process.platform === 'win32' ? ['bridge-clipboard-read', 'bridge-screenshot'] : undefined);
     await c.call('permission.respond', { requestId: n.params.requestId, decision: 'deny' });
     await waitFor('回合收尾', () => c.notifications.some(x => x.params?.event?.kind === 'turnEnd'), 5000);
     c.close();

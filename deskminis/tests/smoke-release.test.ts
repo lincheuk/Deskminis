@@ -127,7 +127,6 @@ interface SmokeModule {
   chooseVault(o: { memoryVault?: boolean; platform: string; service: string; loadKeyring?: () => KeyringLike }): Vault;
   cleanup(ctx: CleanupCtx): Promise<CaseResult>;
   cleanupSignals(platform: string): NodeJS.Signals[];
-  engineCwd(hostPlatform: string, tempRoot: string): string | undefined;
   findSecretsInTree(dir: string, secrets: Array<string | undefined>, unreadable?: string[]): string[];
   mcpServerSource(expectedArgs: string[]): string;
   startMockAnthropic(o: { apiKey: string }): Promise<MockServer>;
@@ -545,13 +544,6 @@ describe('smoke-release：清理与选凭据库（Windows 真跑时唯一要删�
     expect(r.detail).not.toContain('引擎已停');
     expect([...fake.store.keys()]).toEqual(['DeskMinis\u0000provider:REAL']);
     expect(existsSync(root)).toBe(false);
-  });
-
-  it('engineCwd：非 Windows 上引擎以临时根为 cwd（管道套接字随临时根删掉），Windows 上沿用脚本的 cwd、真机行为不变（W3-smokec）', async () => {
-    const m = await load();
-    expect(m.engineCwd('linux', '/tmp/dm-smoke-x')).toBe('/tmp/dm-smoke-x');
-    expect(m.engineCwd('darwin', '/tmp/dm-smoke-x')).toBe('/tmp/dm-smoke-x');
-    expect(m.engineCwd('win32', 'C:\\Temp\\dm-smoke-x')).toBeUndefined();
   });
 
   it('cleanup：引擎进程没拿到 pid（spawn 运行期报 EACCES 一类错，Node 只发 error 与 close、不发 exit）时按没起来处理：不取进程表、不空等，不报「停不下来」（W3-smokec）', async () => {
@@ -1544,8 +1536,8 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     const root = tempRootOf(r.out);
     expect(root, '脚本要说明临时目录在哪').toBeTruthy();
     expect(existsSync(root!), `临时目录没删：${root}`).toBe(false);
-    // W3-smokec：非 Windows 上桥的命名管道 \\.\pipe\deskminis-<哈希> 是相对路径，套接字文件落在引擎的 cwd。
-    // 引擎以临时根为 cwd 起，它就随临时根一起删；以前落在脚本的 cwd（应用目录），每跑一次留一个
+    // W3-smokec：桥的命名管道 \\.\pipe\deskminis-<哈希> 在 POSIX 上是相对路径，套接字文件会落在引擎的 cwd（这里沿用脚本的 cwd，
+    // 即应用目录）。非 Windows 上引擎不起桥，应用目录里不该有它
     if (process.platform !== 'win32') {
       const pipe = bridgePipePath(join(root!, 'data'));
       expect(existsSync(join(appRoot, pipe)), `应用目录里留下了引擎的管道套接字 ${pipe}`).toBe(false);

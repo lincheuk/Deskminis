@@ -39,7 +39,8 @@ import { PsParser } from './tools/ps-parse';
 import { analyzeShellCommand } from './tools/shell-analysis';
 import { powershellPath } from './proc/win-exec';
 import { childEnv } from './proc/child-env';
-import { PermissionGatewayImpl, classifyShellCommand } from './tools/permissions';
+import { PermissionGatewayImpl } from './tools/permissions';
+import { shellRulesFor } from './tools/bash-rules';
 import { PermissionBroker, responderOf, type SystemSettle } from './tools/permission-broker';
 import { buildPreviewMessages, runAgentLoop, shapeMessagesForSlot, type ProviderSlot, type SystemPromptCtx } from './agent/loop';
 import { computeSlotBudget, joinSystemPrompt, orderToolDefinitions, prunesBeforeSend } from './agent/request-budget';
@@ -70,7 +71,7 @@ import { makeWebSearchTool } from './tools/web-search';
 import { ContextPolicy, FALLBACK_WINDOW } from './agent/context-policy';
 import { OffloadEngine } from './agent/offload';
 import { CompactEngine } from './agent/compact';
-import { createStableCache, STABLE_IDENTITY_NO_TOOLS } from './agent/system-prompt';
+import { createStableCache, stableIdentityNoTools } from './agent/system-prompt';
 import { buildDisciplineBlock } from './agent/model-discipline';
 import { buildTitleRequest, cleanTitle } from './agent/auto-title';
 import { createDiagnosticsMethods } from './diagnostics';
@@ -480,6 +481,14 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   // 广播给所有连接是安全的——RpcServer 现在要求 per-run token，能连上的只可能是本应用自己的窗口。
   // 网关的兜底时限与 broker 的时限用同一个值；即使不同，两个定时器谁先到都落到 broker 的同一个了结函数（F13）
   const permTimeoutMs = opts?.permTimeoutMs ?? PERM_TIMEOUT_MS;
+  // 引擎跑在哪个平台上（测试可经 opts.proc 注入）。Windows 上命令由 PowerShell 执行、有能力桥与命令隔离；
+  // 别的平台上命令由 bash 执行（tools/shell.ts），权限按 bash 的规则判，提示文字跟着换，能力桥不起
+  // opts.proc 只取这一次，下面的 procOpts 也从它来
+  const procIn = opts?.proc;
+  const hostPlatform = procIn?.platform ?? process.platform;
+  const shellRules = shellRulesFor(hostPlatform);
+  // 命令会用到哪些能力桥：只有 Windows 上起桥，别的平台上一个也没有，权限卡不提、批准时也不顺带授权
+  const bridgeTriggersOf = (detail: string) => hostPlatform === 'win32' ? detectBridgeTriggers(detail) : [];
   let rpc: RpcServer;
   // F13：卡片的登记与了结收进 PermissionBroker——一张卡只了结一次，第一终态获胜；
   // 超时、答复、取消、失效四条路共用一个了结函数，广播与审计各自兜住（W2b-7 的超时审计保护搬到了那里并推广到每条路径）。
@@ -496,8 +505,8 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
     // 决策 4b：广播附 meta（风险分级 / 桥触发探测——仅 shell kind，bridgeTriggers 探测非空时才带）
     describe: req => {
       if (req.kind !== 'shell') return {};
-      const t = detectBridgeTriggers(req.detail);
-      return { riskClass: req.shellClass ?? classifyShellCommand(req.detail), ...(t.length > 0 ? { bridgeTriggers: t } : {}) };
+      const t = bridgeTriggersOf(req.detail);
+      return { riskClass: req.shellClass ?? shellRules.classify(req.detail), ...(t.length > 0 ? { bridgeTriggers: t } : {}) };
     },
     onApproved: (e, decision) => {
       // 决策 4c 桥双段授权合并：shell 卡批准时，对探测到的每个桥 kind 同步授权（会话级/一次性计数）。
@@ -525,6 +534,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
     ? new PsParser({ exe: powershellPath(process.env), env: childEnv(process.env) })
     : undefined;
   const gateway = new PermissionGatewayImpl(permBroker.ask, undefined, permTimeoutMs, undefined, {
+    shellRules,
     // 不弹卡的拒绝（规则拦截、核心数据、MCP 停用、无人答复抑制）与「批准之后没执行」记一条审计，不广播
     onDenied: (req, d, o) => {
       const { preview: _p, ...reqNoPreview } = req;
@@ -544,7 +554,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
     // 不收回的话，卡片在审计里是「已失效」，它带出的桥授权却照样被后面的桥调用消费
     onRevoked: (req, a) => {
       if (req.kind !== 'shell') return;
-      const kinds = detectBridgeTriggers(req.detail);
+      const kinds = bridgeTriggersOf(req.detail);
       for (const k of kinds) {
         if (a.via === 'user-session') gateway.revokeBridgeSession(req.sessionId, k);
         else gateway.revokeBridgeOnce(req.sessionId, k);
@@ -573,7 +583,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   const savedPreset = settings.get(PERMISSION_PRESET_KEY);
   if (savedPreset === 'ask' || savedPreset === 'session' || savedPreset === 'plan' || savedPreset === 'full') gateway.applyPreset(savedPreset);
 
-  // windows-* 桥：命名管道服务。占管（同数据根双实例）等失败只降级，不拖垮 minisd（架构决策 8）。
+  // windows-* 桥：命名管道服务，只在 Windows 上起。占管（同数据根双实例）等失败只降级，不拖垮 minisd（架构决策 8）。
   // 装配位置说明：放在 shells/tools 之前（gateway 之后）而非 skills 装配段之后，是为了让下方
   // makeShellTool 的 envFor 闭包能引用 bridgePipe/bridgeCli 而不触发 TS2448（block-scoped used before declaration）。
   // envFor 是延迟执行（shell_execute 调用时才求值），运行时无 TDZ 问题；此位置符合计划指令 5 的备选。
@@ -582,35 +592,40 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   const pipePath = bridgePipePath(root);
   let bridge: BridgeServer | undefined;
   let bridgePipe: string | undefined;
-  try {
-    // sandboxed 是延迟执行的闭包，引用后面才声明的 shells
-    bridge = new BridgeServer(makeBridgeDispatcher({ permissions: gateway, paths, sandboxed: () => shells.sandboxed }));
-    await bridge.listen(pipePath);
-    bridgePipe = pipePath;
-  } catch (e) {
-    console.warn('windows-* 桥服务监听失败，桥命令本次运行不可用:', e);
-    bridge = undefined;
+  // 别的平台上不起：桥的各个工具都是调 Windows 的东西（bridge/handlers.ts），管道名在那里也只是当前目录下的一个套接字文件
+  if (hostPlatform === 'win32') {
+    try {
+      // sandboxed 是延迟执行的闭包，引用后面才声明的 shells
+      bridge = new BridgeServer(makeBridgeDispatcher({ permissions: gateway, paths, sandboxed: () => shells.sandboxed }));
+      await bridge.listen(pipePath);
+      bridgePipe = pipePath;
+    } catch (e) {
+      console.warn('windows-* 桥服务监听失败，桥命令本次运行不可用:', e);
+      bridge = undefined;
+    }
   }
+  /** 注入会话 shell 与终端的环境变量：会话 id，Windows 上再加桥的三件套。 */
+  const sessionEnv = (sessionId: string): Record<string, string> => hostPlatform === 'win32'
+    ? makeBridgeEnv(sessionId, bridgePipe, bridgeCli, bridgeNode)
+    : { MINIS_CHAT_SESSION_ID: sessionId };
 
   // F09 进程树托管：本引擎实例唯一，终端、shell、MCP 与 MCP 试连共用。每棵树的根自己建不许脱离的作业并把自己放进去，
   // 引擎一停（崩溃、被强杀、关停超时）整棵树由系统结束；建不起来就按原来的方式启动与回收，状态如实（proc/owned.ts）。
   // DESKMINIS_PROC_OWNERSHIP=off / 0 / false 是总开关：本次运行不托管。
   const ownOff = /^(off|0|false)$/i.test(process.env.DESKMINIS_PROC_OWNERSHIP ?? '');
   const procSupervisor = new ProcSupervisor(ownOff ? { disabled: 'disabled-by-env' } : undefined);
-  const procOpts: ProcOpts = { ...opts?.proc, supervisor: procSupervisor };
+  const procOpts: ProcOpts = { ...procIn, supervisor: procSupervisor };
 
-  // 终端面板：交互式 powershell 独立实例（env 注入 MINIS_* 桥环境变量，#8 决策落地：用户可在终端手动调桥命令）
-  const terminals = new TerminalManager(paths, (sessionId, data) => rpc.broadcast('terminal.output', { sessionId, data }),
-    sessionId => makeBridgeEnv(sessionId, bridgePipe, bridgeCli, bridgeNode), procOpts);
+  // 终端面板：交互式 shell 独立实例（env 注入 MINIS_* 桥环境变量，#8 决策落地：用户可在终端手动调桥命令）
+  const terminals = new TerminalManager(paths, (sessionId, data) => rpc.broadcast('terminal.output', { sessionId, data }), sessionEnv, procOpts);
   const filesSvc = new FilesService(paths);
 
   // 执行隔离第 3 步：低完整性沙箱（proc/sandbox.ts）。开关在设置「权限」页（第 4 步起默认开，重启后生效），开发者可用 DESKMINIS_SANDBOX=1 / 0 强制。
   // 开了就给数据根打「Low 进程不许读写」的标签、给 agent 根打 Low 标签；标签打完之前 shell 不起驱动。
   // 数据根所在的盘不支持标签（FAT、exFAT、网络盘）时开不了：Low 进程照样能读写那里，沙箱就没有意义，shell 照原级别跑。
   // 别的标签没打上照样降级：Low 进程本来就写不了没有标签的数据根，只是还读得到，日志里说清楚
-  const sandboxPlatform = procOpts.platform ?? process.platform;
   const sandboxSetting = settings.get(SANDBOX_SETTING_KEY);
-  const sandboxWanted = sandboxDecision({ env: process.env, platform: sandboxPlatform, root, agentRoot: paths.agentRoot, setting: sandboxSetting });
+  const sandboxWanted = sandboxDecision({ env: process.env, platform: hostPlatform, root, agentRoot: paths.agentRoot, setting: sandboxSetting });
   /** 给 sandbox.status 用：这次启动时沙箱的实际状态。 */
   let sandboxState: { state: 'off' | 'starting' | 'on' | 'unavailable'; reason?: string } = sandboxWanted.enabled
     ? { state: 'starting' } : { state: 'off', reason: sandboxWanted.reason };
@@ -623,7 +638,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   const sensitiveBases = { home: process.env.USERPROFILE, appData: process.env.APPDATA };
   const sensitiveListing = () => listSensitive(parseSensitivePrefs(settings.get(SANDBOX_SENSITIVE_KEY)), sensitiveBases, labelScope, existsSync);
   const labelQueue = new LabelQueue();
-  const sensitiveLabels = sandboxPlatform === 'win32' && paths.agentSeparate ? new SensitiveLabels({
+  const sensitiveLabels = hostPlatform === 'win32' && paths.agentSeparate ? new SensitiveLabels({
     apply: jobs => applyLabels(jobs, procOpts, 600_000),
     tracked: {
       load: () => { try { const v: unknown = JSON.parse(settings.get(SANDBOX_PROTECTED_KEY) ?? '[]'); return Array.isArray(v) ? v as ProtectedEntry[] : []; } catch { return []; } },
@@ -645,7 +660,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
     } finally { sensitiveBusy--; }
   };
   // agent 根以外的工作区：沙箱里用到时打 Low 标签，没人用了还原（proc/sandbox-workspace.ts）。沙箱没开时也建，启动时把以前打的还原掉
-  const workspaceLabels = sandboxPlatform === 'win32' && paths.agentSeparate ? new WorkspaceLabels({
+  const workspaceLabels = hostPlatform === 'win32' && paths.agentSeparate ? new WorkspaceLabels({
     ...labelScope,
     sensitive: () => wantedSensitive(sensitiveListing(), true),
     queue: labelQueue,
@@ -701,7 +716,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   // U4 Office 文档：读走结构化文本、写从结构化 JSON 产出（权限门与 file_* 同一道）
   tools.register(officeReadTool); tools.register(officeWriteTool);
   tools.register(fileListTool); tools.register(fileGlobTool); tools.register(fileGrepTool);
-  tools.register(makeShellTool(shells, ctx => makeBridgeEnv(ctx.sessionId, bridgePipe, bridgeCli, bridgeNode)));
+  tools.register(makeShellTool(shells, ctx => sessionEnv(ctx.sessionId)));
   tools.register(memoryWriteTool); tools.register(memoryGetTool);
   tools.register(makeWebFetchTool());
   // web_search 照常注册（未配置时调用返回引导文案），密钥经 resolve() 闭包内部消费、不外流
@@ -715,7 +730,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   const memoryStore = new MemoryStore(paths.globalDir('memory'));
   const memoryInjector = new MemoryInjector(memoryStore);
   // M4 Task 2：stable 段缓存（按 sessionId+modelId+bridgeGranted 三元组，内存态）
-  const stableCache = createStableCache();
+  const stableCache = createStableCache(hostPlatform);
   const contextPolicy = new ContextPolicy(catalog);
   const offloadEngine = new OffloadEngine(paths);
   const compactEngine = new CompactEngine(chat);
@@ -856,7 +871,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       const disciplineBlock = buildDisciplineBlock(ctx.modelId, promptConfig.discipline ?? {});
       const stable = sendTools
         ? stableCache.get(ctx.sessionId, { bridgeGranted, modelId: ctx.modelId, config: promptConfig, disciplineBlock })
-        : STABLE_IDENTITY_NO_TOOLS;
+        : stableIdentityNoTools(hostPlatform);
       const skillsBlock = sendTools ? buildSkillsBlock(skillStore.listEnabledForSession(ctx.sessionId), skillsRoot, skillStore.nowEpoch()) : '';
       // J1：助手规则块置 stable 后、技能块前（设计稿 §4）；每轮实时读表——会话中改助手规则下一轮生效。
       // 助手规则与下面的记忆注入是用户内容，不是工具指令：不带工具时照旧带上
@@ -1020,7 +1035,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   const sandboxStatus = () => {
     const forced = process.env.DESKMINIS_SANDBOX === '1' || process.env.DESKMINIS_SANDBOX === '0' ? process.env.DESKMINIS_SANDBOX === '1' : undefined;
     const setting = settings.get(SANDBOX_SETTING_KEY) !== '0';
-    const wantedNow = sandboxDecision({ env: process.env, platform: sandboxPlatform, root, agentRoot: paths.agentRoot, setting: setting ? '1' : '0' }).enabled;
+    const wantedNow = sandboxDecision({ env: process.env, platform: hostPlatform, root, agentRoot: paths.agentRoot, setting: setting ? '1' : '0' }).enabled;
     return { setting, forced, ...sandboxState, restartNeeded: wantedNow !== sandboxWanted.enabled, ...(sensitiveLabels ? { sensitive: sensitiveView() } : {}) };
   };
   /** 设置页上「沙箱不许读的位置」：每项每个路径现在的情况。 */
@@ -2133,7 +2148,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   // M4 Task 4：diagnostics.dryRun RPC 方法（authMode=local，仅本机渲染进程/CLI 可调）
   // 注册时统一拒 pairing，方法体内另拒 remote（保持原有两层检查与报错）。
   const diagnosticsMethods = createDiagnosticsMethods({
-    providers, vault, catalog, skillStore, pairingService, skillsRoot,
+    providers, vault, catalog, skillStore, pairingService, skillsRoot, platform: hostPlatform,
     config: providers.getPromptConfig(),
     // M6 R2 决策点 2-6 补充：dry-run 诊断项暴露本端同步暂停状态（懒读取，反映调用时状态）
     syncPaused: () => settings.getBool(SYNC_PAUSE_KEY, false),

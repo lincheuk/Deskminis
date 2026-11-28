@@ -51,9 +51,7 @@ function makeConn(mode: AuthMode): RpcConnection {
 }
 
 describe('diagnostics.dryRun', () => {
-  // POSIX 待移植：非 Windows 上没有 Windows 能力桥，「桥 node」这一项现在照样报 warning，把 overall 拉成 warning。
-  // 等能力桥在别的平台上隐藏之后去掉这个平台条件。
-  it.runIf(WIN)('默认 provider 存在且有 key → ready', async () => {
+  it('默认 provider 存在且有 key → ready', async () => {
     const { port, authToken } = await boot();
     const c = rpcClient(port, authToken); await c.ready;
     await createDefaultProvider(c);
@@ -118,11 +116,18 @@ describe('diagnostics.dryRun', () => {
     c.close();
   });
 
-  it('桥 node 解析 → ready 或 warning（无 node 则 warning）', async () => {
+  it('桥 node 解析：Windows 上 ready 或 warning（无 node 则 warning）；别的平台上没有能力桥，不查，提示预览里也没有桥段落', async () => {
     const { port, authToken } = await boot();
     const c = rpcClient(port, authToken); await c.ready;
     const r = (await c.call('diagnostics.dryRun', {})).result;
-    expect(['ready', 'warning']).toContain(r.checks.bridgeNode.status);
+    if (WIN) {
+      expect(['ready', 'warning']).toContain(r.checks.bridgeNode.status);
+      expect(r.promptPreview).toContain('MINIS_BRIDGE_CLI');
+    } else {
+      expect(r.checks.bridgeNode).toEqual({ status: 'ready', detail: '这台电脑不是 Windows，没有 Windows 能力桥' });
+      expect(r.promptPreview).not.toContain('MINIS_BRIDGE');
+      expect(r.promptPreview).toContain('执行 bash 命令');
+    }
     c.close();
   });
 
@@ -185,6 +190,7 @@ describe('diagnostics.dryRun', () => {
       skillStore: { list: () => [], listEnabledForSession: () => [], nowEpoch: () => 0 },
       pairingService: { listWithAddress: () => [], myFingerprint: 'abc' },
       skillsRoot: '/tmp',
+      platform: 'win32',
       config: {},
     } as unknown as DryRunDeps;
     const methods = createDiagnosticsMethods(minimalDeps);

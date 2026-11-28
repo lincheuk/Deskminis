@@ -36,7 +36,10 @@ const read = (rel: string) => stripComments(readFileSync(join(__dirname, '..', r
 const main = read('src/main/index.ts');
 const engines: CapturedEngine[] = [];
 const savedFake = process.env.DESKMINIS_FAKE_PROVIDER;
-const CLOSE = ['sync.stop', 'broker.settleWhere', 'terminals.disposeAll', 'shells.disposeAll', 'mcp.disposeAll', 'bridge.close', 'rpc.close', 'inputQueue.close', 'ledger.close', 'procLedger.close', 'db.close', 'lock.release'];
+// 能力桥只在 Windows 上起（src/minisd/index.ts），别的平台上关停没有「关桥」这一步
+const WIN = process.platform === 'win32';
+const BRIDGE_CLOSE = WIN ? ['bridge.close'] : [];
+const CLOSE = ['sync.stop', 'broker.settleWhere', 'terminals.disposeAll', 'shells.disposeAll', 'mcp.disposeAll', ...BRIDGE_CLOSE, 'rpc.close', 'inputQueue.close', 'ledger.close', 'procLedger.close', 'db.close', 'lock.release'];
 afterEach(async () => {
   for (const e of engines.splice(0).reverse()) {
     try { await e.close(); } catch { /* 变异失败后的收尾尽力 */ }
@@ -309,7 +312,7 @@ describe('minisd：shutdown 的每一步各自兜住，关库放锁在 finally',
 
   it('同步的步骤都包在 shutdownStep(…) 里：一步抛错只记一笔，后面的 abort、销毁子进程照做', async () => {
     // 每个同步或异步步骤抛错，其余步骤仍各走一次；错误后资源确实收尾。
-    for (const failure of ['sync.stop', 'broker.settleWhere', 'bridge.close', 'rpc.close']) {
+    for (const failure of ['sync.stop', 'broker.settleWhere', ...BRIDGE_CLOSE, 'rpc.close']) {
       vi.restoreAllMocks();
       const w = await watchCurrentEngine();
       const e = await engine();

@@ -75,9 +75,11 @@ describe('F09 源码守卫（W1–W5、W8）', () => {
       ['pkill', /\bpkill\b/i],
     ];
     const hits: string[] = [];
+    // bash 的危险命令规则（tools/bash-rules.ts）列着 pkill、killall：是规则文本、不是调用
+    const ruleText = (file: string, what: string) => file === 'src/minisd/tools/bash-rules.ts' && (what === 'killall' || what === 'pkill');
     for (const file of [...SRC, ...SCRIPTS, ...PROC_TESTS]) {
       const text = code(file);
-      for (const [what, re] of banned) if (re.test(text)) hits.push(`${file}: ${what}`);
+      for (const [what, re] of banned) if (re.test(text) && !ruleText(file, what)) hits.push(`${file}: ${what}`);
     }
     expect(hits).toEqual([]);
     // 作为 spawn 实参的 taskkill.exe：产品里只在 proc/win-exec.ts，实参是 /pid <根> /T /F。

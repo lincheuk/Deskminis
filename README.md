@@ -56,6 +56,9 @@ Windows 桌面端的通用 Agent 应用。让模型在你自己的机器上读�
   经 `cmd /c`、`powershell -Command` / `-EncodedCommand` 转一手的认得出。认不出的写法——脚本文件里的操作、运行时拼出来的命令名、
   cmd 的 `%变量%` 和 `if … 命令`、经别的程序转一手的（`sudo`、`Invoke-Expression` 的字符串、`Start-Process -ArgumentList` 里的 shell）、
   规则表里没有的破坏性写法——前两档照常弹卡，完全访问下直接执行（开着命令隔离时是在沙箱里执行）。
+- **别的平台**（Linux 上无界面运行，还在开发）：命令由 bash 执行，危险命令与只读命令按 bash 的写法认
+  （rm、find -delete、mkfs、dd、shutdown、systemctl stop、chown、kill、alias、函数定义这类直接拒绝；`sudo rm`、`xargs rm`、`sh -c 'rm …'` 这类常见的包一层写法也认得出；
+  引号与 heredoc 里的字不算命令，`git commit -m "fix(kill): …"` 照常能用），规则在 `src/minisd/tools/bash-rules.ts`。这些平台上还没有命令隔离，也没有能力桥。
 - **shell 命令**：免询问的只剩只读的本地命令——dir、Get-Content、rg、`git log` 这类，含 `git log | select-object -first 20`
   这类受限只读管道和用 `;` 串起来的几条只读命令；参数和当前目录都要落在工作区里（`type C:\Windows\win.ini`、`cd` 到工作区外之后的 `dir` 要问）。
   只读命令一旦点到远程共享路径（`\\主机\共享`、`//主机/共享`）、读 `env:` 或 `$env:` 环境变量、
@@ -135,7 +138,7 @@ Python 3、Visual Studio 2022 / Build Tools 的「使用 C++ 的桌面开发」�
 ```bash
 cd deskminis && npm ci
 npm run dev              # 开发模式（自动起 minisd 与渲染进程）
-npm test                 # 应全绿；Linux 上 PowerShell、终端、桥这类 Windows 专属用例会跳过
+npm test                 # 应全绿；Linux 上要真 PowerShell、能力桥、命令隔离这类 Windows 专属用例会跳过
 npm run typecheck
 npm run dist             # 出安装包到 deskminis/dist/
 npm run verify:release   # 核对 dist/ 里要上传的四件（latest.yml、安装包、blockmap、便携版）与随包文件

@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeAll } from 'vitest';
 import net from 'node:net';
 import WebSocket from 'ws';
-import { mkdtempSync } from 'node:fs';
+import { existsSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startMinisd, SYSTEM_PROMPT } from '../src/minisd/index';
@@ -10,6 +10,8 @@ import { pipeRequest } from './bridge-util';
 
 /** 下面标了 HAS_PS 的用例要起真的 powershell.exe，非 Windows 上跳过。 */
 const HAS_PS = process.platform === 'win32';
+/** 能力桥只在 Windows 上起（src/minisd/index.ts）。 */
+const WIN = process.platform === 'win32';
 
 beforeAll(() => {
   process.env.DESKMINIS_TEST = '1';
@@ -87,7 +89,13 @@ describe('minisd 桥装配', () => {
     c.close();
   }, 30000);
 
-  it('同数据根管道被占：minisd 正常启动，bridgePipe 为 undefined（降级不拖垮）', async () => {
+  it.skipIf(WIN)('别的平台上不起桥：bridgePipe 为 undefined，当前目录里也不留管道名的套接字文件', async () => {
+    const { bridgePipe, dataDir } = await boot();
+    expect(bridgePipe).toBeUndefined();
+    expect(existsSync(join(process.cwd(), bridgePipePath(dataDir)))).toBe(false);
+  });
+
+  it.runIf(WIN)('同数据根管道被占：minisd 正常启动，bridgePipe 为 undefined（降级不拖垮）', async () => {
     const dataDir = mkdtempSync(join(tmpdir(), 'dm-minisd-occ-'));
     const blocker = net.createServer();
     await new Promise<void>(res => blocker.listen(bridgePipePath(dataDir), res));

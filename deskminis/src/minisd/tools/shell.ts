@@ -9,7 +9,7 @@ import type { OwnedTree, ProcSupervisor, ProcTreeMeta } from '../proc/owned';
 import type { ProcStopCause } from '../../shared/proc';
 import { cancelCauseOf } from '../../shared/permission';
 import { ShellOutput, SHELL_OUTPUT_LIMIT } from './shell-output';
-import { isReadonlyCommand } from './permissions';
+import { shellRulesFor } from './bash-rules';
 import { LOWER_HOOK_PS, SANDBOX_LOWER_PS, SANDBOX_NATIVE_PS, SANDBOX_REFUSED_EXIT, SANDBOX_REFUSED_TEXT, overrideEnv, type ShellSandbox } from '../proc/sandbox';
 
 const MAX_OUTPUT = SHELL_OUTPUT_LIMIT;
@@ -336,8 +336,11 @@ export class ShellManager {
   /** 已经给模型说过的工作区说明（会话 + 目录）：每个只说一次。 */
   private notesShown = new Set<string>();
 
+  /** 会话 shell 跑在哪个平台上：Windows 上是 PowerShell，别的平台是 bash。 */
+  get platform(): string { return this.procOpts.platform ?? process.platform; }
+
   /** 开了命令隔离吗（且在 Windows 上，且没有落定为开不了）。 */
-  get sandboxed(): boolean { return this.sandbox !== undefined && !this.unavailable && (this.procOpts.platform ?? process.platform) === 'win32'; }
+  get sandboxed(): boolean { return this.sandbox !== undefined && !this.unavailable && this.platform === 'win32'; }
 
   /** 执行隔离第 3 步：沙箱里的命令要在 dir 里跑之前调用（给 agent 根以外的工作区打 Low 标签）。
    *  返回要附在这条命令输出前面的说明：同一会话同一目录只返回一次。没开沙箱时什么也不做。 */
@@ -411,12 +414,16 @@ export class ShellManager {
 /** envFor：按 ToolContext 产出会话级环境变量（M2e 注入 MINIS_CHAT_SESSION_ID/桥三件套）。
  *  注意只在会话 shell 首次创建时生效；envFor 每次调用都求值、由 getShell 决定是否使用。 */
 export function makeShellTool(manager: ShellManager, envFor?: (ctx: ToolContext) => Record<string, string>): ToolExecutor {
+  const win = manager.platform === 'win32';
+  const rules = shellRulesFor(manager.platform);
   return {
     definition: {
       name: 'shell_execute',
-      description: '在会话的长驻 PowerShell 中执行命令。cwd 初始为会话工作区，cd 与环境变量跨命令持久。stderr 并入输出。',
+      description: win
+        ? '在会话的长驻 PowerShell 中执行命令。cwd 初始为会话工作区，cd 与环境变量跨命令持久。stderr 并入输出。'
+        : '在会话的长驻 bash 中执行命令。cwd 初始为会话工作区，cd 与环境变量跨命令持久。stderr 并入输出。没有终端，标准输入为空。',
       parameters: {
-        command: { type: 'string', description: 'PowerShell 命令，可多行' },
+        command: { type: 'string', description: win ? 'PowerShell 命令，可多行' : 'bash 命令，可多行' },
         timeout_seconds: { type: 'integer', description: '超时秒数，范围 1–3600，默认 120；超出范围按边界执行，非有限数字按默认值执行' },
         sandbox: { type: 'boolean', description: '只在开了命令隔离时有意义。命令隔离下 shell 跑在低权限沙箱里：读写不了 DeskMinis 的数据，写不了工作区和临时目录以外的地方。确实要在沙箱外做的事（装系统软件、改用户配置）传 false，每次都要用户确认；没开命令隔离时忽略' },
         tool_title: { type: 'string', description: '这次调用的 5-10 字中文摘要，用于 UI 卡片' },
@@ -472,7 +479,7 @@ export function makeShellTool(manager: ShellManager, envFor?: (ctx: ToolContext)
         // 执行隔离第 3 步：沙箱里第一次在这个工作区跑命令前给它打 Low 标签；打不了的，在输出前面说一句
         const note = outside ? undefined : await manager.prepareWorkspace(ctx.sessionId, cwd);
         if (ctx.signal?.aborted) return { output: '[已取消]', success: false };
-        const r = await manager.run(ctx.sessionId, cwd, command, timeoutMs, envFor?.(ctx), { keepsLocation: isReadonlyCommand(command), ...(outside ? { outside } : {}) });
+        const r = await manager.run(ctx.sessionId, cwd, command, timeoutMs, envFor?.(ctx), { keepsLocation: rules.isReadonly(command), ...(outside ? { outside } : {}) });
         let output = note === undefined ? r.output : `${note}\n${r.output}`;
         if (output.length > MAX_OUTPUT) output = output.slice(0, MAX_OUTPUT) + `\n[输出超过 100KB 被截断]`;
         return { output: `${timeoutNote}${output}\n[exit=${r.exitCode}, ${r.durationMs}ms]`, success: r.exitCode === 0 };
