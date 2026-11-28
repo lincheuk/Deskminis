@@ -128,14 +128,21 @@ describe('钥匙文件（DESKMINIS_VAULT_KEY_FILE，无界面运行）', () => {
     expect(b.get('provider:p1')).toBe('sk-headless-secret-123');
   });
 
-  it('已有的文件不是一把钥匙：不覆盖它，写入报错并点出这个变量', () => {
-    const root = mk(); const keyPath = join(mk(), 'notes.txt');
-    writeFileSync(keyPath, '这不是钥匙\n');
-    const q = quiet();
-    const v = new SecretFileVault(root, new KeyFile(keyPath), q.warn, false);
-    expect(() => v.set('provider:p1', 'sk-x')).toThrow(/不覆盖[\s\S]*DESKMINIS_VAULT_KEY_FILE/);
-    expect(readFileSync(keyPath, 'utf8')).toBe('这不是钥匙\n');
-    expect(existsSync(join(root, SECRET_FILE_NAME))).toBe(false);
+  it('变量指到一个不是钥匙的文件（或目录）：读写都报错并点出这个变量，那个文件不覆盖，数据根里已有的密钥文件也不搁置；改回来照样解得开', () => {
+    const root = mk(); const dir = mk();
+    const good = join(dir, 'vault.key'); const notes = join(dir, 'notes.txt');
+    new SecretFileVault(root, new KeyFile(good), quiet().warn, false).set('provider:p1', 'sk-keep');
+    writeFileSync(notes, '这不是钥匙\n');
+    for (const wrong of [notes, dir]) {
+      const q = quiet();
+      const v = new SecretFileVault(root, new KeyFile(wrong), q.warn, false);
+      expect(() => v.get('provider:p1')).toThrow(wrong === notes ? /不覆盖[\s\S]*DESKMINIS_VAULT_KEY_FILE/ : /EISDIR/);
+      expect(() => v.set('provider:p2', 'sk-x')).toThrow();
+      expect(q.warns).toEqual([]);
+    }
+    expect(readFileSync(notes, 'utf8')).toBe('这不是钥匙\n');
+    expect(readdirSync(root).filter(f => f.startsWith(SECRET_FILE_NAME))).toEqual([SECRET_FILE_NAME]);
+    expect(new SecretFileVault(root, new KeyFile(good), quiet().warn, false).get('provider:p1')).toBe('sk-keep');
   });
 
   it('只认密钥文件的钥匙这一项：别的键既不从这里读，也不往这里写', () => {

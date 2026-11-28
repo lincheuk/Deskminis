@@ -424,7 +424,8 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   // W1a-9：keyring 服务名由主进程经 DESKMINIS_KEYRING_SERVICE 下发（dev 为 DeskMinis-dev），缺省仍是正式版的 DeskMinis。
   // 执行隔离第 3 步（二）：生产的密钥改存数据根里的加密文件 secrets.vault，钥匙留在凭据管理器（低完整性进程读得到凭据管理器，
   // 读不到打了标签的数据根）。老版本逐项存在凭据管理器里的，用到时和下面的启动迁移里搬过去（store/secret-file-vault.ts）
-  // 启动方给了钥匙文件（DESKMINIS_VAULT_KEY_FILE，无界面运行用）时钥匙就在那里，不碰凭据管理器：那里没有这个数据根的老密钥要搬，删也不该删。
+  // 启动方给了钥匙文件（DESKMINIS_VAULT_KEY_FILE，只给无界面运行，桌面版主进程不传它）时钥匙就在那里，不碰凭据管理器：
+  // 不从那里搬老密钥，也不删那里的东西。所以一个数据根从凭据管理器换到钥匙文件不会迁移，原来的密钥文件解不开、被搁置。
   const keyFile = process.env.DESKMINIS_E2E || process.env.DESKMINIS_TEST ? undefined : process.env.DESKMINIS_VAULT_KEY_FILE || undefined;
   const keyring = process.env.DESKMINIS_E2E || process.env.DESKMINIS_TEST || keyFile ? undefined : new KeyringVault(keyringServiceFromEnv(process.env));
   const vault: SecretVault = process.env.DESKMINIS_E2E

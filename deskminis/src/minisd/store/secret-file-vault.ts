@@ -87,8 +87,10 @@ export class SecretFileVault implements SecretVault {
     if (this.cache) return this.cache;
     let map = new Map<string, string>();
     if (existsSync(this.file)) {
+      // 放钥匙的地方本身出错（钥匙文件指错了、读不了）就让启动报错，不搁置密钥文件：改对之后还解得开。
+      // 凭据管理器那边从不抛（KeyringVault.get 吞掉错误），照旧走下面「没有钥匙就搁置」
+      const key = this.keyFor(false);
       try {
-        const key = this.keyFor(false);
         if (!key) throw new Error('凭据管理器里没有钥匙');
         map = this.readFile(key);
       } catch (e) {
@@ -173,7 +175,8 @@ export function isHomeDataRoot(root: string, service: string, env: Readonly<Reco
 
 /**
  * 钥匙放在启动方指定的文件里（DESKMINIS_VAULT_KEY_FILE），给 SecretFileVault 当 keystore：只认 KEY_ACCOUNT 这一项。
- * 文件不存在时第一次用到就生成（只有本用户能读写）；已经存在就只读不写——指错了文件也不会被覆盖，格式不对时启动报错。
+ * 文件不存在时第一次用到就生成（只有本用户能读写）；已经存在就只读不写。内容不是一把钥匙（指错了文件）或读不了时读取就报错：
+ * 引擎启动失败，文件和数据根里的密钥文件都不动，改对变量再起就好。
  * 这台机器上同一用户的程序读得到它，和读得到凭据库一样：这一层管的是钥匙能留下来，不是挡同一用户。
  */
 export class KeyFile implements SecretVault {
@@ -181,18 +184,18 @@ export class KeyFile implements SecretVault {
 
   get(k: string): string | undefined {
     if (k !== KEY_ACCOUNT) return undefined; // 没有老版本留在这里的逐项密钥
-    try { return readFileSync(this.path, 'utf8').trim(); } catch (e) {
+    let raw: string;
+    try { raw = readFileSync(this.path, 'utf8').trim(); } catch (e) {
       if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
       throw e;
     }
+    if (Buffer.from(raw, 'base64').length !== 32) throw new Error(`钥匙文件 ${this.path} 里不是一把钥匙，不用它也不覆盖它；检查 DESKMINIS_VAULT_KEY_FILE 是否指错了文件`);
+    return raw;
   }
 
   set(k: string, v: string): void {
     if (k !== KEY_ACCOUNT) throw new Error(`钥匙文件只存密钥文件的钥匙，不存 ${k}`);
-    try { writeFileSync(this.path, v + '\n', { mode: 0o600, flag: 'wx' }); } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`钥匙文件 ${this.path} 已存在但内容不是一把钥匙，不覆盖它；检查 DESKMINIS_VAULT_KEY_FILE 是否指错了文件`);
-      throw e;
-    }
+    writeFileSync(this.path, v + '\n', { mode: 0o600, flag: 'wx' }); // 只新建：已有的文件一律不覆盖
   }
 
   delete(): void { /* 钥匙不删：删了密钥文件就再也解不开 */ }

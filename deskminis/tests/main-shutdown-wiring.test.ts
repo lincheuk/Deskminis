@@ -228,18 +228,28 @@ describe('minisd：standalone 分支接 shutdown 消息', () => {
   }, 60000);
 
   it.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)('没有 parentPort（用 Node 直接起）时 %s 走同一条有序关停：关完、放锁，才以 0 退出', async sig => {
-    const run = await runStandaloneBranch({ parentPort: false });
+    let release!: () => void;
+    const closeGate = new Promise<void>(resolve => { release = resolve; });
+    const run = await runStandaloneBranch({ parentPort: false, closeGate });
     try {
       await run.settled();
       expect(run.signalListeners()).toEqual({ SIGTERM: 1, SIGINT: 1, SIGHUP: 1 });
       run.signal(sig);
-      expect(await run.exited()).toBe(0);
-      expect(run.order().filter(name => ['sync.stop', 'lock.release', 'exit'].includes(name))).toEqual(['sync.stop', 'lock.release', 'exit']);
-      // 关停途中又来一个信号（再按一次 Ctrl+C）：close 是幂等的，不另起一轮，也不提前退
+      await until('RPC关闭已经开始且挂在闸上', () => run.spies['rpc.close'].mock.calls.length === 1);
+      // 关停途中又来一个信号（再按一次 Ctrl+C）：不另起一轮，也不提前退
       run.signal(sig);
       await new Promise<void>(resolve => setImmediate(resolve));
+      expect(run.spies.exit.mock.calls).toHaveLength(0);
+      expect(run.spies['lock.release'].mock.calls).toHaveLength(0);
+      release();
+      expect(await run.exited()).toBe(0);
+      // 第二个信号挂在同一个 close 上（close 幂等，只关一轮）：关完之后两条都调 exit(0)，真进程里第一条就已退出
+      expect(run.order().filter(name => ['sync.stop', 'lock.release', 'exit'].includes(name))).toEqual(['sync.stop', 'lock.release', 'exit', 'exit']);
+      expect(run.spies.exit.mock.calls).toEqual([[0], [0]]);
       expect(run.spies['sync.stop'].mock.calls).toHaveLength(1);
+      expect(run.spies['rpc.close'].mock.calls).toHaveLength(1);
     } finally {
+      release();
       await run.dispose();
     }
   }, 60000);
