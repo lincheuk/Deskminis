@@ -5,7 +5,8 @@
 //   npm run smoke:release                    先构建（electron-vite build），再跑下面四个用例；缺 key 的用例标「跳过（缺 XXX）」
 //   npm run smoke:release -- --mock          用例 1、2 改连脚本内起的假端点（Anthropic 与 OpenAI 兼容各一个），不要 key、不花钱
 //   npm run smoke:release -- --mock --only deepseek,mcp-spaces   几个选项都写在同一个 -- 后面（npm 只吃掉第一个 --）
-//   node scripts/smoke-release.mjs [--mock] [--memory-vault] [--only 用例,…] [--help]   （不先构建，用现有的 out/）
+//   npm run smoke:release -- --node --mock   引擎改用跑脚本的这个 Node 起，不用 Electron：Linux、WSL2 上验不开界面的引擎
+//   node scripts/smoke-release.mjs [--mock] [--memory-vault] [--node] [--only 用例,…] [--help]   （不先构建，用现有的 out/）
 //
 // 为什么要它：发版清单 §5 第 3 条的真 key 冒烟手工做一遍要十几步，还得小心别碰到自己真实的数据根与凭据；
 //   云端只有 Linux、没有 key，这几条又恰恰是 0.3.0 止血最怕在用户机器上静默失效的路径。做成一条命令，用户在 Windows 上跑，
@@ -33,7 +34,8 @@
 // 中途被 Ctrl+C、Ctrl+Break、关掉窗口或 SIGTERM 打断时不再开始新的工作（不开新用例、不再给引擎发新请求），照样清理
 //   （先清凭据库，再停引擎并结束它名下没跟着退的进程、删临时目录），再以 128+信号号退出（Ctrl+C 为 130）。
 // 零新依赖：只用 node 内置模块与已有的 ws、electron、@napi-rs/keyring。照 scripts/e2e-*.mjs 的写法用 electron 以 node 模式起
-//   out/main/minisd.js（DESKMINIS_STANDALONE=1），握手行与致命行的解析照 src/main/index.ts，经 ws 走 JSON-RPC。
+//   out/main/minisd.js（DESKMINIS_STANDALONE=1；--node 时用跑脚本的这个 Node，原生模块要先照它重建），握手行与致命行的解析照
+//   src/main/index.ts，经 ws 走 JSON-RPC。
 // 导出纯函数、假端点与和引擎、凭据库打交道的几段（connectRpc、runTurn、engineGone、engineCrashed、runToolSession、caseShellStop、
 //   chooseVault、reapTree、cleanup，连同整条 runSmoke）供 tests/smoke-release.test.ts 直接调用或经小驱动调用。
 
@@ -68,10 +70,11 @@ const MIN_SECRET_LEN = 8;
 const MINISD_ENTRY = fileURLToPath(new URL('../out/main/minisd.js', import.meta.url));
 
 const USAGE = [
-  '用法：npm run smoke:release -- [--mock] [--memory-vault] [--only <用例,…>]',
+  '用法：npm run smoke:release -- [--mock] [--memory-vault] [--node] [--only <用例,…>]',
   '      node scripts/smoke-release.mjs [同样的参数]       （不先构建，用现有的 out/）',
   '  --mock          用例 anthropic、deepseek 改连脚本内起的假端点（Anthropic 与 OpenAI 兼容各一个），不要 key，Linux 上也能自测',
   '  --memory-vault  不碰系统凭据库：引擎用内存凭据库（DESKMINIS_TEST=1），key 只在引擎进程内存里',
+  '  --node          引擎用跑脚本的这个 Node 起，不用 Electron（Linux、WSL2 上验不开界面的引擎）；先 npm rebuild better-sqlite3',
   `  --only          只跑列出的用例（逗号分隔）：${CASE_NAMES.join(', ')}`,
   '环境变量：',
   '  ANTHROPIC_API_KEY  用例 anthropic：官方端点，claude-fable-5-1 与 claude-opus-5-5 各一个三轮会话；缺了标跳过',
@@ -88,7 +91,7 @@ const USAGE = [
 export class UsageError extends Error {}
 
 export function parseArgs(argv) {
-  const opts = { mock: false, memoryVault: false, only: undefined, help: false };
+  const opts = { mock: false, memoryVault: false, node: false, only: undefined, help: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     // npm run 只吃掉第一个 --，后面再出现的原样转交（npm run smoke:release -- --mock -- --memory-vault 到这里是
@@ -96,6 +99,7 @@ export function parseArgs(argv) {
     if (arg === '--') continue;
     if (arg === '--mock') { opts.mock = true; continue; }
     if (arg === '--memory-vault') { opts.memoryVault = true; continue; }
+    if (arg === '--node') { opts.node = true; continue; }
     if (arg === '--help' || arg === '-h') { opts.help = true; continue; }
     if (arg === '--only' || arg.startsWith('--only=')) {
       let value = arg === '--only' ? argv[i + 1] : arg.slice('--only='.length);
@@ -1696,8 +1700,9 @@ async function main() {
     process.exitCode = 2;
     return;
   }
-  let electronBin;
-  try { electronBin = require('electron'); } catch { electronBin = undefined; }
+  // --node：引擎用跑脚本的这个 Node 起；缺省用 Electron，发版冒烟验的是随包的运行时
+  let electronBin = process.execPath;
+  if (!args.node) { try { electronBin = require('electron'); } catch { electronBin = undefined; } }
   if (typeof electronBin !== 'string' || !existsSync(electronBin)) {
     console.error('找不到 electron 可执行文件——先 npm ci');
     process.exitCode = 2;

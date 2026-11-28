@@ -56,7 +56,7 @@ Windows 桌面端的通用 Agent 应用。让模型在你自己的机器上读�
   经 `cmd /c`、`powershell -Command` / `-EncodedCommand` 转一手的认得出。认不出的写法——脚本文件里的操作、运行时拼出来的命令名、
   cmd 的 `%变量%` 和 `if … 命令`、经别的程序转一手的（`sudo`、`Invoke-Expression` 的字符串、`Start-Process -ArgumentList` 里的 shell）、
   规则表里没有的破坏性写法——前两档照常弹卡，完全访问下直接执行（开着命令隔离时是在沙箱里执行）。
-- **别的平台**（Linux 上无界面运行，还在开发）：命令由 bash 执行，危险命令与只读命令按 bash 的写法认
+- **别的平台**（Linux 上无界面运行，见[下面](#在-linux-上不开界面跑引擎)）：命令由 bash 执行，危险命令与只读命令按 bash 的写法认
   （rm、find -delete、mkfs、dd、shutdown、systemctl stop、chown、kill、alias、函数定义这类直接拒绝；`sudo rm`、`xargs rm`、`sh -c 'rm …'` 这类常见的包一层写法也认得出；
   引号与 heredoc 里的字不算命令，`git commit -m "fix(kill): …"` 照常能用），规则在 `src/minisd/tools/bash-rules.ts`。这些平台上还没有命令隔离，也没有能力桥。
 - **shell 命令**：免询问的只剩只读的本地命令——dir、Get-Content、rg、`git log` 这类，含 `git log | select-object -first 20`
@@ -175,6 +175,41 @@ npm run dev
 
 这个变量隔离会话库、开发态 Electron 缓存与日志；未打包应用的凭据服务名仍是 `DeskMinis-dev`，不会随目录分开。
 关闭这个 PowerShell 窗口后变量不再沿用；同一窗口要恢复默认目录，可运行 `Remove-Item Env:\DESKMINIS_DATA_DIR`。
+
+### 在 Linux 上不开界面跑引擎
+
+桌面界面目前只有 Windows 版。引擎（`minisd`）可以脱离 Electron，用 Node 22 在 Linux（包括 WSL2）上不开界面运行，
+是以后别的平台的底座。现在还没有给人用的无界面客户端，能做的是验证它，或让别的程序经 RPC 连它。验证：
+
+```bash
+cd deskminis
+npm ci --ignore-scripts && npm rebuild better-sqlite3   # 不装 Electron，原生模块照 Node 编
+npm run smoke:release -- --node --mock                  # 不要 key：假端点跑完整对话、MCP、命令的执行与停止（这一例要有 ping）
+```
+
+设了 `ANTHROPIC_API_KEY` 或 `DEEPSEEK_API_KEY` 再去掉 `--mock`，就换成真模型的对话（用例与要求见 `scripts/smoke-release.mjs` 开头）。
+要再用 `npm test` 或 `npm run dev`，重新 `npm ci`（不带 `--ignore-scripts`）：装上 Electron，原生模块也换回 Electron 的。
+
+自己起引擎：
+
+```bash
+npm run build
+DESKMINIS_STANDALONE=1 DESKMINIS_VAULT_KEY_FILE=~/.config/deskminis-vault.key node out/main/minisd.js
+```
+
+- 起好后在标准输出打一行 `{"minisdPort":…,"authToken":"…"}`，客户端连 `ws://127.0.0.1:<端口>/?token=<token>`，走 JSON-RPC。
+  缺省只听本机，`MINISD_HOST` 见「关于联网」。
+- 数据在 `~/.config/DeskMinis`，各会话的工作区在 `~/.local/share/DeskMinis-agent`，崩溃记录在 `~/.local/state/DeskMinis/logs`；
+  设 `DESKMINIS_DATA_DIR=<目录>` 时三样都放进这个目录。运行中的输出写到标准错误（桌面版由主进程记进按天日志），要留就自己重定向。
+- `DESKMINIS_VAULT_KEY_FILE`：API key 等加密存在数据目录的 `secrets.vault` 里，解密用的钥匙缺省放系统凭据库。没有桌面的 Linux
+  常常没有 Secret Service，凭据库退回内核的密钥环，重启就丢，之后 `secrets.vault` 再也解不开。设了这个变量，钥匙就放在这个文件里：
+  第一次用到时生成（只有本用户能读写），之后只读不改；文件里不是一把钥匙（指错了文件）时引擎拒绝启动，不用也不覆盖这个文件，
+  数据目录里的 `secrets.vault` 也不动。
+  这个文件要和数据目录一起备份，丢了它密钥就找不回来；同一用户的程序读得到它，和读得到凭据库一样。
+  已经把钥匙存在凭据库里的数据目录改用钥匙文件不会迁移，原来的 key 要重新填一遍。
+- 停：`kill`（SIGTERM）、Ctrl+C、关掉终端都走有序关停：了结权限卡、等在跑的回合收尾、结束命令起的进程、关库、放锁，以 0 退出。
+- 和 Windows 上的不同：命令用 PATH 里的 bash 执行，危险命令与免询问的只读命令按 bash 的写法判（见「权限网关怎么判」）；
+  没有能力桥，也还没有命令隔离。
 
 ## 数据存在哪
 

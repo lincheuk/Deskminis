@@ -91,7 +91,7 @@ interface SmokeModule {
   CASE_NAMES: string[];
   ANTHROPIC_MODELS: string[];
   DEEPSEEK_DEFAULT_MODEL: string;
-  parseArgs(argv: string[]): { mock: boolean; memoryVault: boolean; only?: string[]; help: boolean };
+  parseArgs(argv: string[]): { mock: boolean; memoryVault: boolean; node: boolean; only?: string[]; help: boolean };
   skipReason(name: string, ctx: {
     mock: boolean; env: Record<string, string | undefined>; platform: string;
     which: (cmd: string) => string | undefined; only?: string[];
@@ -209,10 +209,11 @@ const reasoningOf = (ev: AgentStreamEvent[]): string => ev.map(e => (e.kind === 
 const lastOf = (ev: AgentStreamEvent[]): AgentStreamEvent | undefined => ev[ev.length - 1];
 
 describe('smoke-release：参数与跳过判定', () => {
-  it('parseArgs 认 --mock、--memory-vault、--only（两种写法）、--help，别的一律报参数错误', async () => {
+  it('parseArgs 认 --mock、--memory-vault、--node、--only（两种写法）、--help，别的一律报参数错误', async () => {
     const m = await load();
-    expect(m.parseArgs([])).toEqual({ mock: false, memoryVault: false, only: undefined, help: false });
-    expect(m.parseArgs(['--mock', '--memory-vault'])).toMatchObject({ mock: true, memoryVault: true, help: false });
+    expect(m.parseArgs([])).toEqual({ mock: false, memoryVault: false, node: false, only: undefined, help: false });
+    expect(m.parseArgs(['--mock', '--memory-vault'])).toMatchObject({ mock: true, memoryVault: true, node: false, help: false });
+    expect(m.parseArgs(['--node']).node).toBe(true);
     expect(m.parseArgs(['--only', 'anthropic,shell-stop']).only).toEqual(['anthropic', 'shell-stop']);
     expect(m.parseArgs(['--only=mcp-spaces']).only).toEqual(['mcp-spaces']);
     expect(m.parseArgs(['-h']).help).toBe(true);
@@ -236,10 +237,10 @@ describe('smoke-release：参数与跳过判定', () => {
   it('parseArgs 组合选项：都写在同一个 -- 后面照认；npm 原样转交的第二个起的 --（每个选项前各写一个 --）也照认', async () => {
     const m = await load();
     expect(m.parseArgs(['--mock', '--memory-vault', '--only', 'deepseek,mcp-spaces']))
-      .toEqual({ mock: true, memoryVault: true, only: ['deepseek', 'mcp-spaces'], help: false });
+      .toEqual({ mock: true, memoryVault: true, node: false, only: ['deepseek', 'mcp-spaces'], help: false });
     // npm 10 实测：npm run x -- --mock -- --memory-vault 交给脚本的 argv 是 ["--mock","--","--memory-vault"]
     expect(m.parseArgs(['--mock', '--', '--memory-vault', '--', '--only', 'anthropic']))
-      .toEqual({ mock: true, memoryVault: true, only: ['anthropic'], help: false });
+      .toEqual({ mock: true, memoryVault: true, node: false, only: ['anthropic'], help: false });
     expect(() => m.parseArgs(['--only', '--', 'anthropic'])).toThrow(/--only 后面缺值/);
   });
 
@@ -1450,11 +1451,12 @@ describe('smoke-release：package.json 入口', () => {
   });
 });
 
-// 这一组要 Electron：脚本拿 require('electron') 给的那个可执行文件起引擎（发版冒烟验的就是随包的运行时），
-// 原生模块也得是照 Electron 的 ABI 编的。用纯 Node 跑单测时（docs/TESTING.md「Linux 与纯 Node」）两样都没有，整组跳过。
-const IN_ELECTRON = process.versions.electron !== undefined;
+// 引擎跟着测试用的运行时走：npm test 下脚本照发版时那样拿 require('electron') 起引擎；用纯 Node 跑单测时
+// （docs/TESTING.md「Linux 与纯 Node」）不装 Electron、原生模块也是照 Node 编的，脚本带 --node，引擎用同一个 Node 起，
+// 正好是不开界面的引擎那条路。
+const ENGINE_ARGS = process.versions.electron !== undefined ? [] : ['--node'];
 
-describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () => {
+describe('smoke-release：整条 --mock（先构建）', () => {
   // out/ 是 main 与 minisd 的构建产物：脚本起的是 out/main/minisd.js，不先构建就测的是旧代码（或根本没有）。
   // 构建与 npm run build 相同（electron-vite build），只写 out/，没有别的测试读它。
   beforeAll(() => {
@@ -1463,7 +1465,7 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     expect(r.status, `构建失败：\n${r.stdout}\n${r.stderr}`).toBe(0);
   }, 180_000);
 
-  /** 照 npm run smoke:release 的方式起脚本（cwd 是工程目录，Electron 当 Node 跑），收齐输出。
+  /** 照 npm run smoke:release 的方式起脚本（cwd 是工程目录，Electron 当 Node 跑；纯 Node 下脚本另带 --node），收齐输出。
    *  onOutput 在每块输出到达时拿到累计的全文与脚本进程：植入明文 key 的那例要赶在清理之前动手，信号那几例要在用例进行中发信号。
    *  deadlineMs（缺省 85 秒）还没完就发 SIGINT（脚本清理后退出）。signal 非空说明脚本是被信号当场打死的，没走自己的清理。
    *  file 缺省是脚本本身；换成调 runSmoke 的小驱动时，用同样的方式起。
@@ -1472,7 +1474,7 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
   function runScript(args: string[], env: Record<string, string | undefined>, onOutput?: (all: string, child: ChildProcess) => void, deadlineMs = 85_000, file = SCRIPT): Promise<{ code: number | null; signal: NodeJS.Signals | null; out: string; stdout: string; elapsed: number; endedAt: number }> {
     const started = Date.now();
     return new Promise((resolve) => {
-      const child = spawn(process.execPath, [file, ...args], { cwd: appRoot, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, [file, ...args, ...(file === SCRIPT ? ENGINE_ARGS : [])], { cwd: appRoot, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '';
       let stdout = '';
       child.stdout.setEncoding('utf8');
@@ -1567,7 +1569,7 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     // 带上 deepseek：读的一端关掉之后，脚本还要在好几拍里接着打印（每轮一行、最后是结果表）。只错一拍的话，console.log 自己就把那次
     // EPIPE 吞了——process.stdout 出错后会自己复位（dummyDestroy → _undestroy），console 只吞得住第一拍，第二拍的 'error' 没人接才崩
     // （只跑 mcp-spaces 时切断之后多半只剩结果表那一拍，入口不挂吞错监听也常常照绿）
-    const child = spawn(process.execPath, [SCRIPT, '--mock', '--memory-vault', '--only', 'deepseek,mcp-spaces'], { cwd: appRoot, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [SCRIPT, '--mock', '--memory-vault', '--only', 'deepseek,mcp-spaces', ...ENGINE_ARGS], { cwd: appRoot, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     let cut = false;
@@ -1772,9 +1774,8 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     // （没拒绝新请求时，3 秒够在跑的用例再跑好几轮）
     const driver = join(tempDir('dm-smoke-slowsnap-'), 'drive.mjs');
     writeFileSync(driver, [
-      "import { createRequire } from 'node:module';",
       `const m = await import(${JSON.stringify(pathToFileURL(SCRIPT).href)});`,
-      `const electronBin = createRequire(${JSON.stringify(SCRIPT)})('electron');`,
+      'const electronBin = process.execPath; // 驱动和测试跑在同一个可执行文件上：npm test 下是 Electron，纯 Node 下是 Node',
       'const printed = [];',
       'const print = (line) => { printed.push(line); console.log(line); };',
       'let first = true;',
@@ -1811,9 +1812,8 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     const MARK = '【驱动】清理那一行已交给 stdout';
     const driver = join(tempDir('dm-smoke-flush-'), 'drive.mjs');
     writeFileSync(driver, [
-      "import { createRequire } from 'node:module';",
       `const m = await import(${JSON.stringify(pathToFileURL(SCRIPT).href)});`,
-      `const electronBin = createRequire(${JSON.stringify(SCRIPT)})('electron');`,
+      'const electronBin = process.execPath; // 驱动和测试跑在同一个可执行文件上：npm test 下是 Electron，纯 Node 下是 Node',
       "const pad = 'x'.repeat(200);",
       'const print = (line) => {',
       '  console.log(line);',

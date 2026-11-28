@@ -64,7 +64,9 @@ npm rebuild better-sqlite3     # 为当前的 Node 准备 better-sqlite3
 npm run test:node              # 全量；CI 用的是 node scripts/ci-test.mjs stable --node
 ```
 
-Node 用与 Electron 自带的同一个大版本（现在是 22）。`node_modules` 里的 `better-sqlite3` 同一时刻只能对上一种 ABI：跑过 `npm rebuild better-sqlite3` 之后 `npm test` 会报 `NODE_MODULE_VERSION` 不匹配，要先 `npm run rebuild` 换回 Electron 的；反过来也一样。
+不开界面的引擎跑一整轮带命令执行的对话、再按信号关停，由 `headless-engine-process.test.ts` 验证（Windows 上跳过，那里关停走主进程的消息）。
+
+Node 用与 Electron 自带的同一个大版本（现在是 22）。`node_modules` 里的 `better-sqlite3` 同一时刻只能对上一种 ABI：跑过 `npm rebuild better-sqlite3` 之后 `npm test` 会报 `NODE_MODULE_VERSION` 不匹配，要先 `npm run rebuild` 换回 Electron 的；反过来也一样。照上面带 `--ignore-scripts` 装的没有 Electron 本身，要用 `npm test` 得重新 `npm ci`。
 
 在 Linux 上（`npm test` 与 `npm run test:node` 都一样）下面几类用例会跳过，不算失败：
 
@@ -76,7 +78,7 @@ Node 用与 Electron 自带的同一个大版本（现在是 22）。`node_modul
 
 另有两类与平台无关的跳过：
 
-- 要起 Electron 可执行文件的用例只在 `npm test` 下跑（按 `process.versions.electron` 判断），纯 Node 下不装 Electron：`smoke-release.test.ts` 的「整条 --mock」一组（冒烟脚本用它起引擎），`windows-package-composition.test.ts` 里看 ASAR 默认拦截的两例。
+- 要起 Electron 可执行文件的用例只在 `npm test` 下跑（按 `process.versions.electron` 判断），纯 Node 下不装 Electron：`windows-package-composition.test.ts` 里看 ASAR 默认拦截的两例。`smoke-release.test.ts` 的「整条 --mock」一组两种跑法都跑：`npm test` 下冒烟脚本用 Electron 起引擎，纯 Node 下带 `--node`，用同一个 Node 起。
 - 以 root 身份跑时，`checkpoint-commit`、`checkpoint-restore` 里各有一例「只读文件」跳过（标记 `ROOT`）：root 不受权限位约束。
 
 新加平台条件时，只给确实属于 Windows 的用例加；因为产品代码还没移植才过不了的，加条件的同时写上 `POSIX 待移植` 和原因。不要为了变绿去跳过别的用例。
