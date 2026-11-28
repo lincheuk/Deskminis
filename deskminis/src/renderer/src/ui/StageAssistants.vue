@@ -201,7 +201,7 @@ function avaStyle(id: string): Record<string, string> {
   width: var(--h-round); height: var(--h-round); border-radius: var(--r-s); cursor: pointer;
   font-size: 17px; line-height: 1; background: var(--c-bg-2); font-family: inherit;
 }
-.emo.on { background: var(--c-brand-soft); box-shadow: inset 0 0 0 1px var(--c-brand); }
+.emo.on { background: var(--c-sel); box-shadow: inset 0 0 0 1px var(--c-brand); }
 
 .blank {
   display: flex; flex-direction: column; align-items: center; gap: var(--sp-3);

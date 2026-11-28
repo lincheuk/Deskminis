@@ -551,7 +551,7 @@ async function fetchModels(): Promise<void> {
   padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-2);
   border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-bg);
 }
-.prow.on { border-color: var(--c-brand-line); background: var(--c-brand-soft); }
+.prow.on { border-color: var(--c-line-2); background: var(--c-sel); }
 .pick {
   width: 28px; height: 28px; flex: 0 0 auto; border-radius: var(--r-s);
   display: inline-flex; align-items: center; justify-content: center;

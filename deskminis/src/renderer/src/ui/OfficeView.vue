@@ -113,9 +113,9 @@ const empty = computed(() => {
 .edge {
   flex: 0 0 auto; display: flex; align-items: flex-start; gap: var(--sp-2);
   padding: var(--sp-3) var(--sp-5); color: var(--c-ink-2);
-  background: var(--c-aou-bar); border-bottom: 1px solid var(--c-line);
+  background: var(--c-bg-2); border-bottom: 1px solid var(--c-line);
 }
-.edge :deep(svg) { color: var(--c-aou); flex: 0 0 auto; margin-top: 2px; }
+.edge :deep(svg) { color: var(--c-ink-3); flex: 0 0 auto; margin-top: 2px; }
 .edge b { font-weight: var(--w-md); color: var(--c-ink); }
 .hint { padding: var(--sp-8); text-align: center; color: var(--c-ink-3); }
 
@@ -146,7 +146,7 @@ h4.dh, h5.dh, h6.dh { font-size: 16px; }
   background: none; border-radius: var(--r-s) var(--r-s) 0 0;
 }
 .tab:hover { background: var(--c-bg-1); }
-.tab.on { background: var(--c-brand-soft); color: var(--c-brand); font-weight: var(--w-md); }
+.tab.on { background: var(--c-sel); color: var(--c-brand); font-weight: var(--w-md); }
 .gridwrap { flex: 1; min-height: 0; overflow: auto; }
 .sheet { border-collapse: collapse; font-size: var(--t-body-size); }
 .sheet th, .sheet td {

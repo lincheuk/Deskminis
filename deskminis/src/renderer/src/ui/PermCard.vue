@@ -184,5 +184,5 @@ const counts = computed(() => countAddDel(lines.value));
 .pb:disabled { opacity: .5; cursor: not-allowed; }
 .wait { color: var(--c-ink-3); }
 .pb.pre { box-shadow: 0 0 0 2px var(--c-brand); }
-.pb.primary.pre { box-shadow: 0 0 0 2px var(--c-brand-line); }
+.pb.primary.pre { box-shadow: 0 0 0 2px var(--c-line-2); }
 </style>

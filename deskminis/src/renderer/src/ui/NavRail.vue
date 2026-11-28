@@ -281,7 +281,7 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
   width: 26px; height: 26px; border-radius: var(--r-s); flex: 0 0 auto;
   display: inline-flex; align-items: center; justify-content: center;
   /* 品牌标记走 AOU 紫，交互蓝留给按钮/选中——两者分工，界面才有主次 */
-  background: var(--c-aou); color: var(--c-brand-ink);
+  background: var(--c-ink-3); color: var(--c-brand-ink);
 }
 .bname { font-size: var(--t-h2-size); line-height: var(--t-h2-lh); font-weight: var(--w-bd); color: var(--c-ink); }
 
@@ -290,10 +290,10 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
   display: flex; align-items: center; justify-content: center; gap: var(--sp-2);
   border-radius: var(--r-s); cursor: pointer;
   /* 原图是浅蓝底 + 深蓝字的**轻**按钮，不是实底大色块——实底在白侧栏里太抢 */
-  background: var(--c-brand-soft); color: var(--c-brand);
+  background: var(--c-sel); color: var(--c-brand);
   font-size: var(--t-body-size); font-weight: var(--w-md); font-family: inherit;
 }
-.newbtn:hover { background: var(--c-brand-line); }
+.newbtn:hover { background: var(--c-line-2); }
 
 .nav { padding: 0 var(--sp-3) var(--sp-3); display: flex; flex-direction: column; gap: 2px; flex: 0 0 auto; }
 .navit {
@@ -303,7 +303,7 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
   font-size: var(--t-item-size); font-family: inherit;
 }
 .navit:hover { background: var(--c-bg-2); color: var(--c-ink); }
-.navit.on { background: var(--c-brand-soft); color: var(--c-ink); font-weight: var(--w-md); }
+.navit.on { background: var(--c-sel); color: var(--c-ink); font-weight: var(--w-md); }
 .navit > span:first-of-type { flex: 1; min-width: 0; }
 .cnt { flex: 0 0 auto; font-size: var(--t-aux-size); color: var(--c-ink-3); }
 
@@ -325,7 +325,7 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
 /* 会话行 = 行按钮 + 行尾 ⋮ 两个并列按钮（按钮里不能再嵌按钮）；hover/选中/菜单开着的底色画在包裹层 */
 .srw { display: flex; align-items: center; border-radius: var(--r-s); }
 .srw:hover, .srw.open { background: var(--c-bg-2); }
-.srw.on { background: var(--c-brand-soft); }
+.srw.on { background: var(--c-sel); }
 .srow {
   display: flex; align-items: center; gap: var(--sp-2); flex: 1; min-width: 0;
   height: var(--h-row); padding: 0 var(--sp-4); border-radius: var(--r-s);

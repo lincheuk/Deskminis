@@ -73,7 +73,7 @@ function shortOf(n: (typeof chat.eventNotes)[number]): string {
 .note :deep(svg) { flex: 0 0 auto; }
 .short { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tone-warn { background: var(--c-warn-soft); color: var(--c-warn); }
-.tone-info { background: var(--c-tips); color: var(--c-ink-2); }
+.tone-info { background: var(--c-bg-2); color: var(--c-ink-2); }
 .tone-err { background: var(--c-err-soft); color: var(--c-err); }
 .tone-ok { background: var(--c-ok-soft); color: var(--c-ok); }
 

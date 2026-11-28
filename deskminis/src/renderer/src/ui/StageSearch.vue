@@ -55,7 +55,7 @@ function open(id: string): void { void chat.open(id); emit('view', 'chat'); }
 .box {
   display: flex; align-items: center; gap: var(--sp-4);
   height: 48px; padding: 0 var(--sp-6); margin-bottom: var(--sp-1);
-  background: var(--c-bg); border: 1px solid var(--c-line); border-radius: var(--r-input);
+  background: var(--c-bg); border: 1px solid var(--c-line); border-radius: var(--r-l);
 }
 .box:focus-within { border-color: var(--c-brand); box-shadow: var(--sh-focus); }
 .box :deep(svg) { color: var(--c-ink-3); flex: 0 0 auto; }

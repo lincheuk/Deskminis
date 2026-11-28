@@ -162,8 +162,8 @@ const TIERS: { tier: Tier; icon: string; title: string; sub: string; danger?: bo
   background: var(--c-bg); border: 1px solid var(--c-line); border-radius: var(--r-m);
 }
 .tier :deep(svg) { color: var(--c-ink-3); }
-.tier:hover { border-color: var(--c-brand-line); }
-.tier.on { border-color: var(--c-brand); background: var(--c-brand-soft); }
+.tier:hover { border-color: var(--c-line-2); }
+.tier.on { border-color: var(--c-brand); background: var(--c-sel); }
 .tier.on :deep(svg) { color: var(--c-brand); }
 .tier.danger.on { border-color: var(--c-err); background: var(--c-err-soft); }
 .tier.danger.on :deep(svg) { color: var(--c-err); }

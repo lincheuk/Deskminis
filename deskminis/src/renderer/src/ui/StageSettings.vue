@@ -71,7 +71,7 @@ const sec = ref<Sec>('models');
 }
 .secit :deep(svg) { color: var(--c-ink-3); flex: 0 0 auto; }
 .secit:hover { background: var(--c-bg-2); color: var(--c-ink); }
-.secit.on { background: var(--c-brand-soft); color: var(--c-ink); font-weight: var(--w-md); }
+.secit.on { background: var(--c-sel); color: var(--c-ink); font-weight: var(--w-md); }
 .secit.on :deep(svg) { color: var(--c-brand); }
 
 .secbody { flex: 1; min-width: 0; overflow-y: auto; background: var(--c-bg); }

@@ -77,7 +77,7 @@ const views = computed(() => (open.value ? props.steps : []).map(s => {
 
 <style scoped>
 .grp { border: 1px solid var(--c-line); border-radius: var(--r-m); background: var(--c-bg-1); overflow: hidden; }
-.grp.live { border-color: var(--c-brand-line); }
+.grp.live { border-color: var(--c-line-2); }
 .head {
   display: flex; align-items: center; gap: var(--sp-3); width: 100%;
   padding: var(--sp-3) var(--sp-4); background: none; cursor: pointer;

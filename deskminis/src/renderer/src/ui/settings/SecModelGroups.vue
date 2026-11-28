@@ -211,7 +211,7 @@ async function onDelete(id: string): Promise<void> {
 .mnum {
   width: 20px; height: 20px; flex: 0 0 auto; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
-  font-size: var(--t-aux-size); background: var(--c-brand-soft); color: var(--c-brand);
+  font-size: var(--t-aux-size); background: var(--c-sel); color: var(--c-brand);
 }
 .mname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-ink); font-weight: var(--w-md); font-size: var(--t-item-size); }
 .mrole { flex: 1; min-width: 0; color: var(--c-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--f-mono); }

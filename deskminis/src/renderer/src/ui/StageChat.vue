@@ -383,21 +383,26 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 </script>
 
 <template>
-  <div class="stage" :class="{ narrow: props.narrow }">
+  <!-- .col 同时裹住对话面板与输入区：两处共用一个宽度，才不会各走各的 -->
+  <div class="stage" :class="{ narrow: props.narrow, 'pad-tight': props.narrow }">
+   <div class="col">
     <!-- W2b-2：别的会话的回合正卡在权限卡上（卡只在它自己的会话里渲染）。钉在对话流顶部、放在滚动区外面——
          放进滚动区的话，贴底跟随时它在视野上方，用户看不见 -->
-    <div v-if="elsewhere.length" class="col waitrow">
+    <div v-if="elsewhere.length" class="waitrow">
       <button type="button" class="waitbar" @click="openWaiting">
-        <span class="waitic"><UiIcon name="shield" :size="14" /></span>
+        <span class="sig-dot" aria-hidden="true"></span>
         <span class="waitt">另有 {{ elsewhere.length }} 个会话在等你批准</span>
         <span class="waitgo">去批准<UiIcon name="chevronRight" :size="13" /></span>
       </button>
     </div>
+    <!-- 对话面板只包住内容、贴着输入区往上长；内容多到顶了才在面板里滚。面板上方露出光场。 -->
+    <div class="convo">
+    <div class="pane glass">
     <!-- keyup 与 mouseup 同接：键盘用户靠 Shift+方向键选中，只认 mouseup 等于对他们关门 -->
     <div ref="scroller" class="scroll" tabindex="0" @scroll="onScroll"
       @wheel.passive="onWheel" @keydown="onScrollKey" @pointerdown="onScrollPointer"
       @touchstart.passive="onTouchStart" @touchmove.passive="onTouchMove" @mouseup="anno?.onMouseUp($event)" @keyup="anno?.onMouseUp($event)">
-      <div class="col">
+      <div class="flow">
         <section v-for="t in turns" :key="t.id" class="turn" :data-turn-id="t.id">
           <div v-if="t.user" class="urow">
             <div v-if="attsOf(t.user).length" class="uatts">
@@ -442,18 +447,13 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
         <!-- V2：事件条（降级/压缩/卸载/修剪/重试/出错/同步）——出错这条带重试入口 -->
         <EventNotes />
 
-        <!-- V1：权限卡。**没有它，agent 一请求权限就无声卡死到超时**——
-             T 波换壳时这块被落在旧组件树里，是当时最严重的一处漏接。
-             W2b-2：只渲染当前会话自己的卡，别的会话在等由顶部提示行与 NavRail 的盾牌标交代 -->
-        <div v-for="p in permsHere" :key="p.requestId" class="ablock">
-          <PermCard :perm="p" />
-        </div>
-
         <div v-if="chat.lastError" class="err t-body">
           <UiIcon name="alert" :size="16" /><span>{{ chat.lastError }}</span>
         </div>
       </div>
       <div ref="bottomAnchor" class="bottom-anchor" aria-hidden="true"></div>
+    </div>
+    </div>
     </div>
 
     <AnnoLayer ref="anno" :host="scroller" @quote="onQuote" />
@@ -475,8 +475,16 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
       <div v-if="backVisible" class="backrow">
         <button type="button" class="back-bottom" aria-label="回到底部" @click="backToBottom">回到底部</button>
       </div>
-      <div class="col"><Composer ref="composer" variant="chat" /></div>
+      <!-- 输入区：批准条贴在输入行上方，两者同一块玻璃。批准条不进对话流、不盖对话：
+           用户要一边看上面的内容一边决定放不放行。
+           V1：没有批准条，agent 一请求权限就无声卡死到超时。
+           W2b-2：只渲染当前会话自己的，别的会话在等由顶部提示行与左栏的「等你批准」交代 -->
+      <div class="dockbox glass-dock">
+        <PermCard v-for="p in permsHere" :key="p.requestId" :perm="p" />
+        <Composer ref="composer" variant="chat" />
+      </div>
     </div>
+   </div>
   </div>
 </template>
 
@@ -485,13 +493,15 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
   /* 注释层是 absolute inset:0，需要这个定位上下文 */
   position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column;
 }
-.scroll { flex: 1; min-height: 0; overflow-y: auto; }
-.col { width: min(var(--w-stage), 100% - var(--sp-8) * 2); margin: 0 auto; }
-/* 分栏态：对话退居左侧一条，不再定宽居中——420 列里再留 24 边距就没内容位置了 */
-.stage.narrow { border-right: 1px solid var(--c-line); }
-.stage.narrow .col { width: 100%; padding-left: var(--sp-5); padding-right: var(--sp-5); }
-.stage.narrow .ubub { max-width: 92%; }
-.scroll .col { padding: var(--sp-7) 0 var(--sp-8); display: flex; flex-direction: column; gap: var(--sp-8); }
+.col {
+  width: min(var(--w-stage), 100%); margin: 0 auto; flex: 1; min-height: 0;
+  display: flex; flex-direction: column; gap: var(--gap);
+}
+.convo { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+/* 玻璃画在不滚动的 .pane 上，里面的 .scroll 才滚：玻璃层是绝对定位的，放在滚动容器里会跟着内容跑掉 */
+.pane { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 26px var(--pad-pane) 24px; }
+.flow { display: flex; flex-direction: column; gap: var(--sp-8); }
 
 /* 回合之间靠间距分隔，不画线——线会把对话切成表格 */
 .turn { display: flex; flex-direction: column; gap: var(--sp-5); }
@@ -500,7 +510,7 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 .ubub {
   max-width: 82%; padding: var(--sp-4) var(--sp-5);
   /* 浅蓝紫底（AionUi --message-user-bg）：用户消息要一眼分得出来源，灰底混在界面里 */
-  background: var(--c-brand-soft); color: var(--c-ink);
+  background: var(--c-sel); color: var(--c-ink);
   /* 右上缺角：来源侧一目了然（AionUi 同形） */
   border-radius: var(--r-m) 4px var(--r-m) var(--r-m);
   white-space: pre-wrap; word-break: break-word;
@@ -536,21 +546,21 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
   font-family: inherit; font-size: var(--t-aux-size); line-height: var(--t-aux-lh);
 }
 .back-bottom:hover { background: var(--c-bg-3); color: var(--c-ink); }
-.dock { flex: 0 0 auto; padding: 0 0 var(--sp-6); background: var(--c-bg); }
+.dock { flex: 0 0 auto; }
+.dockbox { display: flex; flex-direction: column; overflow: hidden; }
 
 /* W2b-2 别的会话在等批准的提示行：与权限卡、任务面板的「等你批准」同一图标同一令牌（盾牌 + 警示色）。
    正文用主文字色——橙字压在浅橙底上对比度不到 3:1（PermCard .note 同一取舍）；「去批准」是去处，走链接色 */
-.waitrow { flex: 0 0 auto; padding-top: var(--sp-3); }
+.waitrow { flex: 0 0 auto; }
 .waitbar {
-  display: flex; align-items: center; gap: var(--sp-2); width: 100%;
-  padding: var(--sp-2) var(--sp-4); border-radius: var(--r-s); cursor: pointer; text-align: left;
-  background: var(--c-warn-soft); color: var(--c-ink);
-  font-family: inherit; font-size: var(--t-item-size); line-height: var(--t-item-lh); font-weight: var(--w-md);
+  display: flex; align-items: center; gap: 10px; width: 100%; height: var(--h-row);
+  padding: 0 var(--sp-3) 0 calc(var(--pad-pane) - 18px); border-radius: var(--r-s); text-align: left;
+  background: var(--c-sel); box-shadow: var(--sh-sel); color: var(--c-ink);
+  font-size: var(--t-body-size); font-weight: var(--w-md);
 }
-.waitbar:hover { filter: brightness(.97); }
-.waitic { display: inline-flex; flex: 0 0 auto; color: var(--c-warn); }
-.waitt { flex: 1; min-width: 0; }
-.waitgo { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; color: var(--c-link); }
+.waitbar:hover { filter: brightness(1.03); }
+.waitt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.waitgo { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; color: var(--c-ink-2); font-weight: 400; }
 
 /* Y5 锚点导航轨：右缘竖点（绝对定位吃 .stage 的 position:relative）。点多时轨内静默滚动；
    z-index 15 < 50 槽位；焦点环走 theme.css 全局，不在这里另写一份。 */

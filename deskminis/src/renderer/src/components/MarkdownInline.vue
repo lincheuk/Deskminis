@@ -19,12 +19,12 @@ defineProps<{ nodes: MdInline[] }>();
 </template>
 
 <style scoped>
-.md-b { font-weight: var(--fw-strong); }
+.md-b { font-weight: var(--w-bd); }
 .md-icode {
-  font-family: var(--font-mono); font-size: .88em;
-  background: var(--fill-quaternary); border-radius: 4px; padding: 1px 5px;
+  font-family: var(--f-mono); font-size: .88em;
+  background: var(--c-chip); border-radius: 4px; padding: 1px 5px;
   word-break: break-word;
 }
-.md-link { color: var(--link); text-decoration: none; }
+.md-link { color: var(--c-link); text-decoration: none; }
 .md-link:hover { text-decoration: underline; }
 </style>

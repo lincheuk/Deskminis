@@ -1,11 +1,8 @@
-/** 随包中文字体（思源黑体 Noto Sans SC，SIL OFL 1.1，可自由分发）。
- *  为什么要随包：目标平台是 Windows，系统自带的中文只有微软雅黑一档，
- *  字形偏旧、字重档位少；装没装思源全凭运气，界面在两台机器上会长得不一样。
- *  随包 = 任何机器上一致。
- *  **不违反「不引 webfont」红线**——那条红线针对的是**联网取字体**（离线不可用、
- *  首屏闪字）；这里是本地文件，随 asar 打包，断网照常。
- *  体积：两个字重各约 4MB（TTF 10MB 经 woff2 压缩），只带 400/500 两档——
- *  600 由浏览器合成，标题位用量小，不值得再加 4MB。 */
+/** 随包字体，全部是本地文件、随 asar 打包，断网照常；不联网取字体。
+ *  中文：思源黑体 Noto Sans SC（SIL OFL 1.1）。Windows 自带中文只有微软雅黑一档，
+ *  随包才能保证任何机器上界面一致。两个字重各约 4MB，只带 400/500，600 由浏览器合成。
+ *  西文与数字：Plus Jakarta Sans；等宽：JetBrains Mono（均为 SIL OFL 1.1，拉丁子集、
+ *  可变字重，两个文件合计约 70KB）。定稿图就是按这两款画的，换成系统字体气质会变。 */
 @font-face {
   font-family: "Noto Sans SC";
   src: url("../assets/fonts/NotoSansSC-Regular.woff2") format("woff2");
@@ -20,292 +17,369 @@
   font-style: normal;
   font-display: swap;
 }
+@font-face {
+  font-family: "Plus Jakarta Sans";
+  src: url("../assets/fonts/PlusJakartaSans-Latin.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("../assets/fonts/JetBrainsMono-Latin.woff2") format("woff2");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
 
-/** T 波新设计系统：颜色、文字、圆角、间距与阴影的语义令牌。
+/** 设计系统：晨光光场上的少量磨砂玻璃（定稿 Clean，2026-11-27）。渲染端唯一令牌表。
  *
- *  渲染端唯一令牌表；阶段14按四种模式的实际计算样式收敛了旧令牌。
- *  Markdown 与全局基线保留原语义名，取值仍来自 AionUi（Apache-2.0，见 NOTICES）。
- *  取值唯一来源：docs/specs/2026-08-20-aionui-tokens-reference.css。
+ *  四条规矩：
+ *  ① 窗口底是一整片光场，文字要么直接落在光场上（左栏、顶栏），要么落在玻璃上。
+ *     玻璃只包住内容，不拉伸成空盒子。
+ *  ② 余烬橙 --c-signal 只表示一件事：有东西在等用户动手。它不是品牌色，
+ *     也不是主按钮色；主按钮是深墨色 --c-brand。
+ *  ③ 层次靠透明度和字重，不靠边框和阴影。阴影只用于浮层、输入区底部的落影、选中行。
+ *  ④ 字号与行高成对定义，组件只引档不写值。
  *
- *  三条立系原则（旧 UI 违反了全部三条，才有「四不像」）：
- *  ① **层次靠明度阶梯，不靠阴影和边框**——容器分层用 bg→bg-1→bg-2→bg-3，
- *     卡片默认零阴影零边框。阴影只有两个合法用途：浮层、输入卡聚焦。
- *  ② **彩色是稀缺资源**——主色取石板灰蓝 #4e5969 而非亮蓝。界面主体是灰白阶梯，
- *     饱和色只出现在必须表意处（链接、状态、危险操作）。旧 UI 满屏 #155BF5 亮蓝，
- *     这正是「花哨而廉价」的来源。
- *  ③ **字号与行高成对定义**——不许各调各的。七组排版档一次定死，组件只引档不写值。
- *
- *  以下声明固定排版与圆角档位，组件通过语义令牌使用。 */
+ *  玻璃的模糊只在本文件的 .glass / .glass-2 / .glass-dock 三个原语里写一次，
+ *  组件不各写一份 backdrop-filter：模糊画在 ::before 上，宿主不会变成
+ *  fixed 定位的包含块，弹层才不会被困在面板里。 */
 
 :root {
   color-scheme: light;
 
-  /* 旧令牌的实际生效值：Markdown与全局基线。尺度复用现有等值档。 */
-  --bg: oklch(.985 .002 247.8);
-  --fill-quaternary: oklch(.985 .002 247.8);
-  --fill-tertiary: oklch(.964 .003 264.5);
-  --font-mono: "SF Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, "Noto Sans SC", "Microsoft YaHei", monospace;
-  --font-ui: -apple-system, "SF Pro Text", "Segoe UI Variable", "Noto Sans SC", system-ui, "Microsoft YaHei", sans-serif;
-  --fs-micro: var(--t-aux-size);
-  --fs-mono: var(--t-code-size);
-  --fs-ui: var(--t-body-size);
-  --fw-strong: var(--w-bd);
-  --grouped-bg-secondary: oklch(1 0 0);
-  --label: oklch(.247 .016 264.2);
-  --label-secondary: oklch(.42 .032 266.2);
-  --lh-normal: 1.55;
-  --lh-tight: 1.3;
-  --link: oklch(.537 .239 262.8);
-  --r-control: var(--r-s);
-  --r-md: var(--r-m);
-  --selection-color: oklch(.537 .239 262.8 / 18%);
-  --separator: oklch(.926 .007 277.2);
+  /* ===== 光场 ===== */
+  --field-base: #FBEDE0;
+  /* 尺寸用 vmax，位置用百分比：1440×900 时与定稿图逐项相等，窗口改变大小时光斑跟着走 */
+  --field:
+    radial-gradient(14.6vmax 14.6vmax at 89.7% 75.1%, rgba(255,254,246,1) 0%, rgba(255,247,222,.92) 34%, rgba(255,240,204,0) 74%),
+    radial-gradient(38.9vmax 34.7vmax at 89.7% 76.7%, rgba(255,198,98,.95) 0%, rgba(255,196,108,.52) 44%, rgba(255,196,108,0) 76%),
+    radial-gradient(44.4vmax 22.9vmax at 100% 110%, rgba(246,132,88,.78) 0%, rgba(250,150,104,.36) 46%, rgba(250,150,104,0) 76%),
+    radial-gradient(56.9vmax 25vmax at 48% 108%, rgba(255,188,116,.74) 0%, rgba(255,188,116,0) 74%),
+    radial-gradient(31.9vmax 27.8vmax at 0% 102%, rgba(252,176,128,.46) 0%, rgba(253,190,146,.22) 46%, rgba(253,190,146,0) 76%),
+    radial-gradient(54.2vmax 36.1vmax at 100% -2%, rgba(118,182,244,.92) 0%, rgba(148,200,247,.46) 44%, rgba(148,200,247,0) 76%),
+    radial-gradient(48.6vmax 27.8vmax at 42% -10%, rgba(176,212,250,.74) 0%, rgba(176,212,250,0) 74%),
+    radial-gradient(31.9vmax 29.2vmax at 2% 16%, rgba(255,222,186,.78) 0%, rgba(255,222,186,0) 72%),
+    linear-gradient(28deg, #FFE2C6 0%, #FDF0E0 46%, #DFECF9 100%);
+  --grain-opacity: .22;
+  /* 胶片颗粒：一小块可平铺的噪声，压住大面积渐变的色带 */
+  --grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='g' x='0' y='0' width='100%25' height='100%25'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='240' height='240' filter='url(%23g)'/%3E%3C/svg%3E");
 
-  /* ===== 色：中性阶梯（层次的唯一来源） ===== */
-  --c-bg: #ffffff;        /* 卡片/侧栏底——原图里侧栏是**纯白**，主区才略灰 */
-  --c-bg-1: #f9fafb;      /* 舞台底（比卡片略灰，衬出白卡） */
-  --c-bg-2: #f2f3f5;      /* 卡片底、输入托盘 */
-  --c-bg-3: #e5e6eb;      /* 更深填充、hover 实底 */
-  --c-line: #e5e6eb;      /* 唯一分隔线色，一律 1px */
+  /* ===== 文字（对比度见 tests/theme-contrast） ===== */
+  --c-ink: #2B1E18;       /* 主文字 */
+  --c-ink-2: #55433A;     /* 次文字 */
+  --c-ink-3: #6A554A;     /* 弱文字、占位符、分组小标题 */
+  --c-ink-4: #A08D80;     /* 只给非文字用：禁用态、装饰性圆点 */
 
-  /* 文字四档（对比度见 tests/theme-contrast） */
-  --c-ink: #000000;       /* 主文字——他们用纯黑，比 #1d2129 更有力 */
-  --c-ink-2: #454d5f;     /* 次文字（他们把对比度加深到 ~7.5:1） */
-  --c-ink-3: #86909c;     /* 弱文字、占位符 */
-  --c-ink-4: #c9cdd4;     /* 禁用 */
+  /* ===== 面 ===== */
+  --c-bg: #FFF9F3;                    /* 不透明的纸：菜单、弹窗、抽屉、降低透明度时的玻璃替身 */
+  --c-bg-1: rgba(43,30,24,.04);       /* 悬停 */
+  --c-bg-2: rgba(43,30,24,.07);       /* 安静的填充：圆形按钮、标签 */
+  --c-bg-3: rgba(43,30,24,.12);       /* 更深一档：填充的悬停 */
+  --c-chip: rgba(120,62,30,.075);     /* 行内代码、命令 */
+  --c-line: rgba(96,58,36,.10);       /* 分隔线 */
+  --c-line-2: rgba(43,30,24,.20);     /* 描边：线框按钮、输入框 */
+  --c-track: rgba(96,58,36,.16);      /* 进度条槽 */
+  --c-sel: rgba(255,255,255,.62);     /* 选中行的高亮 */
+  --c-scrim: rgba(43,30,24,.32);      /* 模态遮罩 */
+  --c-selection: rgba(43,30,24,.16);
 
-  /* 主色 —— **此前读错了源码**：我把 AionUi 的 --bg-8(#4e5969) 当成主色，
-     那只是灰阶里的一档（他们拿它做次文字），结果整个界面灰扑扑没精神。
-     他们真正的语义主色是 --primary #165dff；另有一条 --aou-* 紫色品牌阶梯
-     （文件抬头就写着 "AOU Purple Theme"），品牌标记走紫、交互走蓝，分工明确。 */
-  --c-brand: #165dff;             /* 交互主色：主按钮、发送、选中、焦点 */
-  --c-brand-ink: #ffffff;         /* 主色底上的文字 */
-  --c-brand-soft: #e9efff;        /* 主色浅底：选中行、用户消息底（他们的 --message-user-bg） */
-  --c-brand-line: #b7cdff;        /* 主色描边 */
-  /* AOU 品牌紫灰阶：品牌标记与装饰位用它，与交互蓝分开——全用一个色会失焦 */
-  --c-aou: #7583b2;
-  --c-aou-soft: #eff0f6;
-  --c-aou-bar: #eaecf7;           /* 助手选择条底（他们的 --color-guid-agent-bar） */
-  --c-tips: #f0f4ff;              /* 提示条底 */
+  /* 玻璃：对话面板（靠前）、右侧面板（靠后）、输入区 */
+  --glass: rgba(255,255,255,.58);
+  --glass-fx: blur(38px) saturate(160%);
+  --glass-edge: inset 0 1px 0 rgba(255,255,255,.9), inset 0 0 0 1px rgba(255,255,255,.42);
+  --glass-2: rgba(255,255,255,.34);
+  --glass-2-fx: blur(30px) saturate(140%);
+  --glass-2-edge: inset 0 1px 0 rgba(255,255,255,.62), inset 0 0 0 1px rgba(255,255,255,.30);
+  --glass-dock-fx: blur(38px) saturate(170%);
+  --c-strip: rgba(255,255,255,.90);   /* 批准条：最靠前的一层 */
+  --c-strip-edge: #FFFFFF;
+  --c-dock: rgba(255,255,255,.62);    /* 输入行 */
 
-  /* 语义色：仅在必须表意时出现 */
-  --c-link: #165dff;
-  --c-ok: #009a29;
-  --c-warn: #ff7d00;
-  --c-err: #cb2634;        /* red-7 而非 red-6：red-6 做按钮底时白字仅 3.7:1 */
-  --c-err-ink: #ffffff;      /* 危险底上的文字 */
-  --c-ok-soft: #e8ffea;
-  --c-warn-soft: #fff7e8;
-  --c-err-soft: #ffece8;
+  /* 主按钮：深墨色。橙色留给「等你动手」 */
+  --c-brand: #2B1E18;
+  --c-brand-ink: #FFF8F0;
+
+  /* 信号：只表示「要你动手」 */
+  --c-signal: #EE6430;
+  --c-signal-top: #F37A44;
+  --c-signal-hi: #FBB48E;
+  --c-signal-edge: #A8410D;
+  --c-signal-halo: rgba(238,100,48,.24);
+  --c-signal-ink: #2B1E18;
+
+  /* 语义色：仅在必须表意时出现，都压得很沉 */
+  --c-link: #1F5A9E;
+  --c-ok: #2F6B3A;
+  --c-warn: #7A4712;
+  --c-err: #A4262C;
+  --c-err-ink: #FFFFFF;
+  --c-ok-soft: rgba(47,107,58,.10);
+  --c-warn-soft: rgba(122,71,18,.08);
+  --c-err-soft: rgba(164,38,44,.08);
 
   /* ===== 字 ===== */
-  /* 字体栈：**西文在前、中文在后**，浏览器逐字符回落——拉丁走 Segoe/SF，汉字走苹方/思源。
-     此前直接照搬了 AionUi 的栈，那是给 macOS 调的（他们中文首选苹方，够好所以不引字体）；
-     搬到 Windows 桌面应用上，汉字只会落到**微软雅黑**——比旧版还退一步（旧栈特意放过 Noto Sans SC）。
-     这里按目标平台重排：Windows 11 的 Segoe UI Variable 打头，中文优先思源/鸿蒙/小米三款
-     现代开源黑体，雅黑仅兜底。仍不引 webfont（红线），改为**随包附字体**保证任何机器一致。 */
-  --f-ui: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont,
-          "Helvetica Neue", Arial,
-          "PingFang SC", "Noto Sans SC", "HarmonyOS Sans SC", "MiSans", "Source Han Sans SC",
-          "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
-  /* 等宽同理：西文等宽在前，汉字回落到上面那几款黑体（等宽字体多半不含汉字） */
-  --f-mono: "Cascadia Code", "Cascadia Mono", ui-monospace, "SF Mono", Menlo, Consolas,
-            "Liberation Mono", "Noto Sans SC", "Microsoft YaHei UI", monospace;
+  /* 西文在前、中文在后，浏览器逐字符回落：拉丁和数字走 Plus Jakarta Sans，汉字走思源。 */
+  --f-ui: "Plus Jakarta Sans", "Noto Sans SC", "PingFang SC", "HarmonyOS Sans SC", "MiSans",
+          "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --f-mono: "JetBrains Mono", "Cascadia Code", "Cascadia Mono", ui-monospace, Menlo, Consolas,
+            "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", monospace;
 
-  /* 排版档：字号/行高成对，组件只引这七档 */
-  --t-hero-size: 32px;   --t-hero-lh: 42px;   --t-hero-w: 600;   /* 原图标题约 34px */
-  --t-h1-size: 18px;     --t-h1-lh: 26px;     --t-h1-w: 600;
-  --t-h2-size: 15px;     --t-h2-lh: 22px;     --t-h2-w: 600;
-  --t-chat-size: 16px;   --t-chat-lh: 24px;             /* 对话正文 */
-  --t-body-size: 14px;   --t-body-lh: 20px;             /* 控件基准 */
-  --t-item-size: 13px;   --t-item-lh: 20px;             /* 列表行、卡片标题 */
-  --t-aux-size: 12px;    --t-aux-lh: 18px;              /* 辅助文字 */
+  /* 排版档：字号/行高成对，组件只引这八档 */
+  --t-hero-size: 22px;   --t-hero-lh: 32px;   --t-hero-w: 600;   /* 新会话页的问候 */
+  --t-h1-size: 16px;     --t-h1-lh: 24px;     --t-h1-w: 700;     /* 页内分区标题 */
+  --t-h2-size: 15px;     --t-h2-lh: 24px;     --t-h2-w: 600;     /* 行标题、批准条标题 */
+  --t-chat-size: 16px;   --t-chat-lh: 29px;             /* 对话正文 */
+  --t-body-size: 14px;   --t-body-lh: 22px;             /* 控件基准 */
+  --t-item-size: 13px;   --t-item-lh: 20px;             /* 步骤行、说明 */
+  --t-aux-size: 12px;    --t-aux-lh: 18px;              /* 辅助文字，最小一档 */
   --t-code-size: 13px;   --t-code-lh: 20px;
 
-  /* 字重只有三档：400 继承 / 500 主力（层级靠它）/ 600 仅标题 */
   --w-md: 500;
   --w-bd: 600;
 
   /* ===== 形 ===== */
-  --r-s: 8px;            /* 小控件、列表行、按钮——主力档 */
-  --r-m: 12px;           /* 中卡、下拉面板 */
-  --r-l: 16px;           /* 大卡、弹窗 */
-  --r-input: 24px;       /* 会话输入卡。同上：写 20px 但实际渲染 24px，对齐到实际值 */
-  --r-hero: 24px;        /* 欢迎页输入卡 */
-  --r-pill: 999px;       /* 胶囊选择器、进度条 */
+  --r-xs: 6px;           /* 行内代码、命令块 */
+  --r-s: 8px;            /* 按钮、列表行 */
+  --r-m: 12px;           /* 菜单、弹出面板 */
+  --r-l: 18px;           /* 玻璃面板 */
+  --r-pill: 999px;
 
-  /* 间距按已验收的实际标尺保留。--sp-7 与 --sp-5 都是20px：
-     理顺成单调标尺会改变14处间距，不属于这次零外观变化的整理。 */
   --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;
   --sp-5: 20px; --sp-6: 24px; --sp-7: 20px; --sp-8: 32px;
 
-  /* 控件高 */
+  /* 控件高。触屏上 --h-ctl 与 --h-row 加到 44，见文件末尾 */
   --h-mini: 24px; --h-ctl: 28px; --h-round: 32px; --h-row: 34px; --h-field: 36px;
 
-  /* 阴影：只有这两条合法 */
-  --sh-pop: 0 8px 24px rgba(15, 23, 42, .12);
-  /* 模态遮罩：唯一声明处，组件一律 var(--c-scrim)——散在各组件里写 rgba 就没法整体调 */
-  --c-scrim: rgba(0, 0, 0, .38);
-  --sh-focus: 0 2px 20px var(--c-brand-soft);
-  --sh-paper: 0 1px 3px rgba(0, 0, 0, .10), 0 8px 24px rgba(0, 0, 0, .06);  /* 灰底上的白纸 */
+  /* 阴影：浮层、输入区底部的落影、选中行、输入框聚焦、预览里的纸 */
+  --sh-pop: 0 12px 32px -8px rgba(150,74,32,.28), 0 0 0 1px rgba(96,58,36,.08);
+  --sh-dock: 0 18px 34px -22px rgba(150,74,32,.26);
+  --sh-sel: inset 0 1px 0 rgba(255,255,255,.9), 0 1px 2px rgba(150,74,32,.08);
+  --sh-focus: 0 0 0 3px rgba(43,30,24,.12);
+  --sh-paper: 0 1px 3px rgba(96,58,36,.14), 0 8px 24px rgba(96,58,36,.10);
 
   /* 布局尺度 */
-  --w-rail: 220px;
-  --w-rail-mini: 52px;  /* 产出物预览打开时左栏收成的图标条宽 */
-  --w-aside: 244px;
-  --w-chatcol: 372px;   /* 分栏态下对话列固定宽——产出物占主位时对话退居辅助 */
-  --w-stage: 760px;      /* 舞台内容定宽，两侧留白——长行难读是旧 UI 的通病 */
-  --h-topbar: 40px;   /* 对齐 main 的 titleBarOverlay height:40——系统在右上角画 min/max/close */
+  --w-rail: 240px;
+  --w-rail-mini: 52px;   /* 产出物预览打开时左栏收成的图标条宽 */
+  --w-aside: 288px;
+  --w-chatcol: 372px;    /* 分栏态下对话列固定宽 */
+  --w-stage: 880px;      /* 对话与管理页内容的最大宽度 */
+  --h-topbar: 48px;      /* 与 main 的 titleBarOverlay 高度一致，系统在右上角画 最小化/最大化/关闭 */
+  --gap: 12px;           /* 栏与栏、面板与窗口边的间距 */
+  --pad-pane: 72px;      /* 面板内文字到面板边的留白；顶栏标题对齐这条边 */
+  /* 系统在右上角画的 最小化/最大化/关闭 占多宽。Electron 开了 titleBarOverlay 时由
+     titlebar-area-* 给出；没有这组按钮的环境（浏览器、手机）算出来是 0。 */
+  --inset-wco: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw));
 }
 
-/* 深色：只改色，形与字一律继承——主题不该改变节奏 */
+/* 深色：只改色，形与字一律继承 */
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --c-bg: #0e0e0e;
-  --c-bg-1: #1a1a1a;
-  --c-bg-2: #262626;
-  --c-bg-3: #333333;
-  --c-line: #333333;
+  --field-base: #17120F;
+  --field:
+    radial-gradient(20.8vmax 20.8vmax at 89.7% 75.1%, rgba(255,172,86,.30) 0%, rgba(248,128,54,.13) 42%, rgba(248,128,54,0) 80%),
+    radial-gradient(38.9vmax 34.7vmax at 89.7% 76.7%, rgba(236,110,30,.40) 0%, rgba(198,72,28,.17) 44%, rgba(198,72,28,0) 76%),
+    radial-gradient(44.4vmax 22.9vmax at 100% 110%, rgba(206,60,28,.42) 0%, rgba(180,54,30,.16) 46%, rgba(180,54,30,0) 76%),
+    radial-gradient(56.9vmax 25vmax at 48% 108%, rgba(170,90,40,.12) 0%, rgba(170,90,40,0) 74%),
+    radial-gradient(31.9vmax 27.8vmax at 0% 102%, rgba(150,74,46,.06) 0%, rgba(150,74,46,.025) 46%, rgba(150,74,46,0) 76%),
+    radial-gradient(54.2vmax 36.1vmax at 100% -2%, rgba(54,88,146,.26) 0%, rgba(48,76,126,.11) 44%, rgba(48,76,126,0) 76%),
+    radial-gradient(48.6vmax 27.8vmax at 42% -10%, rgba(58,84,132,.17) 0%, rgba(58,84,132,0) 74%),
+    radial-gradient(31.9vmax 29.2vmax at 2% 16%, rgba(124,84,58,.12) 0%, rgba(124,84,58,0) 72%),
+    linear-gradient(28deg, #1B1512 0%, #171413 46%, #14161A 100%);
+  --grain-opacity: .30;
 
-  --c-ink: #ffffff;
-  --c-ink-2: #ced3da;
-  --c-ink-3: #86909c;
-  --c-ink-4: #5a5a5a;
+  --c-ink: #F4EBE3;
+  --c-ink-2: #D0C2B7;
+  --c-ink-3: #AC9E93;
+  --c-ink-4: #7D7068;
 
-  --c-brand: #4d9fff;
-  --c-brand-ink: #1a1a1a;         /* 深色下主色偏亮，白字仅 2.7:1，故取深字 */
-  --c-brand-soft: #1e2a3a;
-  --c-brand-line: #3f5878;
-  --c-aou: #a1aacb;
-  --c-aou-soft: #3d4150;
-  --c-aou-bar: #3d4150;
-  --c-tips: #1e2a3a;
+  --c-bg: #2E2420;
+  --c-bg-1: rgba(255,236,220,.05);
+  --c-bg-2: rgba(255,236,220,.10);
+  --c-bg-3: rgba(255,236,220,.16);
+  --c-chip: rgba(0,0,0,.18);
+  --c-line: rgba(0,0,0,.24);
+  --c-line-2: rgba(244,235,227,.26);
+  --c-track: rgba(255,236,220,.16);
+  --c-sel: rgba(255,255,255,.10);
+  --c-scrim: rgba(0,0,0,.5);
+  --c-selection: rgba(244,235,227,.22);
 
-  --c-link: #4d9fff;
-  --c-ok: #23c343;
-  --c-warn: #ff9a2e;
-  --c-err: #f76965;
-  --c-err-ink: #1a1a1a;      /* 深色下危险色偏亮，白字不达标，改深字 */
-  --c-ok-soft: #1a2a1c;
-  --c-warn-soft: #2a2114;
-  --c-err-soft: #2a1a1a;
+  --glass: rgba(52,41,36,.60);
+  --glass-edge: inset 0 1px 0 rgba(255,236,220,.14), inset 0 0 0 1px rgba(255,236,220,.055);
+  --glass-2: rgba(60,46,39,.44);
+  --glass-2-edge: inset 0 1px 0 rgba(255,236,220,.12), inset 0 0 0 1px rgba(255,236,220,.055);
+  --c-strip: rgba(64,50,43,.92);
+  --c-strip-edge: rgba(255,236,220,.16);
+  --c-dock: rgba(52,41,36,.66);
 
-  --sh-pop: 0 12px 32px rgba(0, 0, 0, .45);
-  --sh-paper: 0 1px 3px rgba(0, 0, 0, .5), 0 8px 24px rgba(0, 0, 0, .35);
+  --c-brand: #F4EBE3;
+  --c-brand-ink: #2B1E18;
+
+  --c-link: #9CC3F0;
+  --c-ok: #93CDA0;
+  --c-warn: #D9BC94;
+  --c-err: #F0958D;
+  --c-err-ink: #2B1E18;
+  --c-ok-soft: rgba(147,205,160,.12);
+  --c-warn-soft: rgba(217,188,148,.10);
+  --c-err-soft: rgba(240,149,141,.12);
+
+  --sh-pop: 0 16px 40px -8px rgba(0,0,0,.6), 0 0 0 1px rgba(255,236,220,.08);
+  --sh-dock: 0 18px 34px -22px rgba(0,0,0,.6);
+  --sh-sel: inset 0 1px 0 rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.18);
+  --sh-focus: 0 0 0 3px rgba(244,235,227,.16);
+  --sh-paper: 0 1px 3px rgba(0,0,0,.5), 0 8px 24px rgba(0,0,0,.35);
 }
 
-/* 跟随系统（未显式指定 data-theme 时） */
+/* 跟随系统（未显式指定 data-theme 时）。取值与上一块逐项相同，tests/theme-contrast 守着 */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --c-bg: #0e0e0e;
-    --c-bg-1: #1a1a1a;
-    --c-bg-2: #262626;
-    --c-bg-3: #333333;
-    --c-line: #333333;
-    --c-ink: #ffffff;
-    --c-ink-2: #ced3da;
-    --c-ink-3: #86909c;
-    --c-ink-4: #5a5a5a;
-    --c-brand: #4d9fff;
-    --c-brand-ink: #1a1a1a;
-    --c-brand-soft: #1e2a3a;
-    --c-brand-line: #3f5878;
-    --c-aou: #a1aacb;
-    --c-aou-soft: #3d4150;
-    --c-aou-bar: #3d4150;
-    --c-tips: #1e2a3a;
-    --c-link: #4d9fff;
-    --c-ok: #23c343;
-    --c-warn: #ff9a2e;
-    --c-err: #f76965;
-    --c-err-ink: #1a1a1a;
-    --c-ok-soft: #1a2a1c;
-    --c-warn-soft: #2a2114;
-    --c-err-soft: #2a1a1a;
-    --sh-pop: 0 12px 32px rgba(0, 0, 0, .45);
-    --sh-paper: 0 1px 3px rgba(0, 0, 0, .5), 0 8px 24px rgba(0, 0, 0, .35);
+    --field-base: #17120F;
+    --field:
+      radial-gradient(20.8vmax 20.8vmax at 89.7% 75.1%, rgba(255,172,86,.30) 0%, rgba(248,128,54,.13) 42%, rgba(248,128,54,0) 80%),
+      radial-gradient(38.9vmax 34.7vmax at 89.7% 76.7%, rgba(236,110,30,.40) 0%, rgba(198,72,28,.17) 44%, rgba(198,72,28,0) 76%),
+      radial-gradient(44.4vmax 22.9vmax at 100% 110%, rgba(206,60,28,.42) 0%, rgba(180,54,30,.16) 46%, rgba(180,54,30,0) 76%),
+      radial-gradient(56.9vmax 25vmax at 48% 108%, rgba(170,90,40,.12) 0%, rgba(170,90,40,0) 74%),
+      radial-gradient(31.9vmax 27.8vmax at 0% 102%, rgba(150,74,46,.06) 0%, rgba(150,74,46,.025) 46%, rgba(150,74,46,0) 76%),
+      radial-gradient(54.2vmax 36.1vmax at 100% -2%, rgba(54,88,146,.26) 0%, rgba(48,76,126,.11) 44%, rgba(48,76,126,0) 76%),
+      radial-gradient(48.6vmax 27.8vmax at 42% -10%, rgba(58,84,132,.17) 0%, rgba(58,84,132,0) 74%),
+      radial-gradient(31.9vmax 29.2vmax at 2% 16%, rgba(124,84,58,.12) 0%, rgba(124,84,58,0) 72%),
+      linear-gradient(28deg, #1B1512 0%, #171413 46%, #14161A 100%);
+    --grain-opacity: .30;
+    --c-ink: #F4EBE3;
+    --c-ink-2: #D0C2B7;
+    --c-ink-3: #AC9E93;
+    --c-ink-4: #7D7068;
+    --c-bg: #2E2420;
+    --c-bg-1: rgba(255,236,220,.05);
+    --c-bg-2: rgba(255,236,220,.10);
+    --c-bg-3: rgba(255,236,220,.16);
+    --c-chip: rgba(0,0,0,.18);
+    --c-line: rgba(0,0,0,.24);
+    --c-line-2: rgba(244,235,227,.26);
+    --c-track: rgba(255,236,220,.16);
+    --c-sel: rgba(255,255,255,.10);
+    --c-scrim: rgba(0,0,0,.5);
+    --c-selection: rgba(244,235,227,.22);
+    --glass: rgba(52,41,36,.60);
+    --glass-edge: inset 0 1px 0 rgba(255,236,220,.14), inset 0 0 0 1px rgba(255,236,220,.055);
+    --glass-2: rgba(60,46,39,.44);
+    --glass-2-edge: inset 0 1px 0 rgba(255,236,220,.12), inset 0 0 0 1px rgba(255,236,220,.055);
+    --c-strip: rgba(64,50,43,.92);
+    --c-strip-edge: rgba(255,236,220,.16);
+    --c-dock: rgba(52,41,36,.66);
+    --c-brand: #F4EBE3;
+    --c-brand-ink: #2B1E18;
+    --c-link: #9CC3F0;
+    --c-ok: #93CDA0;
+    --c-warn: #D9BC94;
+    --c-err: #F0958D;
+    --c-err-ink: #2B1E18;
+    --c-ok-soft: rgba(147,205,160,.12);
+    --c-warn-soft: rgba(217,188,148,.10);
+    --c-err-soft: rgba(240,149,141,.12);
+    --sh-pop: 0 16px 40px -8px rgba(0,0,0,.6), 0 0 0 1px rgba(255,236,220,.08);
+    --sh-dock: 0 18px 34px -22px rgba(0,0,0,.6);
+    --sh-sel: inset 0 1px 0 rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.18);
+    --sh-focus: 0 0 0 3px rgba(244,235,227,.16);
+    --sh-paper: 0 1px 3px rgba(0,0,0,.5), 0 8px 24px rgba(0,0,0,.35);
   }
 }
 
-/* 旧令牌的主题覆盖保留原选择器关系：系统暗色先给默认值，
-   强制浅色再覆盖它；不能让系统深色吞掉强制浅色。 */
-@media (prefers-color-scheme: dark) {
+/* 触屏：命中区不小于 44×44 */
+@media (pointer: coarse) {
+  :root { --h-ctl: 44px; --h-round: 44px; --h-row: 44px; --h-field: 44px; }
+}
+
+/* 系统开了「降低透明度」：玻璃换成不透明的纸，不再模糊 */
+@media (prefers-reduced-transparency: reduce) {
   :root {
-    --bg: oklch(.164 0 0);
-    --fill-quaternary: oklch(.713 .024 260.7 / 8%);
-    --fill-tertiary: oklch(.218 0 0);
-    --grouped-bg-secondary: oklch(.218 0 0);
-    --label: oklch(.937 .006 264.5);
-    --label-secondary: oklch(.865 .011 256.7);
-    --link: oklch(.696 .163 254.1);
-    --selection-color: oklch(.696 .163 254.1 / 25%);
-    --separator: oklch(.321 0 0);
+    --glass: var(--c-bg); --glass-2: var(--c-bg); --c-strip: var(--c-bg); --c-dock: var(--c-bg);
+    --glass-fx: none; --glass-2-fx: none; --glass-dock-fx: none;
   }
 }
-:root[data-theme="dark"] {
-  --bg: oklch(.164 0 0);
-  --fill-quaternary: oklch(.713 .024 260.7 / 8%);
-  --fill-tertiary: oklch(.218 0 0);
-  --grouped-bg-secondary: oklch(.218 0 0);
-  --label: oklch(.937 .006 264.5);
-  --label-secondary: oklch(.865 .011 256.7);
-  --link: oklch(.696 .163 254.1);
-  --selection-color: oklch(.696 .163 254.1 / 25%);
-  --separator: oklch(.321 0 0);
-}
-:root[data-theme="light"] {
-  --bg: oklch(.985 .002 247.8);
-  --fill-quaternary: oklch(.985 .002 247.8);
-  --fill-tertiary: oklch(.964 .003 264.5);
-  --grouped-bg-secondary: oklch(1 0 0);
-  --label: oklch(.247 .016 264.2);
-  --label-secondary: oklch(.42 .032 266.2);
-  --link: oklch(.537 .239 262.8);
-  --selection-color: oklch(.537 .239 262.8 / 18%);
-  --separator: oklch(.926 .007 277.2);
-}
+
+/* 留白随窗口分档收窄。data-tier 由 AppShell 写在根元素上，断点见 lib/tier.ts。
+   .pad-tight 给分栏态的窄对话列用。 */
+[data-tier="wide"] { --pad-pane: 48px; }
+[data-tier="medium"] { --pad-pane: 28px; }
+[data-tier="narrow"] { --pad-pane: 16px; --gap: 8px; }
+.pad-tight { --pad-pane: 20px; }
 
 /* ===== 基线 ===== */
 * { box-sizing: border-box; margin: 0; padding: 0; }
-/* 边框基线设 transparent 而非 currentColor：漏写颜色的边框保持隐形，
-   不会突然冒出一条黑线（AionUi preflight 同策略） */
+/* 边框基线设 transparent 而非 currentColor：漏写颜色的边框保持隐形，不会突然冒出一条黑线 */
 *, *::before, *::after { border-width: 0; border-style: solid; border-color: transparent; }
 
 html, body, #app { height: 100%; margin: 0; }
 
 body {
-  font-family: var(--font-ui);
+  font-family: var(--f-ui);
   font-size: var(--t-body-size);
-  line-height: var(--lh-normal);
-  background: var(--bg);
-  color: var(--label);
+  line-height: var(--t-body-lh);
+  background: var(--field-base);
+  color: var(--c-ink);
   font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
 
-/* 全局保留原有等宽数字；对话与Markdown正文各自显式恢复比例数字。 */
+button, input, select, textarea { font: inherit; color: inherit; }
+button { background: none; cursor: pointer; }
+
 .tnum { font-variant-numeric: tabular-nums; }
 
-::selection { background: var(--selection-color); color: var(--c-ink); }
+::selection { background: var(--c-selection); color: var(--c-ink); }
 
-/* 滚动条：默认隐形，hover 才显——AionUi 同策略，避免细长灰条切割界面 */
+/* 滚动条：默认隐形，悬停才显，避免细长灰条切割界面 */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: transparent; border-radius: 3px; }
-*:hover::-webkit-scrollbar-thumb { background: rgba(0, 0, 0, .1); }
-:root[data-theme="dark"] *:hover::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .1); }
+*:hover::-webkit-scrollbar-thumb { background: var(--c-bg-3); }
 
-/* 线性图标统一描边（组件内 <svg> 只写路径）。
-   注意：stroke 颜色由组件自己给 currentColor——这里给 fill:none 却不给 stroke，
-   漏写的图标就是全透明（T2 实拍逮到一次）。 */
-svg { stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+/* 线性图标统一描边（组件内 <svg> 只写路径）。stroke 颜色由组件自己给 currentColor。 */
+svg { stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; fill: none; }
 
 /* 焦点环：键盘可见、鼠标不可见 */
-:focus-visible { outline: 2px solid var(--c-brand); outline-offset: 2px; }
-/* 权限卡自动移到容器时也标出焦点，沿用同一套全局焦点环。 */
-.perm:focus { outline: 2px solid var(--c-brand); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--c-ink); outline-offset: 2px; }
+/* 批准条自动拿到焦点时也标出来，沿用同一套环。 */
+.perm:focus { outline: 2px solid var(--c-ink); outline-offset: 2px; }
+
+/* 光场：整窗一片，AppShell 的根元素用它。颗粒叠在渐变上，不挡点击。 */
+.field { position: relative; isolation: isolate; background: var(--field); }
+.field::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; pointer-events: none;
+  background-image: var(--grain); opacity: var(--grain-opacity); mix-blend-mode: soft-light;
+}
+
+/* ---- 玻璃原语 ----
+   模糊画在 ::before 上：宿主只多一个层叠上下文，不会变成 fixed 定位的包含块。
+   .glass 对话与管理页面板；.glass-2 右侧面板；.glass-dock 输入区（批准条与输入行自带底色）。 */
+.glass, .glass-2, .glass-dock { position: relative; isolation: isolate; border-radius: var(--r-l); }
+.glass::before, .glass-2::before, .glass-dock::before {
+  content: ''; position: absolute; inset: 0; z-index: -1; border-radius: inherit; pointer-events: none;
+}
+.glass::before {
+  background: var(--glass); box-shadow: var(--glass-edge);
+  -webkit-backdrop-filter: var(--glass-fx); backdrop-filter: var(--glass-fx);
+}
+.glass-2::before {
+  background: var(--glass-2); box-shadow: var(--glass-2-edge);
+  -webkit-backdrop-filter: var(--glass-2-fx); backdrop-filter: var(--glass-2-fx);
+}
+.glass-dock { box-shadow: var(--sh-dock); }
+.glass-dock::before { -webkit-backdrop-filter: var(--glass-dock-fx); backdrop-filter: var(--glass-dock-fx); }
+
+/* 信号点：有东西在等用户动手。全站只有这一种橙色圆点。 */
+.sig-dot {
+  flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, var(--c-signal-hi) 0%, var(--c-signal) 62%);
+  box-shadow: 0 0 0 1px var(--c-signal-edge);
+}
+.sig-dot.halo { box-shadow: 0 0 0 1px var(--c-signal-edge), 0 0 0 4px var(--c-signal-halo); }
 
 /* 排版工具类：组件引档不写值 */
 .t-hero { font-size: var(--t-hero-size); line-height: var(--t-hero-lh); font-weight: var(--t-hero-w); }
@@ -316,19 +390,14 @@ svg { stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; fill: no
 .t-item { font-size: var(--t-item-size); line-height: var(--t-item-lh); }
 .t-aux { font-size: var(--t-aux-size); line-height: var(--t-aux-lh); }
 
-/* ---- T5：表单原语（全局） ----
+/* ---- 表单原语（全局） ----
    设置/助手/定时三页有大量同形控件。scoped 样式无法共享，各页各抄一份的结果
-   必然是「同一个输入框在三页三个样子」——这正是重做前那版 UI 的病根之一。
-   故把控件外观放在这里统一定义，页面只写布局。 */
+   必然是「同一个输入框在三页三个样子」。控件外观在这里统一定义，页面只写布局。 */
 .f-sec { display: flex; flex-direction: column; gap: var(--sp-6); }
 .f-sec > h2 { margin: 0; font-size: var(--t-h1-size); line-height: var(--t-h1-lh); font-weight: var(--t-h1-w); color: var(--c-ink); }
-.f-note { margin: 0; font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-ink-3); }
+.f-note { margin: 0; font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-ink-2); }
 
-.f-card {
-  display: flex; flex-direction: column; gap: var(--sp-4);
-  padding: var(--sp-6); background: var(--c-bg);
-  border: 1px solid var(--c-line); border-radius: var(--r-m);
-}
+.f-card { display: flex; flex-direction: column; gap: var(--sp-4); }
 
 .f-label {
   display: flex; flex-direction: column; gap: var(--sp-2);
@@ -336,52 +405,60 @@ svg { stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; fill: no
   color: var(--c-ink-2); min-width: 0;
 }
 .f-label > span:first-child { font-weight: var(--w-md); color: var(--c-ink); }
-.f-hint { font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-3); }
+.f-hint { font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-2); }
 
 .f-input, .f-select, .f-area {
-  width: 100%; min-width: 0; font-family: inherit;
+  width: 100%; min-width: 0;
   font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-ink);
-  background: var(--c-bg); border: 1px solid var(--c-line); border-radius: var(--r-s);
-  padding: 0 var(--sp-4); height: var(--h-field);
+  background: var(--c-sel); border-radius: var(--r-s);
+  box-shadow: inset 0 0 0 1px var(--c-line-2);
+  padding: 0 var(--sp-3); height: var(--h-field);
 }
-.f-area { height: auto; min-height: 84px; padding: var(--sp-3) var(--sp-4); resize: vertical; }
-.f-input::placeholder, .f-area::placeholder { color: var(--c-ink-4); }
+.f-area { height: auto; min-height: 84px; padding: var(--sp-2) var(--sp-3); resize: vertical; }
+.f-input::placeholder, .f-area::placeholder { color: var(--c-ink-3); }
 .f-input:focus, .f-select:focus, .f-area:focus {
-  outline: none; border-color: var(--c-brand); box-shadow: var(--sh-focus);
+  outline: none; box-shadow: inset 0 0 0 1px var(--c-ink), var(--sh-focus);
 }
-.f-select { appearance: none; cursor: pointer; padding-right: var(--sp-7); }
+.f-select { appearance: none; -webkit-appearance: none; cursor: pointer; padding-right: var(--sp-7); }
 
 .f-row { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; }
 .f-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--sp-5); }
 @media (max-width: 720px) { .f-grid { grid-template-columns: minmax(0, 1fr); } }
 
+/* 按钮：全站一种形状。默认线框；.primary 深墨色（每个画面至多一个）；
+   .signal 余烬橙，只给「等你动手」的那一个动作（允许）；.ghost 纯文字；.danger 危险操作。 */
 .f-btn {
-  height: var(--h-ctl); padding: 0 var(--sp-5); flex: 0 0 auto;
+  height: var(--h-row); padding: 0 14px; flex: 0 0 auto;
   display: inline-flex; align-items: center; gap: var(--sp-2); justify-content: center;
-  border-radius: var(--r-s); cursor: pointer; font-family: inherit;
-  font-size: var(--t-item-size); font-weight: var(--w-md);
-  background: var(--c-bg-2); color: var(--c-ink);
-  /* 按钮文字一律不断行：「本会话允许」在 336px 对话列里曾被折成「本会话允/许」。
-     窄处该做的是整颗按钮换行（容器 flex-wrap），不是把词劈开。
-     配合 flex:0 0 auto，宽度由内容决定，不必再写 min-width。 */
+  border-radius: var(--r-s); cursor: pointer;
+  font-size: var(--t-body-size); font-weight: var(--w-md);
+  background: none; color: var(--c-ink); box-shadow: inset 0 0 0 1px var(--c-line-2);
+  /* 按钮文字一律不断行。窄处该做的是整颗按钮换行（容器 flex-wrap），不是把词劈开。 */
   white-space: nowrap;
 }
-.f-btn:hover { background: var(--c-bg-3); }
-.f-btn.primary { background: var(--c-brand); color: var(--c-brand-ink); }
-.f-btn.primary:hover { filter: brightness(1.08); }
-.f-btn.ghost { background: none; color: var(--c-ink-2); }
+.f-btn:hover { background: var(--c-bg-1); }
+.f-btn:active { background: var(--c-bg-2); }
+.f-btn.primary { background: var(--c-brand); color: var(--c-brand-ink); box-shadow: none; font-weight: var(--w-bd); padding: 0 18px; }
+.f-btn.primary:hover { filter: brightness(1.12); }
+.f-btn.signal {
+  background: linear-gradient(180deg, var(--c-signal-top) 0%, var(--c-signal) 100%);
+  color: var(--c-signal-ink); font-weight: 700; padding: 0 22px;
+  box-shadow: inset 0 1px 0 var(--c-signal-hi), inset 0 0 0 1px var(--c-signal-edge);
+}
+.f-btn.signal:hover { filter: brightness(1.04); }
+.f-btn.ghost { box-shadow: none; color: var(--c-ink-2); }
 .f-btn.ghost:hover { background: var(--c-bg-2); color: var(--c-ink); }
-.f-btn.danger { background: none; color: var(--c-err); }
+.f-btn.danger { box-shadow: none; color: var(--c-err); }
 .f-btn.danger:hover { background: var(--c-err-soft); }
 .f-btn:disabled { opacity: .45; cursor: default; }
-.f-btn:disabled:hover { background: var(--c-bg-2); filter: none; }
+.f-btn:disabled:hover { background: none; filter: none; }
 
 .f-tag {
   display: inline-flex; align-items: center; gap: var(--sp-1);
   height: var(--h-mini); padding: 0 var(--sp-3); border-radius: var(--r-pill);
   font-size: var(--t-aux-size); background: var(--c-bg-2); color: var(--c-ink-2);
 }
-.f-tag.on { background: var(--c-brand-soft); color: var(--c-brand); }
+.f-tag.on { background: var(--c-brand); color: var(--c-brand-ink); }
 .f-tag.ok { background: var(--c-ok-soft); color: var(--c-ok); }
 .f-tag.err { background: var(--c-err-soft); color: var(--c-err); }
 
@@ -390,16 +467,15 @@ svg { stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; fill: no
 .f-switch input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
 .f-switch i {
   position: absolute; inset: 0; border-radius: var(--r-pill);
-  background: var(--c-bg-3); transition: background .15s ease;
+  box-shadow: inset 0 0 0 1.5px var(--c-ink-3); transition: background .15s ease;
 }
 .f-switch i::after {
-  content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
-  border-radius: 50%; background: #fff; transition: transform .15s ease;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, .2);
+  content: ''; position: absolute; top: 4px; left: 4px; width: 12px; height: 12px;
+  border-radius: 50%; background: var(--c-ink-3); transition: transform .15s ease;
 }
-.f-switch input:checked + i { background: var(--c-brand); }
-.f-switch input:checked + i::after { transform: translateX(16px); }
-.f-switch input:focus-visible + i { outline: 2px solid var(--c-brand); outline-offset: 2px; }
+.f-switch input:checked + i { background: var(--c-brand); box-shadow: none; }
+.f-switch input:checked + i::after { transform: translateX(16px); background: var(--c-brand-ink); }
+.f-switch input:focus-visible + i { outline: 2px solid var(--c-ink); outline-offset: 2px; }
 
 /* 危险操作二次确认：删 provider / 删助手 / 解绑设备都用它，不弹系统 confirm
    （Electron 里 window.confirm 会阻塞渲染进程，且样式无法统一） */

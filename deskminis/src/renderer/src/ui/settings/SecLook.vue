@@ -33,6 +33,6 @@ const MODES: { v: ThemeMode; icon: string; label: string }[] = [
   background: var(--c-bg); border: 1px solid var(--c-line); border-radius: var(--r-s);
 }
 .mode :deep(svg) { color: var(--c-ink-3); }
-.mode.on { border-color: var(--c-brand); background: var(--c-brand-soft); color: var(--c-ink); font-weight: var(--w-md); }
+.mode.on { border-color: var(--c-brand); background: var(--c-sel); color: var(--c-ink); font-weight: var(--w-md); }
 .mode.on :deep(svg) { color: var(--c-brand); }
 </style>

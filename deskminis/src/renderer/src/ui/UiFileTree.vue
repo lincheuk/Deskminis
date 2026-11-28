@@ -61,7 +61,7 @@ watch(() => props.refreshKey, () => { if (open.value) void load(); });
   font-size: var(--t-aux-size); font-family: inherit;
 }
 .row:hover { background: var(--c-bg-2); color: var(--c-ink); }
-.row.on { background: var(--c-brand-soft); color: var(--c-ink); font-weight: var(--w-md); }
+.row.on { background: var(--c-sel); color: var(--c-ink); font-weight: var(--w-md); }
 .tw { width: 12px; flex: 0 0 auto; display: inline-flex; }
 .row :deep(svg) { color: var(--c-ink-3); flex: 0 0 auto; }
 .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

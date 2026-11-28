@@ -65,41 +65,41 @@ onBeforeUnmount(() => { if (timer) clearTimeout(timer); });
 /* S2：Markdown 正文同对话正文——比例数字（等宽数字只留给 .md-pre 代码块与读数位） */
 .md { display: flex; flex-direction: column; gap: 8px; align-self: stretch; min-width: 0; font-variant-numeric: normal; }
 .md-p { margin: 0; white-space: pre-wrap; word-break: break-word; }
-.md-h2, .md-h3 { margin: 6px 0 0; line-height: var(--lh-tight); }
+.md-h2, .md-h3 { margin: 6px 0 0; line-height: 1.3; }
 .md-h2 { font-size: 1.25em; }
 .md-h3 { font-size: 1.1em; }
 .md-code {
-  border: 1px solid var(--separator); border-radius: var(--r-md);
-  background: var(--grouped-bg-secondary); overflow: hidden; max-width: 100%;
+  border: 1px solid var(--c-line); border-radius: var(--r-m);
+  background: var(--c-chip); overflow: hidden; max-width: 100%;
 }
 .md-codebar {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--separator);
-  color: var(--label-secondary); font-size: var(--fs-micro);
+  padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--c-line);
+  color: var(--c-ink-2); font-size: var(--t-aux-size);
 }
-.md-lang { font-family: var(--font-mono); }
+.md-lang { font-family: var(--f-mono); }
 .md-copy {
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px;
-  background: none; border: none; border-radius: var(--r-control); cursor: pointer;
-  color: var(--label-secondary); font-family: var(--font-ui); font-size: var(--fs-micro);
+  background: none; border: none; border-radius: var(--r-s); cursor: pointer;
+  color: var(--c-ink-2); font-family: var(--f-ui); font-size: var(--t-aux-size);
 }
 .md-copy-placeholder { visibility: hidden; line-height: normal; }
-.md-copy:hover { background: var(--fill-tertiary); color: var(--label); }
+.md-copy:hover { background: var(--c-bg-2); color: var(--c-ink); }
 .md-pre {
   margin: 0; padding: 10px 12px; overflow: auto;
-  font-family: var(--font-mono); font-size: var(--fs-mono); line-height: 1.5; white-space: pre;
+  font-family: var(--f-mono); font-size: var(--t-code-size); line-height: 1.5; white-space: pre;
 }
 .md-ul, .md-ol { margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
 .md-li { min-width: 0; }
 .md-li > .md { gap: 4px; }
 .md-quote {
   margin: 0; padding: 2px 0 2px 10px;
-  border-left: 3px solid var(--separator); color: var(--label-secondary);
+  border-left: 3px solid var(--c-line); color: var(--c-ink-2);
 }
-.md-table { border-collapse: collapse; font-size: var(--fs-ui); max-width: 100%; }
+.md-table { border-collapse: collapse; font-size: var(--t-body-size); max-width: 100%; }
 .md-table th, .md-table td {
-  border: 1px solid var(--separator); padding: 5px 10px; text-align: left; vertical-align: top;
+  border: 1px solid var(--c-line); padding: 5px 10px; text-align: left; vertical-align: top;
 }
-.md-table th { background: var(--grouped-bg-secondary); font-weight: var(--fw-strong); }
-.md-hr { border: none; border-top: 1px solid var(--separator); margin: 4px 0; }
+.md-table th { background: var(--c-chip); font-weight: var(--w-bd); }
+.md-hr { border: none; border-top: 1px solid var(--c-line); margin: 4px 0; }
 </style>

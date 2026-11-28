@@ -1,17 +1,18 @@
 <script setup lang="ts">
-/** T 波：应用外壳（设计稿 §3）。三区栅格 TopBar / [NavRail | Stage | AsideDock]。
+/** 应用外壳：顶栏 + [左栏 | 舞台 | 右栏]，整窗铺一片光场。
  *
- *  与旧 App.vue 的实质差别：
- *  ① Stage 内容**定宽居中**（--w-stage 760），不再撑满列宽——长行难读是旧 UI 通病；
- *  ② Aside（右栏工作台）**默认展开**（wsOpen 初值 true），标题栏「工作台」钮与托盘「切换右栏」开合它。
- *     设计稿写的是默认收起；T6b 之后工作区绑定入口只在右栏「文件」tab 里，收起就把它藏进了二级界面，
- *     所以 0.3.0 保持展开，「默认收起、有产出物时自动展开」排在 W8a（W2b-11a 订正：这里原写「默认收起」，与实现相反）；
- *  ③ 欢迎态与会话态是 Stage 内两个**并列视图**，不再靠 v-if 在同一棵组件树上叠条件。 */
+ *  三栏按窗口分档收放（lib/tier）：先收右栏，再收左栏，对话和批准条在任何宽度下都在。
+ *  左栏与右栏各有两种形态：在三栏里占一列（开合由用户说了算，默认开），
+ *  或者盖在对话上的浮层（默认收着，换视图、换档位时自动收起）。
+ *    超宽：两栏都占列。
+ *    宽、中：左栏占列；右栏从右侧滑出。
+ *    窄：左栏是从左缘滑出的抽屉，右栏是底部面板（半屏起，可拉满），两者都带遮罩。
+ *  欢迎态与会话态是舞台内两个并列视图；管理页共用一块居中的玻璃面板。 */
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useChat } from '../stores/chat';
 import { subscribeTrayMenu } from '../lib/tray/menu';
 import TopBar from './TopBar.vue';
-import { toggleTheme } from '../lib/theme';
+import { tier } from '../lib/tier';
 import NavRail from './NavRail.vue';
 import StageWelcome from './StageWelcome.vue';
 import StageChat from './StageChat.vue';
@@ -28,10 +29,36 @@ import StageMarket from './StageMarket.vue';
 import TerminalPane from './TerminalPane.vue';
 
 const chat = useChat();
-const railOpen = ref(true);
-const wsOpen = ref(true);
+/** 主视图：chat（欢迎/会话由 activeId 决定）| cron | assistants | settings | devices */
+const view = ref<'chat' | 'search' | 'cron' | 'assistants' | 'market' | 'settings' | 'devices'>('chat');
+
+/** 占列形态下两栏开没开。 */
+const railPinned = ref(true);
+const asidePinned = ref(true);
+/** 浮层形态下此刻打开的是哪一个；同一时间只开一个。 */
+const overlay = ref<'rail' | 'aside' | null>(null);
+const railFloats = computed(() => tier.value === 'narrow');
+const asideFloats = computed(() => tier.value !== 'xwide');
+const railOpen = computed(() => (railFloats.value ? overlay.value === 'rail' : railPinned.value));
+const wsOpen = computed(() => (asideFloats.value ? overlay.value === 'aside' : asidePinned.value));
+function toggleRail(): void {
+  if (railFloats.value) overlay.value = overlay.value === 'rail' ? null : 'rail';
+  else railPinned.value = !railPinned.value;
+}
 /** 右栏开合。标题栏的「工作台」钮与托盘菜单的「切换右栏」走这同一个函数（W2b-11a）。 */
-function toggleAside(): void { wsOpen.value = !wsOpen.value; }
+function toggleAside(): void {
+  if (asideFloats.value) overlay.value = overlay.value === 'aside' ? null : 'aside';
+  else asidePinned.value = !asidePinned.value;
+}
+/** 底部面板拉满了没有（只在窄档有意义）。 */
+const sheetFull = ref(false);
+function closeOverlay(): void { overlay.value = null; sheetFull.value = false; }
+function overlayKey(event: KeyboardEvent): void { if (event.key === 'Escape') closeOverlay(); }
+watch(overlay, (now) => {
+  if (now) window.addEventListener('keydown', overlayKey);
+  else window.removeEventListener('keydown', overlayKey);
+});
+onScopeDispose(() => window.removeEventListener('keydown', overlayKey));
 /** 终端抽屉。默认收起——它是「需要时拉出来」的东西，常驻会白占 260px 高度。
  *  组件只在打开时挂载（v-if 不是 v-show）：xterm 是重实例，不用时不该活着。 */
 const termOpen = ref(false);
@@ -60,11 +87,22 @@ function pickTab(p: string | null): void {
 }
 /** 标签栏把哪一个标成当前。审阅面板开着时舞台上既不是哪个文档也不是纯对话：一个都不标（undefined 对不上任何标签）。 */
 const activeTab = computed(() => (reviewId.value ? undefined : previewPath.value));
-/** 主视图：chat（欢迎/会话由 activeId 决定）| cron | assistants | settings | devices */
-const view = ref<'chat' | 'search' | 'cron' | 'assistants' | 'market' | 'settings' | 'devices'>('chat');
 
 /** 会话态 = 选中了会话且它已有消息；否则欢迎态。 */
 const inChat = computed(() => !!chat.activeId && chat.messages.length > 0);
+
+/** 顶栏标题：管理页显示页名，会话显示会话名，欢迎态显示「新会话」。 */
+const PAGE_TITLE = { search: '搜索会话', cron: '定时任务', assistants: '助手', market: '扩展市场', devices: '设备', settings: '设置' } as const;
+const title = computed(() => {
+  if (view.value !== 'chat') return PAGE_TITLE[view.value];
+  return (inChat.value && chat.sessions.find(x => x.id === chat.activeId)?.title) || '新会话';
+});
+/** 产出物预览打开时左栏收成图标条，把宽度让给预览；抽屉形态不收。 */
+const railMini = computed(() => !!previewPath.value && !railFloats.value);
+const railCol = computed(() => (railFloats.value || !railOpen.value ? null : railMini.value ? 'mini' : 'full'));
+const asideCol = computed(() => !asideFloats.value && wsOpen.value && view.value === 'chat');
+// 换了视图、换了会话、窗口换了档位：浮层收起
+watch([view, () => chat.activeId, tier], closeOverlay);
 
 onMounted(() => { void chat.init(); });
 
@@ -104,7 +142,8 @@ const maxColumnWidth = computed(() => Math.max(320, splitWidth.value - 360));
 const clampColumnWidth = (width: number): number => Math.max(320, Math.min(width, maxColumnWidth.value));
 const columnWidth = computed(() => userWidth.value === null ? defaultWidth.value : clampColumnWidth(userWidth.value));
 const columnStyle = computed(() => !paneOpen.value || userWidth.value === null ? undefined : { flex: '0 0 ' + columnWidth.value + 'px' });
-const handleStyle = computed(() => userWidth.value === null ? undefined : { left: columnWidth.value - 4 + 'px' });
+/** 拖柄 8px 宽，落在对话列与预览之间那道 12px 列距的正中。 */
+const handleStyle = computed(() => userWidth.value === null ? undefined : { left: columnWidth.value + 2 + 'px' });
 const paneDragging = ref(false);
 let columnObserver: ResizeObserver | undefined;
 watch(split, el => {
@@ -182,16 +221,16 @@ onScopeDispose(() => {
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell field" :data-tier="tier">
     <TopBar
-      :rail-open="railOpen" :aside-open="wsOpen" :term-open="termOpen"
-      @toggle-rail="railOpen = !railOpen"
+      :title="title" :rail-open="railOpen" :aside-open="wsOpen" :term-open="termOpen"
+      :rail-col="railCol" :aside-col="asideCol" :aside-toggle="view === 'chat'"
+      @toggle-rail="toggleRail"
       @toggle-aside="toggleAside"
       @toggle-term="termOpen = !termOpen"
-      @toggle-theme="toggleTheme"
     />
     <div class="body">
-      <NavRail v-show="railOpen" :view="view" :compact="!!previewPath" @view="v => (view = v)" />
+      <NavRail v-show="railOpen" class="rail" :class="{ floats: railFloats }" :view="view" :compact="railMini" @view="v => (view = v)" />
 
       <main class="stage">
         <template v-if="view === 'chat'">
@@ -215,41 +254,95 @@ onScopeDispose(() => {
           </template>
           <StageWelcome v-else @view="v => (view = v)" />
         </template>
-        <StageSearch v-else-if="view === 'search'" @view="v => (view = v)" />
-        <StageCron v-else-if="view === 'cron'" />
-        <StageAssistants v-else-if="view === 'assistants'" />
-        <StageMarket v-else-if="view === 'market'" />
-        <StageDevices v-else-if="view === 'devices'" />
-        <StageSettings v-else />
+        <!-- 管理页：一块居中的玻璃面板，只包住内容，内容多了在面板里滚 -->
+        <div v-else class="page glass">
+          <StageSearch v-if="view === 'search'" @view="v => (view = v)" />
+          <StageCron v-else-if="view === 'cron'" />
+          <StageAssistants v-else-if="view === 'assistants'" />
+          <StageMarket v-else-if="view === 'market'" />
+          <StageDevices v-else-if="view === 'devices'" />
+          <StageSettings v-else />
+        </div>
         <TerminalPane v-if="termOpen" @close="termOpen = false" />
       </main>
 
-      <WorkspacePanel
-        v-show="wsOpen && view === 'chat'"
-        :selected="previewPath" :reviewing="reviewId"
-        @open="openDoc" @review="id => (reviewId = id)"
-      />
+      <aside
+        v-show="wsOpen && view === 'chat'" class="aside" aria-label="会话面板"
+        :class="asideFloats ? ['floats', { full: sheetFull }] : 'glass-2'"
+      >
+        <button
+          v-if="tier === 'narrow'" type="button" class="grab"
+          :aria-label="sheetFull ? '收成半屏' : '拉满'" @click="sheetFull = !sheetFull"
+        ></button>
+        <WorkspacePanel
+          :selected="previewPath" :reviewing="reviewId"
+          @open="openDoc" @review="id => (reviewId = id)"
+        />
+      </aside>
+      <div v-if="overlay && tier === 'narrow'" class="scrim" @click="closeOverlay"></div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.shell { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
-.body { flex: 1; min-height: 0; display: flex; }
-.stage { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--c-bg); overflow: hidden; }
-/* 舞台分栏：无预览时对话独占（内容自己定宽居中）；有预览时对话收成左边一条固定宽，
-   预览吃掉剩余——产出物是主角 */
-.split { position: relative; flex: 1; min-height: 0; display: flex; }
+.shell {
+  height: 100%; display: flex; flex-direction: column; overflow: hidden;
+  /* 刘海、圆角屏、底部横条：内容退到安全区里，光场仍铺满 */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.body { position: relative; flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: 0 var(--gap) var(--gap); }
+.stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--gap); }
+
+/* 管理页的面板：宽度封顶后居中，高度跟着内容走，顶到头才在里面滚 */
+.page {
+  flex: 0 1 auto; min-height: 0; width: min(100%, var(--w-stage)); margin: 0 auto;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+/* 各页的根原本是「撑满舞台、自带不透明底」的写法；放进面板后改成跟着内容走、透出玻璃。
+   选择器多写一层是为了压过各页自己的根规则，各页逐个换新风格时把这条和它们的旧根规则一起拿掉。 */
+.stage > .page > * { flex: 0 1 auto; min-height: 0; overflow-y: auto; background: none; }
+
+/* 右栏占列时：只包住内容，从顶上往下长，长到底了里面滚 */
+.aside {
+  flex: 0 0 var(--w-aside); align-self: flex-start; max-height: 100%; min-height: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+
+/* 浮层形态：不透明的纸，盖在对话上（手机上玻璃不超过两层，这里就不再叠一层模糊） */
+.rail.floats, .aside.floats {
+  position: absolute; z-index: 30; background: var(--c-bg); box-shadow: var(--sh-pop);
+}
+.rail.floats { top: 0; bottom: 0; left: 0; width: min(300px, 86%); border-radius: 0 var(--r-l) var(--r-l) 0; }
+.aside.floats {
+  top: 0; right: var(--gap); bottom: var(--gap); width: min(320px, 100% - var(--gap) * 2);
+  max-height: none; border-radius: var(--r-l);
+}
+[data-tier="narrow"] .aside.floats {
+  top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 56%;
+  border-radius: var(--r-l) var(--r-l) 0 0;
+}
+[data-tier="narrow"] .aside.floats.full { height: 100%; }
+/* 底部面板顶上的把手：点一下在半屏与拉满之间切换 */
+.grab { flex: 0 0 auto; height: 28px; display: flex; align-items: center; justify-content: center; }
+.grab::before { content: ''; width: 36px; height: 4px; border-radius: var(--r-pill); background: var(--c-bg-3); }
+.scrim { position: absolute; inset: 0; z-index: 29; background: var(--c-scrim); }
+
+/* 舞台分栏：无预览时对话独占；有预览时对话收成左边一条固定宽，预览吃掉剩余 */
+.split { position: relative; flex: 1; min-height: 0; display: flex; gap: var(--gap); }
 .split .chatcol { flex: 1; min-width: 0; }
 .split.withPreview .chatcol { flex: 0 0 var(--w-chatcol); }
+.split.withPreview > :last-child { border-radius: var(--r-l); overflow: hidden; }
+/* 窄、中两档放不下两列：预览独占，回对话点标签栏的「会话」 */
+[data-tier="narrow"] .split.withPreview .chatcol, [data-tier="medium"] .split.withPreview .chatcol,
+[data-tier="narrow"] .pane-handle, [data-tier="medium"] .pane-handle { display: none; }
 .pane-handle {
   position: absolute; z-index: 10; top: 0; bottom: 0;
-  left: calc(var(--w-chatcol) - 4px); width: 8px;
+  left: calc(var(--w-chatcol) + 2px); width: 8px;
   cursor: col-resize; touch-action: none;
 }
-.pane-handle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; }
+.pane-handle::after { content: ''; position: absolute; top: var(--r-l); bottom: var(--r-l); left: 3px; width: 2px; border-radius: 1px; }
 .pane-handle:hover::after, .pane-handle:focus-visible::after,
-.split[data-pane-dragging] .pane-handle::after { background: var(--c-brand); }
+.split[data-pane-dragging] .pane-handle::after { background: var(--c-ink-3); }
 .split[data-pane-dragging] { user-select: none; }
 .split[data-pane-dragging] > :last-child { pointer-events: none; }
 </style>

@@ -100,7 +100,7 @@ async function checkNow(): Promise<void> {
 .logo {
   width: 40px; height: 40px; flex: 0 0 auto; border-radius: var(--r-m);
   display: inline-flex; align-items: center; justify-content: center;
-  background: var(--c-aou); color: var(--c-brand-ink);
+  background: var(--c-ink-3); color: var(--c-brand-ink);
 }
 .idtxt { display: flex; flex-direction: column; gap: 1px; }
 .ver { color: var(--c-ink-3); font-family: var(--f-mono); }

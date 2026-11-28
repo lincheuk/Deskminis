@@ -448,7 +448,7 @@ const fmtN = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : S
 .qbox {
   flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--sp-3);
   height: var(--h-field); padding: 0 var(--sp-5);
-  background: var(--c-bg); border: 1px solid var(--c-line); border-radius: var(--r-input);
+  background: var(--c-bg); border: 1px solid var(--c-line); border-radius: var(--r-l);
 }
 .qbox:focus-within { border-color: var(--c-brand); box-shadow: var(--sh-focus); }
 .qbox :deep(svg) { color: var(--c-ink-3); flex: 0 0 auto; }
@@ -464,9 +464,9 @@ const fmtN = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : S
   background: var(--c-bg-2); color: var(--c-ink-2); font-family: inherit; font-size: var(--t-aux-size);
   display: inline-flex; align-items: center; gap: var(--sp-2);
 }
-.chip.on { background: var(--c-brand-soft); color: var(--c-brand); font-weight: var(--w-md); }
+.chip.on { background: var(--c-sel); color: var(--c-brand); font-weight: var(--w-md); }
 .chip.off { opacity: .45; }
-.tier { color: var(--c-aou); }
+.tier { color: var(--c-ink-3); }
 
 .list, .detail {
   flex: 1; min-height: 0; overflow-y: auto;
@@ -478,7 +478,7 @@ const fmtN = (n: number): string => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : S
   padding: var(--sp-5); background: var(--c-bg);
   border: 1px solid var(--c-line); border-radius: var(--r-m); font-family: inherit;
 }
-.card:hover { border-color: var(--c-brand-line); }
+.card:hover { border-color: var(--c-line-2); }
 .ctop { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .cname { font-size: var(--t-item-size); font-weight: var(--w-md); color: var(--c-ink); }
 .cdesc { color: var(--c-ink-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

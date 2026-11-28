@@ -545,7 +545,7 @@ defineExpose({
 /* hero 态：灰托盘裹白卡（AionUi 首页双层结构）——托盘让输入卡从大片留白里"坐实" */
 .wrap.hero {
   width: 100%; padding: var(--sp-2);
-  border-radius: var(--r-hero); background: var(--c-bg-2);
+  border-radius: var(--r-l); background: var(--c-bg-2);
 }
 .wrap.chat { width: 100%; }
 
@@ -556,13 +556,13 @@ defineExpose({
   padding: var(--sp-5);
   background: var(--c-bg);
   border: 1px solid var(--c-line);
-  border-radius: var(--r-input);
+  border-radius: var(--r-l);
   /* 静止零阴影——聚焦才出晕（见下） */
   box-shadow: none;
   transition: border-color .18s ease, box-shadow .18s ease;
 }
-.wrap.hero .card { border-radius: var(--r-hero); }
-.card:focus-within { border-color: var(--c-brand-line); box-shadow: var(--sh-focus); }
+.wrap.hero .card { border-radius: var(--r-l); }
+.card:focus-within { border-color: var(--c-line-2); box-shadow: var(--sh-focus); }
 
 .field {
   width: 100%; resize: none; border: none; outline: none; background: none;

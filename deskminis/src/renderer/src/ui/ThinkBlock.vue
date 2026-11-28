@@ -46,10 +46,10 @@ onBeforeUnmount(clearCleanup);
 </template>
 
 <style scoped>
-.think { border-left: 2px solid var(--c-aou); padding-left: var(--sp-5); display: flex; flex-direction: column; gap: 0; }
+.think { border-left: 2px solid var(--c-ink-3); padding-left: var(--sp-5); display: flex; flex-direction: column; gap: 0; }
 .thead { display: inline-flex; align-items: center; gap: var(--sp-2); align-self: flex-start; background: none; cursor: pointer; color: var(--c-ink-3); font-family: inherit; padding: 0; }
 .thead[aria-disabled="true"] { cursor: default; }
-.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-aou); flex: 0 0 auto; }
+.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-ink-3); flex: 0 0 auto; }
 .think.live .dot { animation: dm-think-pulse 1.2s ease-in-out infinite; }
 .chev { color: var(--c-ink-4); }
 .tbody { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 200ms cubic-bezier(0.19, 1, 0.22, 1); }

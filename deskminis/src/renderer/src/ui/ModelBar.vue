@@ -72,7 +72,7 @@ async function pick(id: string): Promise<void> {
   padding: var(--sp-2) var(--sp-3);
   border-radius: var(--r-pill);
   /* AOU 紫调长条（他们的 --color-guid-agent-bar） */
-  background: var(--c-aou-bar);
+  background: var(--c-bg-2);
   overflow-x: auto;
 }
 .cur {
@@ -84,7 +84,7 @@ async function pick(id: string): Promise<void> {
 /* 「默认模型」小标签：弱化成辅助字，模型名仍是这枚胶囊的主角 */
 .clabel { flex: 0 0 auto; font-size: var(--t-aux-size); font-weight: 400; color: var(--c-ink-3); white-space: nowrap; }
 .cname { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.div { width: 1px; height: 18px; background: var(--c-aou); opacity: .35; flex: 0 0 auto; margin: 0 var(--sp-1); }
+.div { width: 1px; height: 18px; background: var(--c-ink-3); opacity: .35; flex: 0 0 auto; margin: 0 var(--sp-1); }
 .badge {
   width: 22px; height: 22px; flex: 0 0 auto; border-radius: 7px;
   display: inline-flex; align-items: center; justify-content: center;
@@ -106,7 +106,7 @@ async function pick(id: string): Promise<void> {
 .empty {
   align-self: center; display: inline-flex; align-items: center; gap: var(--sp-2);
   height: var(--h-field); padding: 0 var(--sp-6); border-radius: var(--r-pill);
-  background: var(--c-aou-bar); color: var(--c-ink-2); cursor: pointer;
+  background: var(--c-bg-2); color: var(--c-ink-2); cursor: pointer;
   font-size: var(--t-item-size); font-family: inherit;
 }
 .empty:hover { color: var(--c-ink); }

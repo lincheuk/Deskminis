@@ -129,8 +129,8 @@ const SAMPLES = [
   background: var(--c-bg); border: 1px solid var(--c-line); border-radius: 12px;
   font-family: inherit; transition: border-color .15s ease, box-shadow .15s ease;
 }
-.acard:hover { border-color: var(--c-brand-line); box-shadow: 0 2px 10px var(--c-aou-soft); }
-.acard.on { border-color: var(--c-brand); background: var(--c-brand-soft); }
+.acard:hover { border-color: var(--c-line-2); box-shadow: 0 2px 10px var(--c-bg-2); }
+.acard.on { border-color: var(--c-brand); background: var(--c-sel); }
 .ava {
   /* 原图是**圆角方块**图标底（不是圆头像），底色各卡不同 */
   width: 34px; height: 34px; flex: 0 0 auto; border-radius: 9px;
