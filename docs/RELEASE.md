@@ -156,7 +156,7 @@ Remove-Item Env:ANTHROPIC_API_KEY, Env:DEEPSEEK_API_KEY   # 跑完清掉；这�
 | `deepseek` | `DEEPSEEK_API_KEY`（`DEEPSEEK_MODEL` 可选） | DeepSeek V4（缺省 `deepseek-v4-flash`）同样三轮；第二次请求起历史里带着工具调用，`reasoning_content` 回传不对就会 400，判失败 |
 | `compact` | `ANTHROPIC_API_KEY` 或 `DEEPSEEK_API_KEY`，有哪把跑哪边的模型 | 上下文压缩。每个模型一个四轮会话，都不用工具：第一轮带一大段填充文字和一个暗号；第一轮过后按实测的请求大小把这个模型配置的上下文窗口手动改小，第四轮开头引擎就会压缩第一轮。要求每轮正常结束、没有压缩失败、确实写下了压缩记录、压缩之后还答得出暗号——摘要的格式校验很严，失败一次这次运行就不再压缩，用户最后会落到「上下文已满」 |
 | `mcp-spaces` | 不要 key | 脚本把一个最小的 stdio MCP 服务器写进带空格的目录，参数里再带一个 `C:\Program Files\…` 形状的路径；用裸名 `node`（Windows 上经 cmd.exe 包裹）与 node 的绝对路径（Windows 上多半在 `C:\Program Files\nodejs\`）各登记一台并试连，都要列出工具 |
-| `shell-stop` | 不要 key | 用本地假端点让模型调 `shell_execute` 跑长命令（Windows 上是 `ping -t 127.0.0.1`），进程表里看到引擎名下的 ping 之后取消这一回合，断言 5 秒内这些 ping 都没了（非 Windows 上本机没有 powershell.exe 就跳过）。Windows 上先确认命令隔离开着——用户默认是开着的，没开直接判 FAIL |
+| `shell-stop` | 不要 key | 用本地假端点让模型调 `shell_execute` 跑长命令（Windows 上是 `ping -t 127.0.0.1`），进程表里看到引擎名下的 ping 之后取消这一回合，断言 5 秒内这些 ping 都没了（非 Windows 上本机缺 shell_execute 要起的程序或 ping 就跳过，跳过原因里写明缺哪个）。Windows 上先确认命令隔离开着——用户默认是开着的，没开直接判 FAIL |
 
 - **隔离**：数据根、agent 根与日志目录一律是新建的临时目录（`DESKMINIS_DATA_DIR` / `DESKMINIS_AGENT_DIR` / `DESKMINIS_LOG_DIR`）。
   agent 根单独给，Windows 上引擎才开命令隔离，和平时用的一样（只给数据根时两者重叠，隔离不开）。命令隔离开着时引擎会给用户目录下
