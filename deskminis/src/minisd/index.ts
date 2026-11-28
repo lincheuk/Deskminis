@@ -16,7 +16,7 @@ import { ChatStore } from './store/chat-store';
 import {InputQueueStore, type QueueClaim} from './store/input-queue';
 import {createInputController} from './input-controller';
 import { ProviderStore, KeyringVault, InMemoryVault, FileVault, keyringServiceFromEnv, type SecretVault, type ProviderInstance } from './store/provider-store';
-import { SecretFileVault, isHomeDataRoot } from './store/secret-file-vault';
+import { KeyFile, SecretFileVault, isHomeDataRoot } from './store/secret-file-vault';
 import { SearchProviderStore } from './store/search-provider-store';
 import { McpServersStore, type McpServerEntry } from './mcp/config';
 import { McpManager } from './mcp/manager';
@@ -424,9 +424,12 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   // W1a-9：keyring 服务名由主进程经 DESKMINIS_KEYRING_SERVICE 下发（dev 为 DeskMinis-dev），缺省仍是正式版的 DeskMinis。
   // 执行隔离第 3 步（二）：生产的密钥改存数据根里的加密文件 secrets.vault，钥匙留在凭据管理器（低完整性进程读得到凭据管理器，
   // 读不到打了标签的数据根）。老版本逐项存在凭据管理器里的，用到时和下面的启动迁移里搬过去（store/secret-file-vault.ts）
-  const keyring = process.env.DESKMINIS_E2E || process.env.DESKMINIS_TEST ? undefined : new KeyringVault(keyringServiceFromEnv(process.env));
+  // 启动方给了钥匙文件（DESKMINIS_VAULT_KEY_FILE，无界面运行用）时钥匙就在那里，不碰凭据管理器：那里没有这个数据根的老密钥要搬，删也不该删。
+  const keyFile = process.env.DESKMINIS_E2E || process.env.DESKMINIS_TEST ? undefined : process.env.DESKMINIS_VAULT_KEY_FILE || undefined;
+  const keyring = process.env.DESKMINIS_E2E || process.env.DESKMINIS_TEST || keyFile ? undefined : new KeyringVault(keyringServiceFromEnv(process.env));
   const vault: SecretVault = process.env.DESKMINIS_E2E
     ? new FileVault(root)
+    : keyFile ? new SecretFileVault(root, new KeyFile(keyFile), undefined, false)
     : (keyring === undefined ? InMemoryVault.forDataRoot(root) : new SecretFileVault(root, keyring, undefined, isHomeDataRoot(root, keyring.service, process.env)));
   const pairingStore = new PairingStore(root, vault);
   // F11C：本机配对策略落 settings 表（缺失或非法值按缺省的 legacy），每次用时现读；配对生命周期事件写审计
@@ -2522,19 +2525,28 @@ if (process.env.DESKMINIS_STANDALONE === '1') {
   // W1b-5 优雅退出：主进程退出（托盘、before-quit、重启并安装）前 postMessage({type:'shutdown'})，
   // 这里有序 close（了结权限卡、等 run 收尾、关库、放锁）再退；主进程等 5 秒，超时才 kill。
   // 以前 startMinisd 的返回值直接丢掉，close 从没接上，退出一律是硬杀。
-  // 监听在启动完成之前就挂上：启动期间收到的 shutdown 不丢，启动完立刻关；启动失败由下面的 catch 收尾退出。
-  // 不接 SIGTERM：kill() 在 POSIX 上发的就是它，接了会让主进程的超时兜底变成再等一轮。
+  // 监听在启动完成之前就挂上：启动期间收到的关停请求不丢，启动完立刻关；启动失败由下面的 catch 收尾退出。
   // 关停这条路只经 closeThenExit 退出：close 做完（关库、放锁）才 exit(0)。分支里别处不写 process.exit（守卫认这一点）。
-  process.parentPort?.on('message', (e) => {
-    if ((e?.data as { type?: unknown } | undefined)?.type !== 'shutdown') return;
-    void closeThenExit(starting, code => process.exit(code));
-  });
+  const shutdownNow = (): void => { void closeThenExit(starting, code => process.exit(code)); };
+  // 关停请求从哪来：utilityProcess 下是主进程经 parentPort 发的 shutdown 消息，这时不接 SIGTERM——
+  // 主进程等满时限后的 kill() 在 POSIX 上发的就是它，接了会让超时兜底变成再等一轮。
+  // 没有 parentPort 时（用 Node 直接起的无界面运行，或别的宿主起它）没有那条消息，就认 SIGTERM、SIGINT、SIGHUP：
+  // kill、systemd 停服务、终端里按 Ctrl+C、关掉终端，都走同一条有序关停。
+  if (process.parentPort) {
+    process.parentPort.on('message', (e) => {
+      if ((e?.data as { type?: unknown } | undefined)?.type !== 'shutdown') return;
+      shutdownNow();
+    });
+  } else {
+    for (const sig of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(sig, shutdownNow);
+  }
+  // 标准流静音在启动时就挂：读输出的一端（主进程、终端、管道另一头）一没，再写就冒出 EPIPE 或 EIO，
+  // 没有监听就是未捕获异常，引擎会在有序关停的半路上以 1 退出（proc/parent-watch.ts）。
+  muteBrokenStdio();
   // F09 属主轮询：主进程没了（被强杀、崩溃）而引擎还活着时，给自己发一条 shutdown，走与主进程请求关停完全相同的那条路
   // ——了结权限卡、停 run、回收子进程树、封账、关库、放数据根锁。没有它，引擎会握着锁一直留在后台。
-  // 标准流静音在启动时就挂：主进程一死，通往它的输出管道就断了，从那一刻到轮询发现的几秒里，一次直接写冒出来的 EPIPE
-  // 没有监听就是未捕获异常（proc/parent-watch.ts）。只在有 parentPort 时启用（真实的 utilityProcess）。
+  // 只在有 parentPort 时启用（真实的 utilityProcess）：别的起法里父进程是 shell 或 systemd，它退出不代表要关引擎。
   if (process.parentPort) {
-    muteBrokenStdio();
     watchParent({
       ppid: process.ppid,
       onGone: () => { process.parentPort?.emit('message', { data: { type: 'shutdown' } }); },

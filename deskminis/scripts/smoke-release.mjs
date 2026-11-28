@@ -1440,13 +1440,13 @@ export function engineCwd(hostPlatform, tempRoot) {
 }
 
 /**
- * 停引擎，返回它是否已经退出（没起来过、早已退出的也算退出）。引擎只在 utilityProcess 下接 shutdown 消息，这里没有那条通道，
- * 只能直接结束：先 kill()（POSIX 上是 SIGTERM，引擎不接这个信号，当场退出；Windows 上是 TerminateProcess），10 秒还没退就强杀，
- * 再等 5 秒。
+ * 停引擎，返回它是否已经退出（没起来过、早已退出的也算退出）。shutdown 消息只在 utilityProcess 下有通道，这里用 kill()：
+ * POSIX 上是 SIGTERM，没有 parentPort 的引擎按它有序关停（了结 run、结束它亲手起的进程、关库、放锁，几秒内退出）；
+ * Windows 上是 TerminateProcess，当场结束。10 秒还没退就强杀，再等 5 秒。
  * 它名下的进程不会都跟着退：Windows 上 libuv 把引擎直接起的子进程放进「句柄关闭即杀」的作业对象，但作业带
  * JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK——libuv 的 src/win/process.c（uv__init_global_job_handle）注释写明只有它亲手放进作业的进程
  * 受影响，这些进程再起的子进程不受影响——所以 shell 驱动会跟着退，驱动里起的 ping -t 照样活着（产品的 tools/shell.ts 为此才用
- * taskkill /T）；Linux 上连直接子进程也不跟着退。
+ * taskkill /T）；Linux 上有序关停只结束引擎亲手起的进程（shell 驱动），驱动再起的进程（命令里的 ping）同样活着。
  * 用例被打断时会话来不及删，这些进程就会留下：cleanup 在停引擎之前先记下整棵子树，停完再核对、结束（reapTree）。
  */
 async function stopEngine(engine, platform) {

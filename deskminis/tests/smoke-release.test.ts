@@ -25,7 +25,7 @@
  *     引擎中途被杀（一握手就 kill -9；shell-stop 里 ping 一起来就杀）时几秒内判完、不干等超时，每行都写明引擎退出了；
  *     用例进行中收到 SIGINT、SIGHUP、SIGTERM（清理途中再来一次 Ctrl+C 也一样）时照样停引擎、删临时目录，再以 128+信号号退出，
  *     打断之后不再开新的用例；停引擎前那次取进程表慢（Windows 上起 PowerShell 要一两秒，用小驱动把它放慢）时，在跑的用例
- *     也不再发新回合；shell-stop 里 ping 已经起来时按 Ctrl+C，引擎名下没跟着退的驱动与 ping 也一并结束；信号那条路等清理那一行
+ *     也不再发新回合；shell-stop 里 ping 已经起来时按 Ctrl+C，引擎名下没跟着退的进程（驱动起的 sh 与 ping）也一并结束；信号那条路等清理那一行
  *     真写出去再退（小驱动在「收到 SIG…」之后大量输出、测试这边停读一阵：POSIX 上 stdout 接管道是异步写，不等就丢掉排队的尾巴）。
  *     --memory-vault 让整条例不碰系统凭据库（与产品单测用 InMemoryVault 同一个理由）；凭据库那一半由第 1 层的假凭据库测。
  *  变异自检见各步提交正文（W3-smoke、W3-smokeb）：那里逐条列出的变异（脚本里的判定与接线，以及它守的产品链——
@@ -1873,7 +1873,7 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     } catch { return false; }
   };
 
-  it.skipIf(process.platform === 'win32' || !existsSync('/proc/self/status'))('shell-stop 里 ping 已经起来时按 Ctrl+C：清理停引擎前先记下它的整棵子树，停完把没跟着退的驱动与 ping 一并结束，写明结束了几个，再以 130 退出', async () => {
+  it.skipIf(process.platform === 'win32' || !existsSync('/proc/self/status'))('shell-stop 里 ping 已经起来时按 Ctrl+C：清理停引擎前先记下它的整棵子树，停完把没跟着退的进程（驱动起的 sh 与 ping）一并结束，写明结束了几个，再以 130 退出', async () => {
     // 假 ping 像真 ping 一样一直跑、不管父进程还在不在（最多两分钟，红的时候也不会留孤儿太久）。它一起来就先停住引擎、再给脚本发 SIGINT：
     // 引擎停住就处理不了 chat.cancel，驱动与 ping 在清理记下子树那一刻一定还挂在引擎名下（不然 shell-stop 自己的 chat.cancel
     // 可能抢先杀掉驱动，ping 被过继出去，这一例就时红时绿）；脚本是引擎的父进程，进程号取引擎 /proc/<pid>/stat 里最后一个「)」之后的第 2 段
@@ -1896,7 +1896,7 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     const r = await runScript(['--mock', '--memory-vault', '--only', 'shell-stop'], env, (all) => {
       if (enginePid === 0) enginePid = Number(/引擎：pid (\d+)/.exec(all)?.[1] ?? 0);
       if (poll || !all.includes('收到 SIGINT：')) return;
-      // 清理对停住的引擎发了 kill（SIGTERM 挂着）才放行：这时子树早已记下，引擎一恢复就被 SIGTERM 结束，处理不了任何请求
+      // 清理对停住的引擎发了 kill（SIGTERM 挂着）才放行：这时子树早已记下、连接也已断开，引擎一恢复就按 SIGTERM 有序关停，处理不了任何请求
       poll = setInterval(() => {
         if (released || !termPending(enginePid)) return;
         released = true;
@@ -1909,11 +1909,12 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     cleanups.push(() => { if (root) rmSync(root, { recursive: true, force: true }); });
     expect(released, r.out).toBe(true);
     expect({ code: r.code, signal: r.signal }, r.out).toEqual({ code: 130, signal: null });
-    // 驱动（假 powershell.exe）与 ping 都没跟着引擎退：清理把它们结束掉，清理行写明几个、是谁
+    // 引擎按 SIGTERM 有序关停时自己结束了它起的驱动（假 powershell.exe）；驱动起的 sh 与 ping 没跟着退（POSIX 上引擎只结束
+    // 亲手起的进程），清理把它们结束掉，清理行写明几个、是谁
     const cleanLine = r.out.split(/\r?\n/).find(l => /^(PASS|FAIL)\s+清理\s/.test(l)) ?? '';
     expect(cleanLine, r.out).toMatch(/^PASS\s+清理\s+引擎已停；结束了引擎名下没随它退出的 \d+ 个进程（/);
-    expect(cleanLine, r.out).toMatch(/powershell\.exe pid \d+/);
     expect(cleanLine, r.out).toMatch(/ping pid \d+/);
+    expect(cleanLine, `驱动该由引擎的有序关停结束，不该留给清理\n${r.out}`).not.toMatch(/powershell\.exe pid/);
     expect(r.out, '被打断的一轮不该再打结果表').not.toMatch(/^汇总：/m);
     for (let i = 0; procsWith(bin).length > 0 && i < 30; i++) await new Promise(res => setTimeout(res, 100));
     expect(procsWith(bin), `命令行带假 bin 的进程还在\n${r.out}`).toEqual([]);

@@ -290,10 +290,11 @@ describe('F09 源码守卫（W1–W5、W8）', () => {
     } finally {
       await run.dispose();
     }
+    // 没有 parentPort（用 Node 直接起）：标准流照样静音（读输出的一端没了，再写一样会冒错），不挂属主轮询（父进程是 shell 或 systemd）
     const absent = await runStandaloneBranch({ parentPort: false, lockHeld: true });
     try {
       await absent.settled();
-      expect(absent.spies['stdio.mute'].mock.calls).toHaveLength(0);
+      expect(absent.spies['stdio.mute'].mock.calls).toEqual([[]]);
       expect(absent.spies['parent.watch'].mock.calls).toHaveLength(0);
       expect(absent.spies['parentPort.on'].mock.calls).toHaveLength(0);
     } finally {

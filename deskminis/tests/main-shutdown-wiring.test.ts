@@ -217,6 +217,33 @@ describe('minisd：standalone 分支接 shutdown 消息', () => {
     }
   }, 60000);
 
+  it('有 parentPort（utilityProcess）时不接关停信号：主进程超时后的 kill() 要当场结束引擎', async () => {
+    const run = await runStandaloneBranch();
+    try {
+      await run.settled();
+      expect(run.signalListeners()).toEqual({ SIGTERM: 0, SIGINT: 0, SIGHUP: 0 });
+    } finally {
+      await run.dispose();
+    }
+  }, 60000);
+
+  it.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)('没有 parentPort（用 Node 直接起）时 %s 走同一条有序关停：关完、放锁，才以 0 退出', async sig => {
+    const run = await runStandaloneBranch({ parentPort: false });
+    try {
+      await run.settled();
+      expect(run.signalListeners()).toEqual({ SIGTERM: 1, SIGINT: 1, SIGHUP: 1 });
+      run.signal(sig);
+      expect(await run.exited()).toBe(0);
+      expect(run.order().filter(name => ['sync.stop', 'lock.release', 'exit'].includes(name))).toEqual(['sync.stop', 'lock.release', 'exit']);
+      // 关停途中又来一个信号（再按一次 Ctrl+C）：close 是幂等的，不另起一轮，也不提前退
+      run.signal(sig);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(run.spies['sync.stop'].mock.calls).toHaveLength(1);
+    } finally {
+      await run.dispose();
+    }
+  }, 60000);
+
   it('分支里 process.exit( 只有交给 closeThenExit 的那一处：不在 close 做完之前另退', async () => {
     // 实际RPC关闭尚未完成时不能提前exit，完成之后恰好一次exit(0)。
     let release!: () => void;
