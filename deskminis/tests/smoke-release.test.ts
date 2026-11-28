@@ -1843,6 +1843,15 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     expect(r.elapsed).toBeLessThan(90_000);
   }, 90_000);
 
+  it('只跑 compact（攒通过率时的用法）：DEEPSEEK_MODEL 换成不是 V4 族的也照跑——只有 deepseek 那一条才限定 V4', async () => {
+    const r = await runScript(['--mock', '--memory-vault', '--only', 'compact'], { ...process.env, DEEPSEEK_MODEL: 'deepseek-chat' });
+    expect(r.code, r.out).toBe(0);
+    const compact = rowBlock(r.out, 'compact');
+    expect(compact, r.out).toMatch(/^PASS/);
+    expect(compact, r.out).toMatch(/deepseek-chat：4 轮都正常结束；窗口改为 \d+ 之后触发压缩/);
+    expect(row(r.out, 'deepseek'), r.out).toMatch(/^SKIP\s+deepseek\s+跳过（--only 未选）/);
+  }, 90_000);
+
   it('打印的每一行都先脱敏：key 恰好是一定会打印的字时，输出里只剩 [已隐藏]', async () => {
     // --mock 不用环境里的 key，它们只进脱敏与明文扫描的名单。上一例那种 sk-… 形状的 key 本来就不会被打印，
     // 「输出里没有它」恒为真；这里挑两段一定会打印、又不会落进临时目录的字当 key：分隔线开头由 runSmoke 的 say 打

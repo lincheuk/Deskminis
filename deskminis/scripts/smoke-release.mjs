@@ -1403,7 +1403,8 @@ async function caseCompact(ctx) {
     }
     if (ctx.mock || has('DEEPSEEK_API_KEY')) {
       const key = ctx.mock ? mockKey('sk-smoke-mock-') : ctx.env.DEEPSEEK_API_KEY.trim();
-      const server = ctx.mock ? await startMockOpenAI({ apiKey: key, requireReasoningEcho: true }) : undefined;
+      // 这一条不挑模型（DEEPSEEK_MODEL 换成别的也能跑）：假端点只对 V4 族要求回放 reasoning_content，同真端点
+      const server = ctx.mock ? await startMockOpenAI({ apiKey: key, requireReasoningEcho: DEEPSEEK_V4_RE.test(ctx.deepseekModel) }) : undefined;
       if (server) servers.push(server);
       targets.push({ model: ctx.deepseekModel, params: { kind: 'openai-compat', modelId: ctx.deepseekModel, apiKey: key, baseUrl: server ? server.url : DEEPSEEK_BASE_URL } });
     }
