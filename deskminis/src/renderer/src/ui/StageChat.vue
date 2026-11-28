@@ -547,7 +547,10 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 }
 .back-bottom:hover { background: var(--c-bg-3); color: var(--c-ink); }
 .dock { flex: 0 0 auto; }
-.dockbox { display: flex; flex-direction: column; overflow: hidden; }
+/* 不能用 overflow: hidden 裁圆角：输入行的菜单要从这里向上弹出去。圆角交给头尾两个子元素自己带。 */
+.dockbox { display: flex; flex-direction: column; }
+.dockbox > :first-child { border-top-left-radius: var(--r-l); border-top-right-radius: var(--r-l); }
+.dockbox > :last-child { border-bottom-left-radius: var(--r-l); border-bottom-right-radius: var(--r-l); }
 
 /* W2b-2 别的会话在等批准的提示行：与权限卡、任务面板的「等你批准」同一图标同一令牌（盾牌 + 警示色）。
    正文用主文字色——橙字压在浅橙底上对比度不到 3:1（PermCard .note 同一取舍）；「去批准」是去处，走链接色 */
