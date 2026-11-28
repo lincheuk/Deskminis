@@ -104,7 +104,8 @@ export function spawnMcpProcess(
     let child: ChildProcess;
     try {
       // 包裹时也保持 shell:false——只是把命令行交给 cmd 解释，不经宿主 shell 二次展开
-      child = spawnImpl(d.file, d.args, { shell: false, cwd: opts.cwd, env: opts.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+      // 非 Windows 上自成进程组（detached）：回收时连 npx 拉起的 node 一起结束（见 proc/win-exec.ts 的 killTree）
+      child = spawnImpl(d.file, d.args, { shell: false, cwd: opts.cwd, env: opts.env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: platform !== 'win32' });
     } catch (err) {
       // EINVAL 等同步 throw（批处理护栏），与 'error' 事件同路处理
       fail(err);

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { makeBridgeEnv, resolveBridgeCliPath, resolveBridgeNode } from '../src/minisd/bridge/server';
 
 /** 下面标了 HAS_PS 的用例要起真的 powershell.exe，非 Windows 上跳过。
- *  POSIX 待移植：命令执行有了 bash 驱动之后，哨兵协议、退出码、中断、环境变量这些要在别的平台上有对应的用例。 */
+ *  别的平台上的驱动是 bash，哨兵协议、退出码、中断、环境变量这些在 tests/shell-posix.test.ts 里真起 bash 测。 */
 const HAS_PS = process.platform === 'win32';
 
 const shells: PersistentShell[] = [];

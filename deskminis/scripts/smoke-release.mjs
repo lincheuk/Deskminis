@@ -20,7 +20,7 @@
 //   3. mcp-spaces：把最小 stdio MCP 服务器写进带空格的目录，参数里再带一个 C:\Program Files\… 形状的路径；
 //      用裸名 node（Windows 上经 cmd.exe 包裹）与 node 的绝对路径（Windows 上多在 C:\Program Files\nodejs\）各登记一台并试连，要列出工具。
 //   4. shell-stop：假端点让模型调用 shell_execute 跑长命令（Windows ping -t 127.0.0.1，其它平台 ping 127.0.0.1），进程表里看到
-//      引擎名下的 ping 之后 chat.cancel，断言 5 秒内这些 ping 都没了。非 Windows 上 shell_execute 也起 powershell.exe，本机没有就跳过。
+//      引擎名下的 ping 之后 chat.cancel，断言 5 秒内这些 ping 都没了。非 Windows 上 shell_execute 起的是 bash，本机没有 bash 或 ping 就跳过。
 //
 // 隔离：数据根与日志目录是新建的临时目录（DESKMINIS_DATA_DIR / DESKMINIS_LOG_DIR）。Windows 上凭据写进系统凭据库的
 //   DeskMinis-smoke-<pid> 服务名下（DESKMINIS_KEYRING_SERVICE），结束时删掉本次写进去的条目并核对；选库、交给引擎、清理三处都先核对
@@ -122,8 +122,8 @@ export function skipReason(name, { mock, env, platform, which, only }) {
   if (name === 'anthropic' && !mock && !has('ANTHROPIC_API_KEY')) return '跳过（缺 ANTHROPIC_API_KEY）';
   if (name === 'deepseek' && !mock && !has('DEEPSEEK_API_KEY')) return '跳过（缺 DEEPSEEK_API_KEY）';
   if (name === 'shell-stop' && platform !== 'win32') {
-    // Windows 上产品按 System32 下的绝对路径起 powershell.exe，ping.exe 也在 System32；别的平台 tools/shell.ts 起的是裸名 powershell.exe
-    if (!which('powershell.exe')) return '跳过（本机找不到 powershell.exe——shell_execute 在非 Windows 上也起 powershell.exe（src/minisd/tools/shell.ts），测不了）';
+    // Windows 上产品按 System32 下的绝对路径起 powershell.exe，ping.exe 也在 System32；别的平台 tools/shell.ts 起的是 PATH 里的 bash
+    if (!which('bash')) return '跳过（本机找不到 bash——shell_execute 在非 Windows 上起 bash（src/minisd/tools/shell.ts），测不了）';
     if (!which('ping')) return '跳过（本机找不到 ping）';
   }
   return undefined;
@@ -1446,7 +1446,7 @@ export function engineCwd(hostPlatform, tempRoot) {
  * 它名下的进程不会都跟着退：Windows 上 libuv 把引擎直接起的子进程放进「句柄关闭即杀」的作业对象，但作业带
  * JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK——libuv 的 src/win/process.c（uv__init_global_job_handle）注释写明只有它亲手放进作业的进程
  * 受影响，这些进程再起的子进程不受影响——所以 shell 驱动会跟着退，驱动里起的 ping -t 照样活着（产品的 tools/shell.ts 为此才用
- * taskkill /T）；Linux 上有序关停只结束引擎亲手起的进程（shell 驱动），驱动再起的进程（命令里的 ping）同样活着。
+ * taskkill /T）；Linux 上有序关停按进程组结束 shell 驱动连同命令里起的进程，自己另开会话的进程（setsid 起的守护进程之类）照样活着。
  * 用例被打断时会话来不及删，这些进程就会留下：cleanup 在停引擎之前先记下整棵子树，停完再核对、结束（reapTree）。
  */
 async function stopEngine(engine, platform) {

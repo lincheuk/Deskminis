@@ -70,7 +70,7 @@ Node 用与 Electron 自带的同一个大版本（现在是 22）。`node_modul
 
 | 跳过的用例 | 文件里的标记 | 原因 |
 |---|---|---|
-| 要起真的 `powershell.exe` 的（`shell`、`terminal`、`bridge-*`、`rpc` 里的几例） | `HAS_PS` | 命令执行与终端现在只有 PowerShell 这一种驱动 |
+| 要起真的 `powershell.exe` 的（`shell`、`bridge-*`、`rpc` 里的几例） | `HAS_PS` | 测的是 PowerShell 驱动本身（GBK 兜底、`cmd /c`、桥）；别的平台上命令与终端用 bash 驱动，对应的用例在 `shell-posix.test.ts`，`terminal.test.ts` 按平台给命令、两边都跑 |
 | 喂 Windows 路径或依赖 NTFS 特性的（`diagnostics` 认桥运行时的两例、`windows-package-stage` 的 junction） | `WIN` 或 `process.platform` | 输入本身只在 Windows 上出现 |
 | 产品代码还没移植到别的平台的 | 注释 `POSIX 待移植` | 移植完成后去掉平台条件；`grep -rn "POSIX 待移植" tests` 列出全部 |
 

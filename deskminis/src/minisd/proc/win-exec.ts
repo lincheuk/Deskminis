@@ -91,7 +91,13 @@ export function powershellPath(env: NodeJS.ProcessEnv = process.env): string {
  * 回收子进程整棵树。参数按位置排，与 mcp/stdio.ts 原来的 killTree(child, platform, spawnImpl) 兼容。
  * - win32 且有 pid：起 <System32>\taskkill.exe /pid <pid> /T /F（windowsHide，stdio 忽略），不同步杀根；
  *   taskkill 同步抛错、发 'error'、或以非 0 退出（含被信号终止）时，兜底 child.kill(signal) 一次。
- * - 其余（非 win32，或 spawn 就失败了没有 pid）：直接 child.kill(signal)。
+ * - 非 win32 且有 pid：给以它为组长的进程组发 signal（kill(-pid)）。shell 驱动、终端、MCP 服务器在这些平台上以 detached 起，
+ *   自成进程组，命令里起的进程（ping、后台任务、npx 拉起的 node）都在组里，一起结束；自己另开会话或进程组的进程
+ *   （setsid 起的守护进程之类）收不到。不是组长的子进程没有以它的 pid 为号的进程组（进程组号就是组长的 pid，内核在组还在时
+ *   不会把这个号发给别的进程），kill(-pid) 报 ESRCH，退回 child.kill(signal)。
+ *   只对真的 spawn 起的子进程这样做：测试注入的 spawnImpl 给的是假子进程，它的 pid 不是真进程，按它发组信号会落到无关的
+ *   进程组上；这时也是 child.kill(signal)。
+ * - spawn 就失败了没有 pid：直接 child.kill(signal)。
  * - 根进程已经自己退出（exitCode 或 signalCode 已有值）：什么都不做，任何平台都一样。
  * signal 缺省不传，child.kill() 用 Node 的默认信号；shell 与终端传 'SIGKILL'，与原来的行为一致。
  * 返回回收落定的 Promise，从不拒绝（W1b-5d）：起了 taskkill 的，等它发 'exit'（非 0 先兜底）或 'error'（先兜底）才落定；
@@ -119,6 +125,9 @@ export function killTree(
     try { child.kill(signal); } catch { /* 已死进程的 kill 在个别平台会抛，吞掉 */ }
   };
   if (platform !== 'win32' || typeof child.pid !== 'number') {
+    if (platform !== 'win32' && typeof child.pid === 'number' && spawnImpl === spawn) {
+      try { process.kill(-child.pid, signal ?? 'SIGTERM'); return Promise.resolve(); } catch { /* ESRCH：不是组长 */ }
+    }
     fallback();
     return Promise.resolve();
   }

@@ -20,12 +20,12 @@
  *     脚本写出的最小 MCP 服务器能握手、列工具，参数被拆开时以 3 退出；
  *  3. 整条 --mock：先构建，再以 --mock --memory-vault 跑脚本——四个用例与「清理」都有结论、退出 0、临时目录已删；
  *     打印的每一行都先脱敏（key 恰好取一段一定会打印的字，输出里只剩 [已隐藏]）；输出管道被读的一端先关掉也不崩、照样清理；
- *     shell-stop 单独再走一遍（非 Windows 在 PATH 前面放照驱动行协议办事的假 powershell.exe 与假 ping，
+ *     shell-stop 单独再走一遍（非 Windows 在 PATH 前面放包一层的 bash（记下进程号再 exec 真的 bash）与假 ping，
  *     测的是权限卡放行、进程表里找 ping、chat.cancel 之后它退出这整条链）；清理那步的明文 key 扫描用一次植入来证明它接上了；
  *     引擎中途被杀（一握手就 kill -9；shell-stop 里 ping 一起来就杀）时几秒内判完、不干等超时，每行都写明引擎退出了；
  *     用例进行中收到 SIGINT、SIGHUP、SIGTERM（清理途中再来一次 Ctrl+C 也一样）时照样停引擎、删临时目录，再以 128+信号号退出，
  *     打断之后不再开新的用例；停引擎前那次取进程表慢（Windows 上起 PowerShell 要一两秒，用小驱动把它放慢）时，在跑的用例
- *     也不再发新回合；shell-stop 里 ping 已经起来时按 Ctrl+C，引擎名下没跟着退的进程（驱动起的 sh 与 ping）也一并结束；信号那条路等清理那一行
+ *     也不再发新回合；shell-stop 里 ping 已经起来时按 Ctrl+C，引擎名下没跟着退的进程（自己另开会话的 ping）也一并结束；信号那条路等清理那一行
  *     真写出去再退（小驱动在「收到 SIG…」之后大量输出、测试这边停读一阵：POSIX 上 stdout 接管道是异步写，不等就丢掉排队的尾巴）。
  *     --memory-vault 让整条例不碰系统凭据库（与产品单测用 InMemoryVault 同一个理由）；凭据库那一半由第 1 层的假凭据库测。
  *  变异自检见各步提交正文（W3-smoke、W3-smokeb）：那里逐条列出的变异（脚本里的判定与接线，以及它守的产品链——
@@ -260,7 +260,7 @@ describe('smoke-release：参数与跳过判定', () => {
     expect(r.status, `${argv.join(' ')}\n${String(r.stderr)}`).toBe(0);
   });
 
-  it('skipReason：缺 key 的模型用例在真 key 模式下标「跳过（缺 XXX）」，--mock 不跳；shell-stop 看本机有没有 powershell.exe 与 ping', async () => {
+  it('skipReason：缺 key 的模型用例在真 key 模式下标「跳过（缺 XXX）」，--mock 不跳；非 Windows 上 shell-stop 看本机有没有 bash 与 ping', async () => {
     const m = await load();
     const none = (): string | undefined => undefined;
     const ctx = { mock: false, env: {} as Record<string, string | undefined>, platform: 'linux', which: none };
@@ -272,9 +272,9 @@ describe('smoke-release：参数与跳过判定', () => {
     expect(m.skipReason('anthropic', { ...ctx, mock: true })).toBeUndefined();
     expect(m.skipReason('deepseek', { ...ctx, mock: true })).toBeUndefined();
     expect(m.skipReason('mcp-spaces', ctx)).toBeUndefined();
-    // 非 Windows：tools/shell.ts 也起 powershell.exe（裸名），本机没有就测不了
-    expect(m.skipReason('shell-stop', ctx)).toMatch(/^跳过（.*powershell\.exe/);
-    expect(m.skipReason('shell-stop', { ...ctx, which: (c: string) => (c === 'powershell.exe' ? '/x/powershell.exe' : undefined) })).toMatch(/^跳过（.*ping/);
+    // 非 Windows：tools/shell.ts 起 PATH 里的 bash，本机没有就测不了
+    expect(m.skipReason('shell-stop', ctx)).toMatch(/^跳过（本机找不到 bash/);
+    expect(m.skipReason('shell-stop', { ...ctx, which: (c: string) => (c === 'bash' ? '/x/bash' : undefined) })).toMatch(/^跳过（.*ping/);
     expect(m.skipReason('shell-stop', { ...ctx, which: (c: string) => `/x/${c}` })).toBeUndefined();
     // Windows：System32 下两样都在，产品也按绝对路径起
     expect(m.skipReason('shell-stop', { ...ctx, platform: 'win32' })).toBeUndefined();
@@ -1505,26 +1505,23 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
   };
   const tempRootOf = (out: string): string | undefined => /临时目录：(.+)$/m.exec(out)?.[1]?.trim();
 
-  /** 非 Windows 上 shell_execute 起的是裸名 powershell.exe：在 PATH 最前面放一个照驱动行协议办事的假货，再放一个假 ping（正文由调用方给）。
-   *  驱动把自己与引擎（它的父进程）的进程号导出给假 ping 用。 */
+  /** 非 Windows 上 shell_execute 起的是 PATH 里的 bash（src/minisd/tools/shell.ts 的 DRIVER_BASH）：在 PATH 最前面放一个包一层的 bash，
+   *  把驱动自己与引擎（它的父进程）的进程号导出给假 ping 用，再 exec 真的 bash（进程号不变，跑的还是产品的驱动）；
+   *  再放一个假 ping（正文由调用方给）。 */
   function fakeShellEnv(pingBody: string[]): Record<string, string | undefined> {
     const bin = tempDir('dm-smoke-fakebin-');
-    writeFileSync(join(bin, 'powershell.exe'), [
+    const realBash = spawnSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim();
+    expect(realBash, '本机要有 bash').not.toBe('');
+    writeFileSync(join(bin, 'bash'), [
       '#!/bin/sh',
-      '# 假 powershell.exe：每行「标记 base64(命令)」，交给 sh 跑完回一行哨兵（同 src/minisd/tools/shell.ts 的驱动）',
       'SMOKE_DRIVER_PID=$$',
       'SMOKE_ENGINE_PID=$PPID',
       'export SMOKE_DRIVER_PID SMOKE_ENGINE_PID',
-      'while IFS= read -r line; do',
-      '  marker=${line%% *}',
-      '  cmd=$(printf \'%s\' "${line#* }" | base64 -d)',
-      '  sh -c "$cmd" 2>&1',
-      '  printf \'__MINIS_DONE_%s_EXIT_%s__\\n\' "$marker" "$?"',
-      'done',
+      `exec '${realBash}' "$@"`,
       '',
     ].join('\n'));
     writeFileSync(join(bin, 'ping'), ['#!/bin/sh', ...pingBody, ''].join('\n'));
-    chmodSync(join(bin, 'powershell.exe'), 0o755);
+    chmodSync(join(bin, 'bash'), 0o755);
     chmodSync(join(bin, 'ping'), 0o755);
     return { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}` };
   }
@@ -1538,8 +1535,8 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     expect(row(r.out, 'anthropic'), r.out).toMatch(/^PASS/);
     expect(row(r.out, 'deepseek'), r.out).toMatch(/^PASS/);
     expect(row(r.out, 'mcp-spaces'), r.out).toMatch(/^PASS/);
-    // Linux 容器里没有 powershell.exe：写明原因的 SKIP（下一例用假的补上）；Windows 上真跑并 PASS
-    expect(row(r.out, 'shell-stop'), r.out).toMatch(/^(PASS|SKIP\s+shell-stop\s+跳过（.*(powershell\.exe|ping))/);
+    // 本机没有 bash 或 ping（容器里常没有 ping）：写明原因的 SKIP（下一例用假的补上）；Windows 上真跑并 PASS
+    expect(row(r.out, 'shell-stop'), r.out).toMatch(/^(PASS|SKIP\s+shell-stop\s+跳过（.*(bash|ping))/);
     expect(row(r.out, '清理'), r.out).toMatch(/^PASS/);
     expect(r.out).not.toContain(envKeyA);
     expect(r.out).not.toContain(envKeyD);
@@ -1607,8 +1604,8 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
   }, 90_000);
 
   it('shell-stop 整条走一遍：权限卡只放行那条命令，chat.cancel 后引擎名下的 ping 几秒内退出（Windows 上是真 powershell 与 ping）', async () => {
-    // 非 Windows：假 ping 在驱动（假 powershell）没了之后自己退出——于是「停止后驱动被杀」就等价于「ping 退出」，测的正是
-    // chat.cancel → shell 中断这条产品链；最多活两分钟，测试中途失败也不会在测试机上留孤儿
+    // 非 Windows：chat.cancel 中断 shell 时连驱动的进程组一起结束，假 ping 在组里；万一组没结束、只结束了驱动，它也在驱动没了之后
+    // 自己退出——于是「停止后驱动被杀」就等价于「ping 退出」，测的正是 chat.cancel → shell 中断这条产品链；最多活两分钟，测试中途失败也不会在测试机上留孤儿
     const env = process.platform === 'win32' ? { ...process.env } : fakeShellEnv([
       'parent=${SMOKE_DRIVER_PID:-$PPID}',
       'n=0',
@@ -1670,8 +1667,8 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
   // Windows 上 shell_execute 起的是 System32 下真的 powershell 与 ping，没法在 ping 起来那一刻插手；这条链上等待与收手的逻辑
   // 与平台无关（连接断开 → 回合终态 → 轮询收手），在这里验
   it.skipIf(process.platform === 'win32')('shell-stop 途中引擎崩溃：不干等轮询与超时，几秒内判 FAIL、写明引擎退出了，也不留孤儿', async () => {
-    // 假 ping 一起来就 kill -9 引擎（假驱动的父进程），模拟 shell 命令跑着时引擎崩溃，随即自己退出；
-    // 假驱动随后往已断的管道写哨兵，跟着退出
+    // 假 ping 一起来就 kill -9 引擎（驱动的父进程），模拟 shell 命令跑着时引擎崩溃，随即自己退出；
+    // 驱动（bash）随后往已断的管道写哨兵，跟着退出
     const env = fakeShellEnv(['kill -9 "$SMOKE_ENGINE_PID"']);
     let caseStartedAt = 0; // 从用例开始算，不算引擎起动（机器忙时起动本身就可能要好几秒）
     const r = await runScript(['--mock', '--memory-vault', '--only', 'shell-stop'], env, (all) => {
@@ -1684,10 +1681,11 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     expect(rowBlock(r.out, 'shell-stop'), r.out).toMatch(/^FAIL\s+shell-stop\s+引擎在这个用例进行中退出（SIGKILL）\n\s+\S/);
     expect(row(r.out, '清理'), r.out).toMatch(/^FAIL\s+清理\s+引擎在冒烟过程中自己退出了（SIGKILL）/);
     if (existsSync('/proc/self/cmdline')) {
-      // 命令行里带着假 bin 目录的进程（假驱动、假 ping）一个也不剩；给 3 秒余量
+      // 命令行或环境里带着假 bin 目录的进程（驱动、假 ping）一个也不剩；给 3 秒余量。驱动由包一层的 bash exec 成真的 bash，
+      // 命令行里没有这个目录，PATH 里有
       const bin = env.PATH!.split(delimiter)[0];
       const survivors = (): string[] => readdirSync('/proc').filter(n => /^\d+$/.test(n)).filter(n => {
-        try { return readFileSync(`/proc/${n}/cmdline`, 'utf8').includes(bin); } catch { return false; }
+        try { return ['cmdline', 'environ'].some(f => readFileSync(`/proc/${n}/${f}`, 'utf8').includes(bin)); } catch { return false; }
       });
       for (let i = 0; survivors().length > 0 && i < 30; i++) await new Promise(res => setTimeout(res, 100));
       expect(survivors(), r.out).toEqual([]);
@@ -1861,8 +1859,9 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
   }, 90_000);
 
   /** 命令行里带着 dir 的进程号（假 bin 目录里的假驱动、假 ping；僵尸的命令行是空的，不算）。 */
+  /** 命令行或环境里带着这个目录的进程：假 ping 的命令行里有它；包一层的 bash exec 成真的 bash 之后命令行里没有了，PATH 里还有。 */
   const procsWith = (dir: string): number[] => readdirSync('/proc').filter(n => /^\d+$/.test(n)).filter(n => {
-    try { return readFileSync(`/proc/${n}/cmdline`, 'utf8').includes(dir); } catch { return false; }
+    try { return ['cmdline', 'environ'].some(f => readFileSync(`/proc/${n}/${f}`, 'utf8').includes(dir)); } catch { return false; }
   }).map(Number);
   /** SIGTERM 是否挂在这个进程上没处理（进程被 SIGSTOP 停住时，发给它的信号都挂着，见 /proc/<pid>/status 的 SigPnd、ShdPnd）。 */
   const termPending = (pid: number): boolean => {
@@ -1873,11 +1872,13 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     } catch { return false; }
   };
 
-  it.skipIf(process.platform === 'win32' || !existsSync('/proc/self/status'))('shell-stop 里 ping 已经起来时按 Ctrl+C：清理停引擎前先记下它的整棵子树，停完把没跟着退的进程（驱动起的 sh 与 ping）一并结束，写明结束了几个，再以 130 退出', async () => {
-    // 假 ping 像真 ping 一样一直跑、不管父进程还在不在（最多两分钟，红的时候也不会留孤儿太久）。它一起来就先停住引擎、再给脚本发 SIGINT：
+  it.skipIf(process.platform === 'win32' || !existsSync('/proc/self/status'))('shell-stop 里 ping 已经起来时按 Ctrl+C：清理停引擎前先记下它的整棵子树，停完把没跟着退的进程（自己另开会话的 ping）一并结束，写明结束了几个，再以 130 退出', async () => {
+    // 假 ping 先 setsid 另开会话（像自己脱离出去的守护进程）：引擎有序关停按进程组结束驱动时收不到它，它就是清理要收的那个。
+    // 它像真 ping 一样一直跑、不管父进程还在不在（最多两分钟，红的时候也不会留孤儿太久）。它一起来就先停住引擎、再给脚本发 SIGINT：
     // 引擎停住就处理不了 chat.cancel，驱动与 ping 在清理记下子树那一刻一定还挂在引擎名下（不然 shell-stop 自己的 chat.cancel
     // 可能抢先杀掉驱动，ping 被过继出去，这一例就时红时绿）；脚本是引擎的父进程，进程号取引擎 /proc/<pid>/stat 里最后一个「)」之后的第 2 段
     const env = fakeShellEnv([
+      '[ -n "$SMOKE_ESCAPED" ] || { SMOKE_ESCAPED=1; export SMOKE_ESCAPED; exec setsid "$0" "$@"; }',
       'kill -STOP "$SMOKE_ENGINE_PID"',
       'script=$(sed -e \'s/^.*) [^ ]* \\([0-9][0-9]*\\) .*$/\\1/\' "/proc/$SMOKE_ENGINE_PID/stat")',
       'kill -INT "$script"',
@@ -1909,12 +1910,10 @@ describe.runIf(IN_ELECTRON)('smoke-release：整条 --mock（先构建）', () =
     cleanups.push(() => { if (root) rmSync(root, { recursive: true, force: true }); });
     expect(released, r.out).toBe(true);
     expect({ code: r.code, signal: r.signal }, r.out).toEqual({ code: 130, signal: null });
-    // 引擎按 SIGTERM 有序关停时自己结束了它起的驱动（假 powershell.exe）；驱动起的 sh 与 ping 没跟着退（POSIX 上引擎只结束
-    // 亲手起的进程），清理把它们结束掉，清理行写明几个、是谁
+    // 引擎按 SIGTERM 有序关停时连进程组结束了驱动（bash）；另开会话的 ping 没跟着退，清理把它结束掉，清理行写明几个、是谁。
+    // 驱动不该出现在这一行：它该由引擎自己结束，不该留给清理
     const cleanLine = r.out.split(/\r?\n/).find(l => /^(PASS|FAIL)\s+清理\s/.test(l)) ?? '';
-    expect(cleanLine, r.out).toMatch(/^PASS\s+清理\s+引擎已停；结束了引擎名下没随它退出的 \d+ 个进程（/);
-    expect(cleanLine, r.out).toMatch(/ping pid \d+/);
-    expect(cleanLine, `驱动该由引擎的有序关停结束，不该留给清理\n${r.out}`).not.toMatch(/powershell\.exe pid/);
+    expect(cleanLine, r.out).toMatch(/^PASS\s+清理\s+引擎已停；结束了引擎名下没随它退出的 1 个进程（ping pid \d+）/);
     expect(r.out, '被打断的一轮不该再打结果表').not.toMatch(/^汇总：/m);
     for (let i = 0; procsWith(bin).length > 0 && i < 30; i++) await new Promise(res => setTimeout(res, 100));
     expect(procsWith(bin), `命令行带假 bin 的进程还在\n${r.out}`).toEqual([]);
