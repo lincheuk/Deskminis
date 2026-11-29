@@ -158,7 +158,8 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
     <div class="brand"><template v-if="!props.compact">DeskMinis</template></div>
 
     <div class="nav">
-      <button class="newbtn" type="button" :title="props.compact ? '新建会话' : ''" @click="newChat">
+      <!-- 新会话页（还没有选中会话）算作停在「新建会话」上 -->
+      <button class="newbtn" type="button" :class="{ on: props.view === 'chat' && !chat.activeId }" :aria-current="props.view === 'chat' && !chat.activeId ? 'page' : undefined" :title="props.compact ? '新建会话' : ''" @click="newChat">
         <UiIcon name="plus" :size="16" /><span v-if="!props.compact">新建会话</span>
       </button>
       <button class="navit" type="button" :class="{ on: props.view === 'search' }" :aria-current="props.view === 'search' ? 'page' : undefined" :title="props.compact ? '搜索会话' : ''" @click="emit('view', 'search')">
@@ -286,9 +287,9 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
 }
 .newbtn { font-weight: var(--w-bd); }
 .newbtn:hover, .navit:hover { background: var(--c-bg-2); }
-.navit.on { background: var(--c-sel); box-shadow: var(--sh-sel); font-weight: var(--w-bd); }
+.newbtn.on, .navit.on { background: var(--c-sel); box-shadow: var(--sh-sel); font-weight: var(--w-bd); }
 /* 抽屉（AppShell 加的 .floats）垫的是不透明的纸，浅色下半透明白的选中底落在纸上看不出来，换成一层墨色 */
-.rail.floats .navit.on, .rail.floats .srw.on { background: var(--c-bg-2); }
+.rail.floats .newbtn.on, .rail.floats .navit.on, .rail.floats .srw.on { background: var(--c-bg-2); }
 .cnt { font-size: var(--t-aux-size); font-weight: 400; color: var(--c-ink-2); }
 
 /* 滚动框向两侧撑到栏边、再用内边距把行推回原位：选中行的落影和焦点环不被滚动框裁掉 */

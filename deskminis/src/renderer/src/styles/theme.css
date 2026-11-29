@@ -347,10 +347,9 @@ svg { stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; fill: no
 
 /* 焦点环：键盘可见、鼠标不可见 */
 :focus-visible { outline: 2px solid var(--c-ink); outline-offset: 2px; }
-/* 批准条一出现就自动拿焦点（键盘直接能按），这一圈会一直挂着，所以只描一道淡线收在条内；
-   用键盘切进来时换成上面那套深色环。 */
-.perm:focus { outline: 1px solid var(--c-line-2); outline-offset: -1px; }
-.perm:focus-visible { outline: 2px solid var(--c-ink); outline-offset: -2px; }
+/* 批准条一出现就自动拿焦点（键盘直接能按），焦点会一直停在这里。浏览器把这种程序给的焦点
+   也算作 :focus-visible，深色环就会一直挂着、压过条里的内容，所以这里只描一道淡线收在条内。 */
+.perm:focus, .perm:focus-visible { outline: 1px solid var(--c-line-2); outline-offset: -1px; }
 
 /* 光场：整窗一片，AppShell 的根元素用它。颗粒叠在渐变上，不挡点击。 */
 .field { position: relative; isolation: isolate; background: var(--field); }
