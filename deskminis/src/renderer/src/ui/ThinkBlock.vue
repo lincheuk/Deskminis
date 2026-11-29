@@ -32,29 +32,45 @@ onBeforeUnmount(clearCleanup);
 </script>
 
 <template>
-  <div v-if="props.text" class="think" :class="{ live: props.live }">
-    <button class="thead t-aux" type="button" :aria-expanded="open" :aria-disabled="props.live"
+  <!-- 思考文字本身就是开关：收起时只露一行，展开看全文。不画边条、圆点，也不写「展开 / 收起」。 -->
+  <div v-if="props.text" class="think">
+    <button class="tbtn" type="button" :aria-expanded="open" :aria-disabled="props.live"
       :title="props.live ? '生成中保持展开' : undefined" @click="toggle">
-      <span class="dot"></span>
-      <span>{{ props.live ? '正在思考' : '思考过程' }}</span>
-      <span class="chev">{{ open ? '收起' : '展开' }}</span>
+      <span v-if="props.live" class="tlive">正在思考</span>
+      <span v-else class="sr">思考过程：</span>
+      <span class="tbody" :class="{ open }" @transitionend="transitioned">
+        <!-- 收起态那一行只是全文开头的影子：用生成内容画，不进文本，复制、读屏、取全文都只有一份。
+             截断只需要够一行的字，不把长推理整段塞进单行排版 -->
+        <span class="tline" aria-hidden="true" :data-line="props.text.slice(0, 200)"></span>
+        <span v-if="rendered" class="tinner">{{ props.text }}</span>
+      </span>
     </button>
-    <div class="tbody" :class="{ open }" @transitionend="transitioned">
-      <div v-if="rendered" class="tinner">{{ props.text }}</div>
-    </div>
   </div>
 </template>
 
 <style scoped>
-.think { border-left: 2px solid var(--c-ink-3); padding-left: var(--sp-5); display: flex; flex-direction: column; gap: 0; }
-.thead { display: inline-flex; align-items: center; gap: var(--sp-2); align-self: flex-start; background: none; cursor: pointer; color: var(--c-ink-3); font-family: inherit; padding: 0; }
-.thead[aria-disabled="true"] { cursor: default; }
-.dot { width: 6px; height: 6px; border-radius: 50%; background: var(--c-ink-3); flex: 0 0 auto; }
-.think.live .dot { animation: dm-think-pulse 1.2s ease-in-out infinite; }
-.chev { color: var(--c-ink-4); }
-.tbody { display: grid; grid-template-rows: 0fr; transition: grid-template-rows 200ms cubic-bezier(0.19, 1, 0.22, 1); }
+/* 与正文同一条右边线：思考展开后也不比段落更宽 */
+.tbtn {
+  display: block; width: 100%; max-width: var(--w-measure); padding: 0; text-align: left; cursor: pointer;
+  color: var(--c-ink-3); font-size: var(--t-body-size); line-height: 24px;
+}
+.tbtn:hover { color: var(--c-ink-2); }
+.tbtn[aria-disabled="true"] { cursor: default; }
+.tbtn[aria-disabled="true"]:hover { color: var(--c-ink-3); }
+/* 闪动只在两档弱文字色之间来回，不调透明度：最暗的一帧也守住 4.5:1 */
+.tlive { display: block; font-weight: var(--w-md); animation: flicker 1.6s ease-in-out infinite; }
+@keyframes flicker { 50% { color: var(--c-ink-2); } }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* 那一行与全文叠在同一格里：行高撑住收起态的高度，展开时从这一行往下长，收起时缩回这一行。 */
+.tbody {
+  display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 0fr;
+  transition: grid-template-rows 200ms cubic-bezier(0.19, 1, 0.22, 1);
+}
 .tbody.open { grid-template-rows: 1fr; }
-.tinner { min-height: 0; overflow: hidden; font-size: var(--t-body-size); line-height: 1.7; color: var(--c-ink-3); white-space: pre-wrap; word-break: break-word; }
-/* 间距随正文一起折叠，0fr 不再留下 flex gap；正文仍在过渡后释放。 */
-.tinner::before { content: ''; display: block; height: var(--sp-2); }
+.tline, .tinner { grid-area: 1 / 1; min-width: 0; }
+/* overflow: hidden 会让格子不再按内容给最小高度，这一行的高度得写明 */
+.tline { min-height: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tline::before { content: attr(data-line); }
+.tinner { min-height: 0; overflow: hidden; white-space: pre-wrap; word-break: break-word; }
+.tbody.open .tline, .tbody:not(.open) .tinner { visibility: hidden; }
 </style>

@@ -166,6 +166,7 @@
   --w-chatcol: 372px;    /* 分栏态下对话列固定宽 */
   --w-stage: 880px;      /* 对话与管理页内容的最大宽度 */
   --w-settings: 988px;   /* 设置页：小节列 176 + 列距 + 内容 800 */
+  --w-measure: 640px;    /* 成段文字的最大行宽 */
   --h-topbar: 48px;      /* 与 main 的 titleBarOverlay 高度一致，系统在右上角画 最小化/最大化/关闭 */
   --gap: 12px;           /* 栏与栏、面板与窗口边的间距 */
   --pad-pane: 72px;      /* 面板内文字到面板边的留白；顶栏标题对齐这条边 */
@@ -346,8 +347,10 @@ svg { stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; fill: no
 
 /* 焦点环：键盘可见、鼠标不可见 */
 :focus-visible { outline: 2px solid var(--c-ink); outline-offset: 2px; }
-/* 批准条自动拿到焦点时也标出来，沿用同一套环。 */
-.perm:focus { outline: 2px solid var(--c-ink); outline-offset: 2px; }
+/* 批准条一出现就自动拿焦点（键盘直接能按），这一圈会一直挂着，所以只描一道淡线收在条内；
+   用键盘切进来时换成上面那套深色环。 */
+.perm:focus { outline: 1px solid var(--c-line-2); outline-offset: -1px; }
+.perm:focus-visible { outline: 2px solid var(--c-ink); outline-offset: -2px; }
 
 /* 光场：整窗一片，AppShell 的根元素用它。颗粒叠在渐变上，不挡点击。 */
 .field { position: relative; isolation: isolate; background: var(--field); }

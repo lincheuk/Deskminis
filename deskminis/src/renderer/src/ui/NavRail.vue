@@ -1,7 +1,6 @@
 <script setup lang="ts">
-/** T 波：左导航。与旧 SessionList 的实质差别（设计稿 §3）——
- *  它是**分组导航**（会话/定时/助手三区 + 底部入口），不是一条会话列表加底部按钮。
- *  会话按自然日分组（lib/nav/group 纯模块），行高 34、圆角 8、选中用主色浅底。 */
+/** 左栏：没有底色，文字直接落在光场上。从上到下是字标、导航行、按自然日分组的会话
+ *  （lib/nav/group 纯模块）、底部的设置与设备。所在视图与当前会话用同一种选中高亮。 */
 import { computed, ref, watch } from 'vue';
 import { useChat } from '../stores/chat';
 import { rpc } from '../rpc';
@@ -22,16 +21,18 @@ const nowSec = ref(Math.floor(Date.now() / 1000));
 setInterval(() => { nowSec.value = Math.floor(Date.now() / 1000); }, 60_000);
 
 const groups = computed(() => groupSessions(chat.sessions, nowSec.value));
-const emojiOf = (id: string): string => chat.assistants.find(a => a.id === id)?.avatar ?? '';
 /** W2b-2：哪些会话的回合正卡在权限卡上。卡只在它自己的会话里渲染，行上不标的话，
  *  用户在别的会话里看不出谁在等——没人去批，那张卡 90 秒后被自动拒绝。 */
 const waiting = computed(() => waitingSessionIds(chat.pendingPerms));
-/** 会话前的彩色小图标：原图每条 conversation 都带一个彩色圆图标，
- *  一列纯文字很难扫。没有助手 emoji 时退化成纯色圆点，色相由会话 id 派生（稳定）。 */
-function dotStyle(id: string): Record<string, string> {
-  let h = 0;
-  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) % 360;
-  return { background: `oklch(0.90 0.08 ${h})`, color: `oklch(0.45 0.15 ${h})` };
+/** 收起了哪些分组（按组名记）。只在本窗口有效，不持久化。 */
+const collapsed = ref(new Set<string>());
+function toggleGroup(label: string): void {
+  if (collapsed.value.has(label)) collapsed.value.delete(label);
+  else collapsed.value.add(label);
+}
+/** 收起的组里，在等批准的会话照样露在外面：藏起来就没人去批，卡 90 秒后被自动拒绝。 */
+function shownItems(g: (typeof groups.value)[number]) {
+  return collapsed.value.has(g.label) ? g.items.filter(s => waiting.value.has(s.id)) : g.items;
 }
 
 async function newChat(): Promise<void> {
@@ -151,50 +152,46 @@ function bindingValue(s: S): string {
 function bindingView(s: S) { return describeBinding(s.modelBinding, chat.providers, chat.modelGroups, chat.defaultProviderId); }
 </script>
 
-<template>
-  <nav class="rail" :class="{ compact: props.compact }">
-    <div class="brand">
-      <span class="mark"><UiIcon name="chat" :size="15" /></span>
-      <span v-if="!props.compact" class="bname">DeskMinis</span>
-    </div>
 
-    <button class="newbtn" type="button" :title="props.compact ? '新建会话' : ''" @click="newChat">
-      <UiIcon name="plus" :size="16" /><span v-if="!props.compact">新建会话</span>
-    </button>
+<template>
+  <nav class="rail" :class="{ compact: props.compact }" aria-label="导航与会话">
+    <div class="brand"><template v-if="!props.compact">DeskMinis</template></div>
 
     <div class="nav">
-      <button class="navit" type="button" :class="{ on: props.view === 'search' }" @click="emit('view', 'search')">
+      <button class="newbtn" type="button" :title="props.compact ? '新建会话' : ''" @click="newChat">
+        <UiIcon name="plus" :size="16" /><span v-if="!props.compact">新建会话</span>
+      </button>
+      <button class="navit" type="button" :class="{ on: props.view === 'search' }" :aria-current="props.view === 'search' ? 'page' : undefined" :title="props.compact ? '搜索会话' : ''" @click="emit('view', 'search')">
         <UiIcon name="search" :size="16" /><span v-if="!props.compact">搜索会话</span>
       </button>
-      <button class="navit" type="button" :class="{ on: props.view === 'cron' }" @click="emit('view', 'cron')">
+      <button class="navit" type="button" :class="{ on: props.view === 'cron' }" :aria-current="props.view === 'cron' ? 'page' : undefined" :title="props.compact ? '定时任务' : ''" @click="emit('view', 'cron')">
         <UiIcon name="clock" :size="16" /><span v-if="!props.compact">定时任务</span>
-        <span v-if="!props.compact && chat.cronJobs.length" class="cnt tnum">{{ chat.cronJobs.length }}</span>
       </button>
-      <button class="navit" type="button" :class="{ on: props.view === 'assistants' }" @click="emit('view', 'assistants')">
+      <button class="navit" type="button" :class="{ on: props.view === 'assistants' }" :aria-current="props.view === 'assistants' ? 'page' : undefined" :title="props.compact ? '助手' : ''" @click="emit('view', 'assistants')">
         <UiIcon name="robot" :size="16" /><span v-if="!props.compact">助手</span>
         <span v-if="!props.compact && chat.assistants.length" class="cnt tnum">{{ chat.assistants.length }}</span>
       </button>
-      <button class="navit" type="button" :class="{ on: props.view === 'market' }" @click="emit('view', 'market')">
-        <UiIcon name="puzzle" :size="16" /><span v-if="!props.compact">扩展市场</span>
+      <button class="navit" type="button" :class="{ on: props.view === 'market' }" :aria-current="props.view === 'market' ? 'page' : undefined" :title="props.compact ? '扩展市场' : ''" @click="emit('view', 'market')">
+        <UiIcon name="grid" :size="16" /><span v-if="!props.compact">扩展市场</span>
       </button>
     </div>
 
     <div v-if="!props.compact" class="list">
-      <div class="seghead">会话</div>
       <div v-if="!chat.sessions.length" class="empty">还没有会话<br />点上面「新建会话」开始</div>
       <template v-for="g in groups" :key="g.label">
-        <div class="ghead">{{ g.label }}</div>
+        <button type="button" class="ghead" :aria-expanded="!collapsed.has(g.label)" @click="toggleGroup(g.label)">
+          <span>{{ g.label }}</span><UiIcon :name="collapsed.has(g.label) ? 'chevronRight' : 'chevronDown'" :size="12" />
+        </button>
         <!-- v-for 挂在 template 上：会话行与它的行内菜单是**两个兄弟节点**。旧 SessionList 曾把 v-for
              挂在行上，菜单里的 s 变成 undefined，整个列表渲染挂掉——源码守卫与 typecheck 都抓不到，真跑才暴露。 -->
-        <template v-for="s in g.items" :key="s.id">
+        <template v-for="s in shownItems(g)" :key="s.id">
           <div class="srw" :class="{ on: s.id === chat.activeId && props.view === 'chat', open: menuFor === s.id }">
-            <button type="button" class="srow" @click="openSession(s.id)">
-              <span class="semo" :style="dotStyle(s.id)">{{ emojiOf(String(s.assistantId ?? '')) || '' }}</span>
+            <button type="button" class="srow" :aria-current="s.id === chat.activeId && props.view === 'chat' ? 'page' : undefined" @click="openSession(s.id)">
               <span class="stitle">{{ s.title || '新会话' }}</span>
               <!-- W2b-2：这个会话在等你批准。当前会话的行也标：切到设置等视图时，对话流里的卡看不见 -->
-              <span v-if="waiting.has(s.id)" class="swait" title="有权限请求等你批准" role="img" aria-label="有权限请求等你批准"><UiIcon name="shield" :size="13" /></span>
+              <span v-if="waiting.has(s.id)" class="swait" title="有权限请求等你批准" role="img" aria-label="有权限请求等你批准">等你批准<span class="sig-dot"></span></span>
             </button>
-            <button type="button" class="smore" :title="`${s.title || '新会话'} 的更多操作`" :aria-expanded="menuFor === s.id" @click.stop="toggleMenu(s.id)">⋮</button>
+            <button type="button" class="smore" :title="`${s.title || '新会话'} 的更多操作`" :aria-expanded="menuFor === s.id" @click.stop="toggleMenu(s.id)"><UiIcon name="dots" :size="16" /></button>
           </div>
           <div v-if="menuFor === s.id" class="smenu">
             <button class="mi" type="button" @click="onPin(s)">{{ s.pinnedAt ? '取消置顶' : '置顶' }}</button>
@@ -227,7 +224,7 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
                   @input="renameText = ($event.target as HTMLInputElement).value"
                   @keydown.enter="submitRename(s.id)"
                 />
-                <button class="mi mok" type="button" @click.stop="submitRename(s.id)">确认</button>
+                <button class="mi" type="button" @click.stop="submitRename(s.id)">确认</button>
               </div>
               <div v-if="renameErr" class="smenu-err">{{ renameErr }}</div>
             </template>
@@ -254,10 +251,10 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
     </div>
 
     <div class="foot">
-      <button class="navit" type="button" :class="{ on: props.view === 'settings' }" @click="emit('view', 'settings')">
-        <UiIcon name="gear" :size="16" /><span v-if="!props.compact">设置</span>
+      <button class="navit" type="button" :class="{ on: props.view === 'settings' }" :aria-current="props.view === 'settings' ? 'page' : undefined" :title="props.compact ? '设置' : ''" @click="emit('view', 'settings')">
+        <UiIcon name="sliders" :size="16" /><span v-if="!props.compact">设置</span>
       </button>
-      <button class="navit" type="button" :class="{ on: props.view === 'devices' }" :title="chat.retainedSessions.length ? '有会话已在其他设备删除，本机保留了对方没见过的内容' : ''" @click="emit('view', 'devices')">
+      <button class="navit" type="button" :class="{ on: props.view === 'devices' }" :aria-current="props.view === 'devices' ? 'page' : undefined" :title="chat.retainedSessions.length ? '有会话已在其他设备删除，本机保留了对方没见过的内容' : props.compact ? '设备' : ''" @click="emit('view', 'devices')">
         <UiIcon name="device" :size="16" /><span v-if="!props.compact">设备</span>
         <!-- F11B：有保留副本等着处理（恢复或彻底删除）时给个数 -->
         <span v-if="!props.compact && chat.retainedSessions.length" class="cnt tnum">{{ chat.retainedSessions.length }}</span>
@@ -271,88 +268,77 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
   width: var(--w-rail); flex: 0 0 var(--w-rail);
   transition: width .16s ease, flex-basis .16s ease;
   display: flex; flex-direction: column; min-height: 0;
-  /* 原图侧栏是**纯白**，只靠右侧一条线与舞台分开；我原先做成灰底，白卡浮不出来 */
-  background: var(--c-bg);
-  border-right: 1px solid var(--c-line);
+  padding: 6px 4px var(--sp-3) var(--sp-2);
 }
 
-.brand { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-5) var(--sp-5) var(--sp-3); }
-.mark {
-  width: 26px; height: 26px; border-radius: var(--r-s); flex: 0 0 auto;
-  display: inline-flex; align-items: center; justify-content: center;
-  /* 品牌标记走 AOU 紫，交互蓝留给按钮/选中——两者分工，界面才有主次 */
-  background: var(--c-ink-3); color: var(--c-brand-ink);
+.brand {
+  flex: 0 0 auto; height: 30px; display: flex; align-items: center; padding: 0 var(--sp-3);
+  font-size: var(--t-h1-size); font-weight: var(--t-h1-w); letter-spacing: -.01em; color: var(--c-ink);
 }
-.bname { font-size: var(--t-h2-size); line-height: var(--t-h2-lh); font-weight: var(--w-bd); color: var(--c-ink); }
 
-.newbtn {
-  margin: 0 var(--sp-5) var(--sp-5); height: var(--h-field); flex: 0 0 auto;
-  display: flex; align-items: center; justify-content: center; gap: var(--sp-2);
-  border-radius: var(--r-s); cursor: pointer;
-  /* 原图是浅蓝底 + 深蓝字的**轻**按钮，不是实底大色块——实底在白侧栏里太抢 */
-  background: var(--c-sel); color: var(--c-brand);
-  font-size: var(--t-body-size); font-weight: var(--w-md); font-family: inherit;
+/* 导航行、底部入口：同一种行 */
+.nav { flex: 0 0 auto; margin-top: 14px; display: flex; flex-direction: column; }
+.newbtn, .navit {
+  display: flex; align-items: center; gap: 10px; width: 100%; flex: 0 0 auto;
+  height: var(--h-row); padding: 0 var(--sp-3); border-radius: var(--r-s);
+  color: var(--c-ink); text-align: left; white-space: nowrap;
+  font-size: var(--t-body-size); font-weight: var(--w-md);
 }
-.newbtn:hover { background: var(--c-line-2); }
+.newbtn { font-weight: var(--w-bd); }
+.newbtn:hover, .navit:hover { background: var(--c-bg-2); }
+.navit.on { background: var(--c-sel); box-shadow: var(--sh-sel); font-weight: var(--w-bd); }
+/* 抽屉（AppShell 加的 .floats）垫的是不透明的纸，浅色下半透明白的选中底落在纸上看不出来，换成一层墨色 */
+.rail.floats .navit.on, .rail.floats .srw.on { background: var(--c-bg-2); }
+.cnt { font-size: var(--t-aux-size); font-weight: 400; color: var(--c-ink-2); }
 
-.nav { padding: 0 var(--sp-3) var(--sp-3); display: flex; flex-direction: column; gap: 2px; flex: 0 0 auto; }
-.navit {
-  display: flex; align-items: center; gap: var(--sp-3); width: 100%;
-  height: var(--h-row); padding: 0 var(--sp-4); border-radius: var(--r-s);
-  background: none; color: var(--c-ink-2); cursor: pointer; text-align: left;
-  font-size: var(--t-item-size); font-family: inherit;
+/* 滚动框向两侧撑到栏边、再用内边距把行推回原位：选中行的落影和焦点环不被滚动框裁掉 */
+.list {
+  flex: 0 1 auto; min-height: 0; overflow-y: auto;
+  margin: var(--sp-2) -4px 0 calc(var(--sp-2) * -1); padding: var(--sp-1) 4px var(--sp-1) var(--sp-2);
+  display: flex; flex-direction: column;
 }
-.navit:hover { background: var(--c-bg-2); color: var(--c-ink); }
-.navit.on { background: var(--c-sel); color: var(--c-ink); font-weight: var(--w-md); }
-.navit > span:first-of-type { flex: 1; min-width: 0; }
-.cnt { flex: 0 0 auto; font-size: var(--t-aux-size); color: var(--c-ink-3); }
-
-.list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--sp-3) var(--sp-3); }
-.empty {
-  font-size: var(--t-aux-size); line-height: 1.7; color: var(--c-ink-3);
-  text-align: center; padding: var(--sp-7) var(--sp-4);
-}
+.empty { padding: var(--sp-2) var(--sp-3); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-3); }
+/* 分组小标题：点一下收起或展开这一组 */
 .ghead {
-  font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-4);
-  padding: var(--sp-4) var(--sp-4) var(--sp-1);
+  flex: 0 0 auto; display: flex; align-items: center; gap: 6px;
+  height: var(--h-ctl); padding: 0 var(--sp-3); border-radius: var(--r-s);
+  font-size: var(--t-aux-size); color: var(--c-ink-3); text-align: left;
 }
-/* 段头（原图 Teams/Projects/Conversations 那一级）：比日期分组更高一层 */
-.seghead {
-  font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-3);
-  font-weight: var(--w-md); padding: var(--sp-5) var(--sp-4) var(--sp-1);
-}
-.rail.compact .seghead { display: none; }
-/* 会话行 = 行按钮 + 行尾 ⋮ 两个并列按钮（按钮里不能再嵌按钮）；hover/选中/菜单开着的底色画在包裹层 */
-.srw { display: flex; align-items: center; border-radius: var(--r-s); }
+.ghead:not(:first-child) { margin-top: 6px; }
+.ghead:hover { color: var(--c-ink); }
+
+/* 会话行 = 行按钮 + 行尾「更多」两个并列按钮（按钮里不能再嵌按钮）；悬停、选中、菜单开着的底色画在包裹层 */
+.srw { flex: 0 0 auto; display: flex; align-items: center; padding-right: var(--sp-1); border-radius: var(--r-s); }
 .srw:hover, .srw.open { background: var(--c-bg-2); }
-.srw.on { background: var(--c-sel); }
+.srw.on { background: var(--c-sel); box-shadow: var(--sh-sel); }
 .srow {
   display: flex; align-items: center; gap: var(--sp-2); flex: 1; min-width: 0;
-  height: var(--h-row); padding: 0 var(--sp-4); border-radius: var(--r-s);
-  background: none; color: var(--c-ink-2); cursor: pointer; text-align: left;
-  font-size: var(--t-item-size); font-family: inherit;
+  height: var(--h-round); padding: 0 var(--sp-2) 0 var(--sp-3);
+  color: var(--c-ink-2); text-align: left; font-size: var(--t-body-size);
 }
-.srw:hover .srow, .srw.on .srow, .srw.open .srow { color: var(--c-ink); }
-.srw.on .srow { font-weight: var(--w-md); }
-/* 行尾 ⋮：平时淡出，hover / 键盘聚焦 / 菜单开着时显形——不抢会话标题的视觉 */
+.srw:hover .srow, .srw.open .srow { color: var(--c-ink); }
+.srw.on .srow { height: var(--h-row); color: var(--c-ink); font-weight: var(--w-bd); }
+.stitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 等批准：文字加信号点。不缩，长标题让它先截断 */
+.swait {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: var(--sp-2);
+  font-size: var(--t-aux-size); font-weight: 400; color: var(--c-ink-2);
+}
+/* 行尾「更多」：平时不占位，悬停、键盘聚焦到这一行、菜单开着时才出现；触屏没有悬停，常显 */
 .smore {
-  flex: 0 0 auto; width: var(--h-ctl); height: var(--h-ctl); margin-right: var(--sp-1);
-  border-radius: var(--r-s); background: none; color: var(--c-ink-3); cursor: pointer; padding: 0;
-  font-size: var(--t-item-size); line-height: 1; opacity: 0;
+  flex: 0 0 auto; width: var(--h-ctl); height: var(--h-ctl); padding: 0; border-radius: var(--r-s);
+  display: none; align-items: center; justify-content: center; color: var(--c-ink-2);
 }
-.srw:hover .smore, .srw:focus-within .smore, .srw.open .smore { opacity: 1; }
+.srw:hover .smore, .srw:focus-within .smore, .srw.open .smore { display: inline-flex; }
+@media (hover: none) { .smore { display: inline-flex; } }
 .smore:hover { background: var(--c-bg-3); color: var(--c-ink); }
-/* 行内菜单：不浮层（.list 的 overflow:auto 会裁掉浮层） */
-.smenu {
-  margin: 2px 0 var(--sp-2) var(--sp-7); padding: var(--sp-2);
-  display: flex; flex-direction: column; gap: 2px;
-  background: var(--c-bg-1); border: 1px solid var(--c-line); border-radius: var(--r-s);
-}
+
+/* 行内菜单：不浮层（.list 的 overflow:auto 会裁掉浮层）。一列安静的文字行，缩进挂在会话行下面 */
+.smenu { margin: 2px 0 var(--sp-2) var(--sp-3); display: flex; flex-direction: column; gap: 2px; }
 .mi {
   display: flex; align-items: center; gap: var(--sp-2); width: 100%;
   height: var(--h-ctl); padding: 0 var(--sp-3); border-radius: var(--r-s);
-  background: none; color: var(--c-ink-2); cursor: pointer; text-align: left;
-  font-size: var(--t-aux-size); font-family: inherit;
+  color: var(--c-ink-2); text-align: left; font-size: var(--t-item-size); white-space: nowrap;
 }
 .mi:hover { background: var(--c-bg-2); color: var(--c-ink); }
 .mi.danger { color: var(--c-err); }
@@ -360,39 +346,22 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
 /* 删除中：两颗按钮都禁用，要看得出点不动（与 theme.css 的 .f-btn:disabled 同一档透明度） */
 .mi:disabled { opacity: .45; cursor: default; }
 .mi:disabled:hover, .mi.danger:disabled:hover { background: none; }
-.mv { margin-left: auto; color: var(--c-ink-3); }
+.mv { margin-left: auto; font-size: var(--t-aux-size); color: var(--c-ink-3); }
 .msel { cursor: default; }
-.msel:hover { background: none; }
-/* 右内边距只留箭头的位置：菜单只有 ~100px 给它，「跟随全局默认」六个字再多留就被裁 */
-.mselect { flex: 1; min-width: 0; height: var(--h-mini); padding: 0 var(--sp-5) 0 var(--sp-2); font-size: var(--t-aux-size); }
+.msel:hover { background: none; color: var(--c-ink-2); }
+/* 右内边距只留箭头的位置：菜单只有一百多像素给它，「跟随全局默认」六个字再多留就被裁 */
+.mselect { flex: 1; min-width: 0; height: var(--h-ctl); padding: 0 var(--sp-5) 0 var(--sp-2); font-size: var(--t-item-size); }
+/* 并排的两三样（输入框加确认、取消加删除）：按钮只占自己的宽，文字与上面各行对齐 */
 .mrow { display: flex; gap: var(--sp-1); align-items: center; }
-.mrow .mi { flex: 1; justify-content: center; }
-.mrow .mok { flex: 0 0 auto; }
-.minput { flex: 1; min-width: 0; height: var(--h-mini); padding: 0 var(--sp-2); font-size: var(--t-aux-size); }
+.mrow .mi { flex: 0 0 auto; width: auto; }
+.minput { flex: 1; min-width: 0; height: var(--h-ctl); padding: 0 var(--sp-2); font-size: var(--t-item-size); }
 .mask { padding: var(--sp-1) var(--sp-3); color: var(--c-ink-2); }
-.smenu-note { padding: var(--sp-2) var(--sp-3); color: var(--c-ink-3); word-break: break-all; }
-.smenu-err { padding: var(--sp-1) var(--sp-3); font-size: var(--t-aux-size); color: var(--c-err); }
-.semo {
-  flex: 0 0 auto; width: 20px; height: 20px; border-radius: 6px;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: 12px; line-height: 1;
-}
-.stitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* W2b-2 等批准标：与权限卡、任务面板的「等你批准」同一图标同一令牌；不缩，长标题让它先截断 */
-.swait { flex: 0 0 auto; display: inline-flex; color: var(--c-warn); }
+.smenu-note { padding: var(--sp-1) var(--sp-3); color: var(--c-ink-3); word-break: break-all; }
+.smenu-err { padding: var(--sp-1) var(--sp-3); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-err); }
 
-.foot {
-  flex: 0 0 auto; padding: var(--sp-3); display: flex; flex-direction: column; gap: 2px;
-  border-top: 1px solid var(--c-line);
-}
+.foot { flex: 0 0 auto; margin-top: auto; padding-top: var(--sp-2); display: flex; flex-direction: column; }
 
-/* ---- compact：只剩一条图标栏 ---- */
-.rail.compact { width: var(--w-rail-mini); flex: 0 0 var(--w-rail-mini); }
-.rail.compact .brand { justify-content: center; padding: var(--sp-5) 0 var(--sp-3); }
-.rail.compact .newbtn { margin: 0 auto var(--sp-5); width: var(--h-round); padding: 0; }
-.rail.compact .nav,
-.rail.compact .foot { padding-left: 0; padding-right: 0; align-items: center; }
-.rail.compact .navit { width: var(--h-round); padding: 0; justify-content: center; }
-/* compact 下 .list 不渲染，但留一段弹性把底部入口压到底 */
-.rail.compact .nav { flex: 1; justify-content: flex-start; }
+/* ---- compact：只剩一条图标栏，图标与顶栏的侧栏开关对齐在同一条竖线上 ---- */
+.rail.compact { width: var(--w-rail-mini); flex: 0 0 var(--w-rail-mini); padding-left: 0; padding-right: 0; align-items: center; }
+.rail.compact .newbtn, .rail.compact .navit { width: var(--h-row); padding: 0; justify-content: center; }
 </style>

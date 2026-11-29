@@ -100,7 +100,9 @@ const title = computed(() => {
 /** 产出物预览打开时左栏收成图标条，把宽度让给预览；抽屉形态不收。 */
 const railMini = computed(() => !!previewPath.value && !railFloats.value);
 const railCol = computed(() => (railFloats.value || !railOpen.value ? null : railMini.value ? 'mini' : 'full'));
-const asideCol = computed(() => !asideFloats.value && wsOpen.value && view.value === 'chat');
+/** 右栏只在有内容的会话里出现；新会话页照定稿不带右栏，内容落在窗口正中。 */
+const asideHere = computed(() => view.value === 'chat' && inChat.value);
+const asideCol = computed(() => !asideFloats.value && wsOpen.value && asideHere.value);
 // 换了视图、换了会话、窗口换了档位：浮层收起
 watch([view, () => chat.activeId, tier], closeOverlay);
 
@@ -224,7 +226,7 @@ onScopeDispose(() => {
   <div class="shell field" :data-tier="tier">
     <TopBar
       :title="title" :rail-open="railOpen" :aside-open="wsOpen" :term-open="termOpen"
-      :rail-col="railCol" :aside-col="asideCol" :aside-toggle="view === 'chat'" :nav-title="view === 'settings'"
+      :rail-col="railCol" :aside-col="asideCol" :aside-toggle="asideHere" :nav-title="view === 'settings'"
       @toggle-rail="toggleRail"
       @toggle-aside="toggleAside"
       @toggle-term="termOpen = !termOpen"
@@ -267,7 +269,7 @@ onScopeDispose(() => {
       </main>
 
       <aside
-        v-show="wsOpen && view === 'chat'" class="aside" aria-label="会话面板"
+        v-show="wsOpen && asideHere" class="aside" aria-label="会话面板"
         :class="asideFloats ? ['floats', { full: sheetFull }] : 'glass-2'"
       >
         <button
@@ -290,7 +292,8 @@ onScopeDispose(() => {
   /* 刘海、圆角屏、底部横条：内容退到安全区里，光场仍铺满 */
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
-.body { position: relative; flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: 0 var(--gap) var(--gap); }
+/* 定稿：三栏左右各留一个列距，底下留 16 */
+.body { position: relative; flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: 0 var(--gap) var(--sp-4); }
 .stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--gap); }
 
 /* 管理页的面板：宽度封顶后居中，高度跟着内容走，顶到头才在里面滚 */

@@ -71,21 +71,28 @@ onBeforeUnmount(stopClock);
 
 <template>
   <section class="turn" data-turn-id="live">
-    <div v-if="chat.midRun" class="waiting t-aux" role="status">仍在运行（切换前的输出在本回合结束后显示）</div>
+    <div v-if="chat.midRun" class="waiting" role="status">仍在运行（切换前的输出在本回合结束后显示）</div>
     <template v-else>
-      <div v-if="showLiveReasoning(display.thinking)" class="ablock"><ThinkBlock live :text="display.thinking" /></div>
-      <div v-if="chat.toolCards.length" class="ablock"><StepGroup live :steps="liveSteps" /></div>
+      <div v-if="showLiveReasoning(display.thinking)" class="ablock k-think"><ThinkBlock live :text="display.thinking" /></div>
+      <div v-if="chat.toolCards.length" class="ablock k-steps"><StepGroup live :steps="liveSteps" /></div>
       <div v-if="streamNodes" class="ablock"><MarkdownView class="t-chat" :nodes="streamNodes" /></div>
-      <div v-else-if="chat.running" class="waiting t-aux">正在思考…</div>
+      <div v-else-if="chat.running" class="waiting pulse">正在思考…</div>
     </template>
     <div v-if="chat.running && elapsed" class="turn-elapsed t-aux tnum">已用 {{ elapsed }}</div>
   </section>
 </template>
 
 <style scoped>
-.turn { display: flex; flex-direction: column; gap: var(--sp-5); }
+/* 节奏与 StageChat 的历史回合一致：块之间 20px，思考与紧随的步骤只隔 10px */
+.turn { display: flex; flex-direction: column; }
+.turn > * + * { margin-top: var(--sp-5); }
+.turn > .k-think + .k-steps { margin-top: 10px; }
+.turn > .turn-elapsed { margin-top: var(--sp-2); }
 .ablock { color: var(--c-ink); }
 .ablock :deep(.md) { font-size: var(--t-chat-size); line-height: var(--t-chat-lh); }
 .turn-elapsed { height: 20px; line-height: 20px; flex: none; color: var(--c-ink-3); white-space: nowrap; }
-.waiting { color: var(--c-ink-3); }
+.waiting { font-size: var(--t-body-size); line-height: 24px; color: var(--c-ink-3); }
+/* 闪动只在两档弱文字色之间来回，不调透明度：最暗的一帧也守住 4.5:1 */
+.waiting.pulse { animation: flicker 1.6s ease-in-out infinite; }
+@keyframes flicker { 50% { color: var(--c-ink-2); } }
 </style>

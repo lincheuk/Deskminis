@@ -52,8 +52,9 @@ app.whenReady().then(async () => {
   let scene = 'idle';
   const engine = await startEngine({ scene: () => scene });
   const win = new BrowserWindow({
-    show: false, frame: false, width: 1440, height: 900, useContentSize: true,
-    webPreferences: { preload: join(here, 'preload.cjs'), additionalArguments: [`--shots-port=${engine.port}`] },
+    // 窗口要真的显示出来、并关掉后台节流：隐藏窗口的 capturePage 偶尔会拿到上一帧（空白页、点击前的状态）
+    show: true, frame: false, width: 1440, height: 900, useContentSize: true,
+    webPreferences: { preload: join(here, 'preload.cjs'), additionalArguments: [`--shots-port=${engine.port}`], backgroundThrottling: false },
   });
   const errors = [];
   win.webContents.on('console-message', (e) => { if (e.level === 'error') errors.push(e.message); });
@@ -86,6 +87,9 @@ app.whenReady().then(async () => {
           if (!await js(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (el) el.click(); return !!el; })()`)) console.error(`没有找到要点的元素：${selector}`);
           await sleep(300);
         }
+        // 等两帧让最后的改动画出来，再停一会儿等过渡落定
+        await js('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(1))))');
+        await sleep(1200);
         const file = join(outDir, `${name}-${theme === 'dark' ? '深色' : '浅色'}-${w}.png`);
         writeFileSync(file, (await win.webContents.capturePage()).toPNG());
         console.log(file);

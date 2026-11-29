@@ -58,28 +58,31 @@ const baseName = (p: string): string => p.split('/').pop() ?? p;
 </template>
 
 <style scoped>
+/* 标签就是安静的文字，直接落在光场上：不铺底条、不画分隔线，当前标签用选中行同一套高亮。
+   上下留一点边：横向滚动会把选中高亮的落影和焦点环裁掉 */
 .tabs {
-  flex: 0 0 auto; display: flex; align-items: flex-end; gap: var(--sp-1);
-  height: var(--h-field); padding: 0 var(--sp-3);
-  background: var(--c-bg-1); border-bottom: 1px solid var(--c-line);
-  overflow-x: auto; overflow-y: hidden;
+  flex: 0 0 auto; display: flex; align-items: center; gap: var(--sp-1);
+  padding: var(--sp-1) var(--sp-1) var(--sp-2);
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
 }
 .tab {
   display: inline-flex; align-items: center; gap: var(--sp-2); flex: 0 0 auto;
-  max-width: 220px; height: 30px; padding: 0 var(--sp-3) 0 var(--sp-4);
-  border-radius: var(--r-s) var(--r-s) 0 0;
-  background: none; color: var(--c-ink-3); cursor: pointer;
-  font-size: var(--t-aux-size); font-family: inherit;
+  max-width: 220px; height: var(--h-ctl); padding: 0 var(--sp-2) 0 var(--sp-3);
+  border-radius: var(--r-s); cursor: pointer;
+  color: var(--c-ink-2); font-size: var(--t-item-size);
 }
-.tab:hover { background: var(--c-bg-2); color: var(--c-ink-2); }
-/* 选中页与下方内容同底色，视觉上「连成一片」——这是标签页该有的从属感 */
-.tab.on { background: var(--c-bg); color: var(--c-ink); font-weight: var(--w-md); }
+.tab:hover { background: var(--c-bg-1); color: var(--c-ink); }
+.tab.on { background: var(--c-sel); box-shadow: var(--sh-sel); color: var(--c-ink); font-weight: var(--w-md); }
 .tab :deep(svg) { flex: 0 0 auto; }
-.emo { font-size: 13px; line-height: 1; flex: 0 0 auto; }
+.emo { font-size: var(--t-item-size); line-height: 1; flex: 0 0 auto; }
 .tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 关闭钮平时藏起来，悬停或焦点落在标签上才出现；没有悬停的触屏上常显 */
 .x {
-  flex: 0 0 auto; width: 16px; height: 16px; border-radius: 4px;
+  flex: 0 0 auto; width: 18px; height: 18px; border-radius: var(--r-xs);
   display: inline-flex; align-items: center; justify-content: center; color: var(--c-ink-3);
+  opacity: 0;
 }
-.x:hover { background: var(--c-bg-3); color: var(--c-ink); }
+.tab:hover .x, .tab:focus-within .x { opacity: 1; }
+.x:hover { background: var(--c-bg-2); color: var(--c-ink); }
+@media (hover: none) { .x { opacity: 1; } }
 </style>

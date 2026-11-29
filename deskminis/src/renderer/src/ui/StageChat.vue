@@ -1,6 +1,6 @@
 <script setup lang="ts">
-/** T 波：会话视图（设计稿 §3）。内容定宽居中 760，回合之间靠间距分隔而非分隔线。
- *  用户消息右对齐浅底块，助手输出**满宽文档式**（不进气泡），工具调用收进 StepGroup。 */
+/** T 波：会话视图（设计稿 §3）。回合之间靠间距分隔而非分隔线，没有气泡：
+ *  用户消息是左对齐的一行粗体加时间，助手输出**文档式**正文，工具调用收进 StepGroup。 */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useChat } from '../stores/chat';
 import type { MdNode } from '../lib/markdown/parse';
@@ -419,12 +419,16 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
               </span>
             </div>
             <div v-if="attsMissing(t.user)" class="uatt-hint">{{ ATTACHMENT_MODEL_HINT }}</div>
-            <!-- 用户正文同样可标注：旧 ChatView 两处都挂了 data-anno-root，换壳只留了助手那处。
-                 「我这句里说的是这个意思」是引用追问的常见起点，机制与助手侧完全一样。 -->
-            <div v-if="textOf(t.user)" class="ubub t-chat" data-anno-root :data-mid="t.user.id">{{ textOf(t.user) }}</div>
-            <div class="umeta t-aux tnum">{{ typeof t.user.createdAt === 'number' ? fmtHHMM(t.user.createdAt) : '' }}</div>
+            <!-- 时间跟在正文后面、同一基线；它不在标注根里，标注的偏移才只数用户自己的字 -->
+            <p class="uline">
+              <!-- 用户正文同样可标注：旧 ChatView 两处都挂了 data-anno-root，换壳只留了助手那处。
+                   「我这句里说的是这个意思」是引用追问的常见起点，机制与助手侧完全一样。
+                   类名 ubub 是 lib/scroll-anchor 认的锚点，不能改。 -->
+              <span v-if="textOf(t.user)" class="ubub" data-anno-root :data-mid="t.user.id">{{ textOf(t.user) }}</span>
+              <time class="umeta">{{ typeof t.user.createdAt === 'number' ? fmtHHMM(t.user.createdAt) : '' }}</time>
+            </p>
           </div>
-          <div v-for="(b, i) in t.blocks" :key="i" class="ablock">
+          <div v-for="(b, i) in t.blocks" :key="i" class="ablock" :class="`k-${b.kind}`">
             <MarkdownView
               v-if="b.kind === 'text'" class="t-chat"
               :nodes="b.nodes!" data-anno-root :data-mid="b.mid"
@@ -433,11 +437,8 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
             <StepGroup v-else :steps="b.steps!" />
           </div>
           <div v-if="(t.blocks.some(b => b.kind === 'text') || elapsed(t)) && !(lastTurnLive && t === turns[turns.length - 1])" class="turn-actions">
-            <button v-if="t.blocks.some(b => b.kind === 'text')" type="button" class="turn-copy" aria-label="复制这条回复" @click="copyTurn(t)">
-              <UiIcon :name="copiedTurn === t.id ? 'check' : 'copy'" :size="13" />
-              <span>{{ copiedTurn === t.id ? '已复制' : '复制' }}</span>
-            </button>
-            <span v-if="elapsed(t)" class="turn-elapsed t-aux tnum">用时 {{ elapsed(t) }}</span>
+            <button v-if="t.blocks.some(b => b.kind === 'text')" type="button" class="turn-copy" aria-label="复制这条回复" @click="copyTurn(t)">{{ copiedTurn === t.id ? '已复制' : '复制' }}</button>
+            <span v-if="elapsed(t)" class="turn-elapsed tnum">用时 {{ elapsed(t) }}</span>
           </div>
         </section>
 
@@ -448,7 +449,7 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
         <EventNotes />
 
         <div v-if="chat.lastError" class="err t-body">
-          <UiIcon name="alert" :size="16" /><span>{{ chat.lastError }}</span>
+          <UiIcon name="alert" :size="14" /><span>{{ chat.lastError }}</span>
         </div>
       </div>
       <div ref="bottomAnchor" class="bottom-anchor" aria-hidden="true"></div>
@@ -458,7 +459,7 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 
     <AnnoLayer ref="anno" :host="scroller" @quote="onQuote" />
 
-    <!-- Y5 锚点导航轨：≥3 回合才显示；实时回合一个脉动点 -->
+    <!-- Y5 锚点导航轨：≥3 回合才显示；实时回合的点闪动 -->
     <nav v-if="railVisible" class="trail" aria-label="回合导航">
       <button
         v-for="t in turns" :key="t.id" type="button" class="tdot"
@@ -472,6 +473,7 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
     </nav>
 
     <div class="dock">
+      <!-- 回到底部浮在对话面板底边上，出现、消失都不推动下面的输入区 -->
       <div v-if="backVisible" class="backrow">
         <button type="button" class="back-bottom" aria-label="回到底部" @click="backToBottom">回到底部</button>
       </div>
@@ -503,49 +505,53 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 .scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 26px var(--pad-pane) 24px; }
 .flow { display: flex; flex-direction: column; gap: var(--sp-8); }
 
-/* 回合之间靠间距分隔，不画线——线会把对话切成表格 */
-.turn { display: flex; flex-direction: column; gap: var(--sp-5); }
+/* 回合之间靠间距分隔，不画线——线会把对话切成表格。
+   回合里的块之间 20px；思考与紧随的工具步骤是同一段「怎么做」，只隔 10px */
+.turn { display: flex; flex-direction: column; }
+.turn > * + * { margin-top: var(--sp-5); }
+.turn > .k-think + .k-steps { margin-top: 10px; }
+.turn > .turn-actions { margin-top: var(--sp-2); }
 
-.urow { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-1); }
-.ubub {
-  max-width: 82%; padding: var(--sp-4) var(--sp-5);
-  /* 浅蓝紫底（AionUi --message-user-bg）：用户消息要一眼分得出来源，灰底混在界面里 */
-  background: var(--c-sel); color: var(--c-ink);
-  /* 右上缺角：来源侧一目了然（AionUi 同形） */
-  border-radius: var(--r-m) 4px var(--r-m) var(--r-m);
-  white-space: pre-wrap; word-break: break-word;
+.urow { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
+.uline { max-width: var(--w-measure); font-size: var(--t-h2-size); line-height: 26px; font-weight: var(--w-bd); color: var(--c-ink); }
+/* 与时间之间的空当挂在正文末尾：窄处时间折到下一行时贴着行首，不带一截缩进 */
+.ubub { margin-right: 14px; white-space: pre-wrap; word-break: break-word; }
+.umeta {
+  white-space: nowrap;
+  font-family: var(--f-mono); font-size: var(--t-code-size); font-weight: 400; color: var(--c-ink-3);
 }
-.umeta { color: var(--c-ink-3); }
 
 .ablock { color: var(--c-ink); }
 .ablock :deep(.md) { font-size: var(--t-chat-size); line-height: var(--t-chat-lh); }
-.turn-actions { display: flex; align-items: center; gap: var(--sp-3); user-select: none; }
-.turn-elapsed { color: var(--c-ink-3); white-space: nowrap; }
+/* 回合末尾的「复制」「用时」只是两段小字 */
+.turn-actions {
+  display: flex; align-items: center; gap: var(--sp-3); user-select: none;
+  font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-3);
+}
+.turn-elapsed { white-space: nowrap; }
 .turn-copy {
-  display: inline-flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2);
-  border: 0; border-radius: var(--r-s); background: transparent; color: var(--c-ink-3); cursor: pointer;
-  font-family: inherit; font-size: var(--t-aux-size); line-height: var(--t-aux-lh);
+  height: var(--h-mini); margin-left: calc(-1 * var(--sp-2)); padding: 0 var(--sp-2);
+  border-radius: var(--r-xs); cursor: pointer; color: var(--c-ink-3);
 }
-.turn-copy:hover { background: var(--c-bg-2); color: var(--c-ink); }
-.waiting { color: var(--c-ink-3); }
+.turn-copy:hover { background: var(--c-bg-1); color: var(--c-ink); }
 
-.err {
-  display: flex; align-items: center; gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-5); border-radius: var(--r-m);
-  background: var(--c-err-soft); color: var(--c-err);
-}
+/* 出错只是一行错误色的字，不铺红底 */
+.err { display: flex; align-items: flex-start; gap: var(--sp-2); color: var(--c-err); }
 /* 图标不许被挤扁：绑定错误这类长报错折成好几行时，flex 默认的 shrink 会把图标压成一个点（W2a-6 实拍所见），
    与 EventNotes 的 .note 同一写法 */
 .err :deep(svg) { flex: 0 0 auto; }
+/* 折成多行时图标跟第一行走：下移 4px 与第一行文字居中 */
+.err :deep(svg) { margin-top: var(--sp-1); }
 
 .bottom-anchor { height: 0; }
-.backrow { display: flex; justify-content: center; padding: var(--sp-2) 0; }
+.backrow { position: relative; height: 0; }
 .back-bottom {
-  padding: var(--sp-2) var(--sp-4); border: 1px solid var(--c-line); border-radius: var(--r-pill);
-  background: var(--c-bg-2); color: var(--c-ink-2); cursor: pointer;
-  font-family: inherit; font-size: var(--t-aux-size); line-height: var(--t-aux-lh);
+  position: absolute; left: 50%; bottom: calc(var(--gap) + var(--sp-2)); transform: translateX(-50%);
+  height: var(--h-mini); padding: 0 var(--sp-3); border-radius: var(--r-pill); cursor: pointer; white-space: nowrap;
+  background: var(--c-bg); box-shadow: inset 0 0 0 1px var(--c-line-2);
+  color: var(--c-ink-2); font-size: var(--t-aux-size);
 }
-.back-bottom:hover { background: var(--c-bg-3); color: var(--c-ink); }
+.back-bottom:hover { color: var(--c-ink); }
 .dock { flex: 0 0 auto; }
 /* 不能用 overflow: hidden 裁圆角：输入行的菜单要从这里向上弹出去。圆角交给头尾两个子元素自己带。 */
 .dockbox { display: flex; flex-direction: column; }
@@ -566,26 +572,27 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 .waitgo { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; color: var(--c-ink-2); font-weight: 400; }
 
 /* Y5 锚点导航轨：右缘竖点（绝对定位吃 .stage 的 position:relative）。点多时轨内静默滚动；
-   z-index 15 < 50 槽位；焦点环走 theme.css 全局，不在这里另写一份。 */
+   z-index 15 < 50 槽位；焦点环走 theme.css 全局，不在这里另写一份。
+   按钮比点大一圈，小点也点得到，又窄到落在面板最窄的 16px 留白里、不压正文；墨色系，正在进行的回合闪动 */
 .trail {
-  position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 15;
-  display: flex; flex-direction: column; gap: 7px; align-items: center;
-  max-height: 55%; overflow-y: auto; scrollbar-width: none; padding: 4px 2px;
+  position: absolute; right: 0; top: 50%; transform: translateY(-50%); z-index: 15;
+  display: flex; flex-direction: column; align-items: center;
+  max-height: 55%; overflow-y: auto; scrollbar-width: none; padding: var(--sp-1);
 }
 .tdot {
-  width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; padding: 0;
-  background: var(--c-ink-4); cursor: pointer; opacity: .7;
+  width: 12px; height: 14px; flex: 0 0 auto; padding: 0; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; color: var(--c-ink-4);
 }
-.tdot:hover { background: var(--c-brand); opacity: 1; }
-.tdot.live { background: var(--c-brand); opacity: 1; animation: railpulse 1.6s ease-in-out infinite; }
-@keyframes railpulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: .55; } }
+.tdot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tdot:hover { color: var(--c-ink-2); }
+.tdot.live { color: var(--c-ink); animation: dm-think-pulse 1.6s ease-in-out infinite; }
 
-/* V6 附件 chip：历史里只显示文件名，点开走预览区（原图铺开会把对话挤没） */
-.uatts { display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: flex-end; margin-bottom: var(--sp-2); }
+/* V6 附件 chip：历史里只显示文件名，点开走预览区（原图铺开会把对话挤没）。与正文同样左对齐，安静的小块 */
+.uatts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .uatt {
   display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 220px;
   height: var(--h-mini); padding: 0 var(--sp-3); border-radius: var(--r-s); cursor: pointer;
-  background: var(--c-bg-2); color: var(--c-ink-2); font-family: inherit; font-size: var(--t-aux-size);
+  background: var(--c-bg-2); color: var(--c-ink-2); font-size: var(--t-aux-size);
 }
 .uatt:hover { background: var(--c-bg-3); color: var(--c-ink); }
 .uatt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -595,12 +602,12 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 .uatt:disabled { cursor: default; }
 .uatt:disabled:hover { background: var(--c-bg-2); color: var(--c-ink-2); }
 .uatt-state { flex: none; font-style: normal; color: var(--c-ink-3); white-space: nowrap; }
-.uatt.is-warn .uatt-state { color: var(--c-warn, var(--c-ink-2)); }
-.uatt.is-err .uatt-state { color: var(--c-err, var(--c-ink-2)); }
+.uatt.is-warn .uatt-state { color: var(--c-warn); }
+.uatt.is-err .uatt-state { color: var(--c-err); }
 .uatt-act {
-  height: var(--h-mini); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-s); cursor: pointer;
-  background: transparent; color: var(--c-brand, var(--c-ink)); font-family: inherit; font-size: var(--t-aux-size);
+  height: var(--h-mini); padding: 0 var(--sp-2); border-radius: var(--r-xs); cursor: pointer;
+  color: var(--c-ink-2); font-size: var(--t-aux-size);
 }
-.uatt-act:hover { background: var(--c-bg-2); }
-.uatt-hint { margin-bottom: var(--sp-2); text-align: right; color: var(--c-ink-3); font-size: var(--t-aux-size); }
+.uatt-act:hover { background: var(--c-bg-1); color: var(--c-ink); }
+.uatt-hint { color: var(--c-ink-3); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); }
 </style>

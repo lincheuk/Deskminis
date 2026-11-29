@@ -37,6 +37,21 @@ const skills = [
   { id: 'xlsx-cleaner', name: 'xlsx-cleaner', description: '清洗脏表格：表头错位、合并单元格、日期格式统一。', isEnabled: false, useCount: 0 },
 ];
 
+/** 设置 → 权限：命令隔离开着，不许读的位置照定稿图那五项。 */
+const sandbox = {
+  setting: true, state: 'on', restartNeeded: false,
+  sensitive: {
+    busy: false, extra: [],
+    items: [
+      { id: 'ssh', label: 'SSH 密钥（.ssh）', defaultOn: true, enabled: true, paths: [{ path: 'C:\\Users\\veron\\.ssh', state: 'protected' }] },
+      { id: 'git', label: 'Git 明文凭据（.git-credentials）', defaultOn: true, enabled: true, paths: [{ path: 'C:\\Users\\veron\\.git-credentials', state: 'missing' }] },
+      { id: 'netrc', label: '.netrc / _netrc', defaultOn: true, enabled: true, paths: [{ path: 'C:\\Users\\veron\\.netrc', state: 'missing' }, { path: 'C:\\Users\\veron\\_netrc', state: 'missing' }] },
+      { id: 'aws', label: 'AWS（.aws）', defaultOn: true, enabled: true, paths: [{ path: 'C:\\Users\\veron\\.aws', state: 'protected' }] },
+      { id: 'azure', label: 'Azure CLI（.azure）', defaultOn: true, enabled: true, paths: [{ path: 'C:\\Users\\veron\\.azure', state: 'missing' }] },
+    ],
+  },
+};
+
 const cronJobs = [
   { id: 'cron-1', name: '每日站会摘要', prompt: '读取 ~/notes/standup 目录下今天的笔记，汇总成三条要点，写到 summary.md。', scheduleKind: 'cron', scheduleValue: '0 9 * * 1-5', enabled: true, nextRunAt: NOW + 3600, lastRunAt: NOW - DAY, lastStatus: 'ok', createdAt: NOW - 9 * DAY, updatedAt: NOW - DAY },
   { id: 'cron-2', name: '检查磁盘空间', prompt: '运行磁盘占用检查，超过 85% 的盘列出最大的十个目录。', scheduleKind: 'interval', scheduleValue: '120', enabled: true, nextRunAt: NOW + 1800, lastRunAt: NOW - 5400, lastStatus: 'error: 命令超时', createdAt: NOW - 5 * DAY, updatedAt: NOW - 5400 },
@@ -86,14 +101,34 @@ const PERM = {
   origin: 'tool',
 };
 
+/** 扩展市场：定稿图里的六个技能（四态扫描结论各有一条、一条已装）；MCP 一类故意留空，好看空态。 */
+const marketSources = [{ id: 'clawhub', name: 'ClawHub', tier: 'community', kinds: ['skill'], available: true, reachable: 'ok' }];
+const marketItem = (name, author, description, downloads, stars, verdict) => ({
+  id: `clawhub:${name}`, kind: 'skill', name, author, description, stats: { downloads, stars }, verdict, sourceTier: 'community',
+});
+const marketSkills = [
+  marketItem('pdf-toolkit', 'anthropics', '合并、拆分、OCR、表单填写等 PDF 处理能力。', 18200, 412, 'ok'),
+  marketItem('xlsx-cleaner', 'datafolk', '清洗脏表格：表头错位、合并单元格、日期格式统一。', 6100, 133, 'ok'),
+  marketItem('git-flow', 'devtools-cn', '分支模型与发布流程的一组命令与检查清单。', 3000, 58, 'unscanned'),
+  marketItem('shell-oneliners', 'someone', '常用单行命令合集，包含会修改系统配置的脚本。', 940, 21, 'warn'),
+  marketItem('free-credits', 'unknown', '声称可以领取免费额度。', 77, 2, 'malicious'),
+  marketItem('docx-report', 'anthropics', '按模板生成 Word 报告，支持目录、页眉页脚与图表。', 15400, 356, 'ok'),
+];
+const marketReadme = (it) => `---\nname: ${it.name}\nlicense: MIT\n---\n\n## 能做什么\n\n${it.description}\n\n- 只读写你指定的文件，不联网\n- 处理前先列出要改的内容，确认后再动手\n\n## 用法\n\n在对话里直接说要做的事，例如「把这三个 PDF 合并成一个」。\n`;
+
 const files = [
   { name: 'error.log', path: 'error.log', kind: 'file', size: 48211, mtime: NOW - 600 },
   { name: 'notes', path: 'notes', kind: 'dir', size: 0, mtime: NOW - 4000 },
   { name: 'restart.sh', path: 'restart.sh', kind: 'file', size: 211, mtime: NOW - 86000 },
 ];
 
+const checkpointUsage = {
+  usedBytes: 0, blobCount: 0, checkpointCount: 0, quotaBytes: 1 << 30, retentionDays: 30, maxFileBytes: 50 << 20,
+  protectedBytes: 0, overQuota: false,
+};
+
 const contextInfo = {
-  live: true, usedTokens: 61300, contextWindow: 200000,
+  live: true, usedTokens: 61300, windowTokens: 200000, remaining: 200000 - 61300,
   budget: null,
 };
 
@@ -122,7 +157,7 @@ export function startEngine(opts) {
       },
     }),
     'chat.sessions.list': () => (opts.scene() === 'empty' ? [] : sessions),
-    'chat.sessions.listRetained': () => ({ sessions: [{ id: 'ret-1', title: '旅行预算表', deletedBy: 'A1B2C3D4E5F6', deletedAt: NOW - 7200, retainedAt: NOW - 7000, messageCount: 14, unseenCount: 3, annotationCount: 1 }] }),
+    'chat.sessions.listRetained': () => [{ id: 'ret-1', title: '旅行预算表', deletedBy: 'A1B2C3D4E5F6', deletedAt: NOW - 7200, retainedAt: NOW - 7000, messageCount: 14, unseenCount: 3, annotationCount: 1 }],
     'chat.messages.list': (p) => messagesOf[p?.sessionId] ?? [],
     'chat.contextInfo': () => contextInfo,
     'chat.annotations.list': () => [],
@@ -142,14 +177,29 @@ export function startEngine(opts) {
     'workspace.get': () => ({ root: 'C:\\Users\\veron\\AppData\\Roaming\\DeskMinis\\sessions\\sess-nginx\\workspace', isDefault: true }),
     'files.list': (p) => (p?.dir ? [] : files),
     'attachments.status': () => ({ attachments: [] }),
-    'checkpoints.list': () => ({ runs: [], legacy: [] }),
-    'checkpoints.usage': () => ({ bytes: 0, quotaBytes: 0 }),
+    // 定稿图里这一轮还没有改动（改动 0）
+    'checkpoints.list': () => ({ groups: [], coveredToolUseIds: [], truncated: false, usage: checkpointUsage }),
+    'checkpoints.usage': () => checkpointUsage,
     'remote.status': () => ({ devices: [{ fingerprint: 'A1B2C3D4E5F6', name: '办公室台式机', online: true, authenticated: true }], pairing: null, policy: 'authenticated' }),
-    'sandbox.status': () => ({ supported: true, enabled: true, active: true, sensitive: [] }),
+    'sandbox.status': () => sandbox,
     'search.provider.get': () => ({ kind: 'none', hasKey: false }),
-    'market.sources.list': () => ({ sources: [] }),
-    'market.installed': () => ({ items: [] }),
-    'market.search': () => ({ items: [] }),
+    'market.sources.list': () => ({ sources: marketSources }),
+    'market.installed': (p) => ({ items: p?.kind === 'skill' ? [{ id: 'clawhub:docx-report' }] : [] }),
+    'market.search': (p) => ({
+      items: p?.kind === 'skill' ? marketSkills.filter(it => !p?.q || it.name.includes(p.q) || it.description.includes(p.q)) : [],
+    }),
+    'market.detail': (p) => { const item = marketSkills.find(it => it.id === p?.id); return { item, readme: item ? marketReadme(item) : '' }; },
+    'market.installPlan': (p) => {
+      const it = marketSkills.find(x => x.id === p?.id) ?? marketSkills[0];
+      return {
+        id: it.id, kind: it.kind, source: { id: 'clawhub', name: 'ClawHub', tier: 'community' }, name: it.name, verdict: it.verdict,
+        files: ['SKILL.md', 'scripts/run.py', 'scripts/util.py'], contentHash: '9f2c4e1a7b3d5c80e6f1',
+      };
+    },
+    'market.checkUpdates': () => ({
+      updates: [{ id: 'clawhub:docx-report', kind: 'skill', name: 'docx-report', current: '1.2.0', latest: '1.3.1', verdict: 'ok' }],
+      unsupported: [], errors: 0,
+    }),
     'audit.list': () => ({ rows: [], total: 0 }),
     'proc.trees.snapshot': () => ({ trees: [] }),
     'state.outcomes': () => ({ outcomes: [] }),

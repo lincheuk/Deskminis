@@ -12,7 +12,8 @@ defineProps<{ nodes: MdInline[] }>();
     <strong v-if="n.type === 'bold'" class="md-b"><MarkdownInline :nodes="n.children" /></strong>
     <em v-else-if="n.type === 'italic'" class="md-i"><MarkdownInline :nodes="n.children" /></em>
     <s v-else-if="n.type === 'strikethrough'" class="md-s"><MarkdownInline :nodes="n.children" /></s>
-    <code v-else-if="n.type === 'inlineCode'" class="md-icode">{{ n.text }}</code>
+    <!-- 短的一段（命令、端口、函数名）不在中间断行；长的（路径、整条命令）照常折行，免得窄窗口里撑出横向滚动 -->
+    <code v-else-if="n.type === 'inlineCode'" class="md-icode" :class="{ short: n.text.length <= 24 }">{{ n.text }}</code>
     <a v-else-if="n.type === 'link'" class="md-link" :href="n.href" target="_blank" rel="noopener"><MarkdownInline :nodes="n.children" /></a>
     <template v-else>{{ n.type === 'text' ? n.text : '' }}</template>
   </template>
@@ -20,11 +21,10 @@ defineProps<{ nodes: MdInline[] }>();
 
 <style scoped>
 .md-b { font-weight: var(--w-bd); }
-.md-icode {
-  font-family: var(--f-mono); font-size: .88em;
-  background: var(--c-chip); border-radius: 4px; padding: 1px 5px;
-  word-break: break-word;
-}
+/* 行内代码只换字体、不铺底色：一句话里夹几段代码时，色块会把句子打碎。
+   等宽字比正文宽，词距收一点，读起来才不像隔开的几个词 */
+.md-icode { font-family: var(--f-mono); font-size: .875em; word-spacing: -.18em; word-break: break-word; }
+.md-icode.short { white-space: nowrap; }
 .md-link { color: var(--c-link); text-decoration: none; }
 .md-link:hover { text-decoration: underline; }
 </style>

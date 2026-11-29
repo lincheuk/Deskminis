@@ -63,29 +63,37 @@ function shortOf(n: (typeof chat.eventNotes)[number]): string {
 </template>
 
 <style scoped>
-.notes { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
+/* 每条事件是安静的一行：小图标 + 短句，不铺底色。语调只靠图标与文字的颜色，
+   要紧的两种（警示、出错）才上语义色，其余与次文字同色 */
+.notes { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
 .note {
-  display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 100%;
-  padding: var(--sp-2) var(--sp-4); border-radius: var(--r-s);
-  font-size: var(--t-aux-size); line-height: var(--t-aux-lh);
-  background: var(--c-bg-1); color: var(--c-ink-2);
+  display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--sp-2); row-gap: var(--sp-1); max-width: 100%;
+  font-size: var(--t-item-size); line-height: 26px;
 }
 .note :deep(svg) { flex: 0 0 auto; }
-.short { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tone-warn { background: var(--c-warn-soft); color: var(--c-warn); }
-.tone-info { background: var(--c-bg-2); color: var(--c-ink-2); }
-.tone-err { background: var(--c-err-soft); color: var(--c-err); }
-.tone-ok { background: var(--c-ok-soft); color: var(--c-ok); }
+.short { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tone-warn { color: var(--c-warn); }
+.tone-err { color: var(--c-err); }
+.tone-info, .tone-ok { color: var(--c-ink-2); }
 
 .det { min-width: 0; }
-.det summary { cursor: pointer; color: inherit; opacity: .75; }
-.dtext { display: block; margin-top: var(--sp-2); font-family: var(--f-mono); word-break: break-all; white-space: pre-wrap; }
-.rt {
-  flex: 0 0 auto; height: var(--h-mini); padding: 0 var(--sp-4); cursor: pointer;
-  border-radius: var(--r-pill); font-family: inherit; font-size: var(--t-aux-size); font-weight: var(--w-md);
-  background: var(--c-err); color: var(--c-err-ink);
+/* 详情展开后另起一行，长报文不把短句和按钮挤出去 */
+.det[open] { flex-basis: 100%; }
+.det summary { cursor: pointer; color: var(--c-ink-3); }
+.det summary:hover { color: var(--c-ink); }
+.dtext {
+  display: block; margin-top: var(--sp-1); padding: var(--sp-2) var(--sp-3);
+  background: var(--c-chip); border-radius: var(--r-s); color: var(--c-ink-2);
+  font-family: var(--f-mono); font-size: var(--t-code-size); line-height: var(--t-code-lh);
+  word-break: break-all; white-space: pre-wrap;
 }
-.rt:hover { filter: brightness(1.08); }
-/* 接力钮用品牌色：它是「往前走」的出路，不是红色重试钮那种「再来一次」，两者不能长得一样 */
-.rt.relay { background: var(--c-brand); color: var(--c-brand-ink); }
+.rt {
+  flex: 0 0 auto; height: var(--h-mini); padding: 0 var(--sp-3); cursor: pointer;
+  border-radius: var(--r-s); font-size: var(--t-aux-size); font-weight: var(--w-md);
+  color: var(--c-ink); box-shadow: inset 0 0 0 1px var(--c-line-2);
+}
+.rt:hover { background: var(--c-bg-1); }
+/* 接力钮用深墨填充：它是「往前走」的出路，不是线框重试钮那种「再来一次」，两者不能长得一样 */
+.rt.relay { background: var(--c-brand); color: var(--c-brand-ink); box-shadow: none; }
+.rt.relay:hover { filter: brightness(1.12); }
 </style>

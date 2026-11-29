@@ -16,7 +16,7 @@ const props = defineProps<{
   railCol: 'full' | 'mini' | null;
   /** 右栏此刻是否在三栏里占一列（滑出、底部面板时不占）。 */
   asideCol: boolean;
-  /** 右栏开关只在会话视图有意义。 */
+  /** 右栏开关只在有内容的会话里有意义（新会话页和管理页没有右栏）。 */
   asideToggle: boolean;
   /** 设置页比对话面板宽，标题改对齐左边小节列表的图标。 */
   navTitle: boolean;
