@@ -111,11 +111,11 @@
 
   /* 语义色：仅在必须表意时出现，都压得很沉 */
   --c-link: #1F5A9E;
-  --c-ok: #2F6B3A;
+  --c-ok: #24592E;
   --c-warn: #7A4712;
   --c-err: #A4262C;
   --c-err-ink: #FFFFFF;
-  --c-ok-soft: rgba(47,107,58,.10);
+  --c-ok-soft: rgba(36,89,46,.10);
   --c-warn-soft: rgba(122,71,18,.08);
   --c-err-soft: rgba(164,38,44,.08);
 
@@ -191,7 +191,7 @@
 
   --c-ink: #F4EBE3;
   --c-ink-2: #D0C2B7;
-  --c-ink-3: #AC9E93;
+  --c-ink-3: #BDB0A6;
   --c-ink-4: #7D7068;
 
   --c-bg: #2E2420;
@@ -218,13 +218,13 @@
   --c-brand-ink: #2B1E18;
 
   --c-link: #9CC3F0;
-  --c-ok: #93CDA0;
-  --c-warn: #D9BC94;
-  --c-err: #F0958D;
+  --c-ok: #A8DCB3;
+  --c-warn: #E6CFAE;
+  --c-err: #F7B4AC;
   --c-err-ink: #2B1E18;
-  --c-ok-soft: rgba(147,205,160,.12);
-  --c-warn-soft: rgba(217,188,148,.10);
-  --c-err-soft: rgba(240,149,141,.12);
+  --c-ok-soft: rgba(168,220,179,.08);
+  --c-warn-soft: rgba(230,207,174,.07);
+  --c-err-soft: rgba(247,180,172,.08);
 
   --sh-pop: 0 16px 40px -8px rgba(0,0,0,.6), 0 0 0 1px rgba(255,236,220,.08);
   --sh-dock: 0 18px 34px -22px rgba(0,0,0,.6);
@@ -251,7 +251,7 @@
     --grain-opacity: .30;
     --c-ink: #F4EBE3;
     --c-ink-2: #D0C2B7;
-    --c-ink-3: #AC9E93;
+    --c-ink-3: #BDB0A6;
     --c-ink-4: #7D7068;
     --c-bg: #2E2420;
     --c-bg-1: rgba(255,236,220,.05);
@@ -274,13 +274,13 @@
     --c-brand: #F4EBE3;
     --c-brand-ink: #2B1E18;
     --c-link: #9CC3F0;
-    --c-ok: #93CDA0;
-    --c-warn: #D9BC94;
-    --c-err: #F0958D;
+    --c-ok: #A8DCB3;
+    --c-warn: #E6CFAE;
+    --c-err: #F7B4AC;
     --c-err-ink: #2B1E18;
-    --c-ok-soft: rgba(147,205,160,.12);
-    --c-warn-soft: rgba(217,188,148,.10);
-    --c-err-soft: rgba(240,149,141,.12);
+    --c-ok-soft: rgba(168,220,179,.08);
+    --c-warn-soft: rgba(230,207,174,.07);
+    --c-err-soft: rgba(247,180,172,.08);
     --sh-pop: 0 16px 40px -8px rgba(0,0,0,.6), 0 0 0 1px rgba(255,236,220,.08);
     --sh-dock: 0 18px 34px -22px rgba(0,0,0,.6);
     --sh-sel: inset 0 1px 0 rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.18);

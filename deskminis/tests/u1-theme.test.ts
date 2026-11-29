@@ -17,7 +17,7 @@ const probe = vi.hoisted(() => ({ call: vi.fn(), on: vi.fn(), handlers: new Map<
 vi.mock('../src/renderer/src/rpc', () => ({ rpc: { call: probe.call, on: probe.on, off: vi.fn(), onLost: probe.lost, connect: probe.connect } }));
 import { resetStoreRpc } from './renderer-store-fixture';
 import { runSetup } from './sfc-setup';
-import { initTheme, setTheme, toggleTheme, themeMode } from '../src/renderer/src/lib/theme';
+import { initTheme, setTheme, themeMode } from '../src/renderer/src/lib/theme';
 
 const UI = join(__dirname, '../src/renderer/src/ui');
 const nodes = (v: any): VNode[] => Array.isArray(v) ? v.flatMap(nodes) : v && typeof v === 'object' && 'type' in v ? [v, ...nodes(v.children)] : [];
@@ -56,41 +56,40 @@ describe('U1 theme startup and shared controls', () => {
     dataset.theme = 'dark'; expect(() => initTheme()).not.toThrow(); expect(dataset.theme).toBeUndefined();
     expect(() => setTheme('light')).not.toThrow(); expect([themeMode.value, dataset.theme]).toEqual(['light', 'light']);
   });
-  for (const systemDark of [false, true]) {
-    it('system effective brightness toggles and survives module reload ' + systemDark, async () => {
-      dark = systemDark; setTheme('system'); toggleTheme();
-      const expected = systemDark ? 'light' : 'dark';
-      expect([dataset.theme, mem.get('deskminis.theme')]).toEqual([expected, expected]);
+  // 改锚（申报，阶段 2 新界面）：标题栏的「切换明暗」按钮按定稿图退场（顶栏只留侧栏、终端、面板三个开关），
+  // 明暗只在 设置 → 外观 里选，lib/theme 里只为那个按钮服务的「按实际亮度翻转」随之删除。原来这一例守
+  // 「跟随系统时按实际亮度翻转、重载后仍在」，翻转没了，留下的意图是「显式选择写进存储、模块重载后仍生效」。
+  for (const choice of ['light', 'dark'] as const) {
+    it('explicit choice is stored and survives module reload ' + choice, async () => {
+      setTheme(choice);
+      expect([dataset.theme, mem.get('deskminis.theme')]).toEqual([choice, choice]);
       const rebuilt = await build({ entryPoints: [join(UI, '../lib/theme.ts')], bundle: true, platform: 'node', format: 'cjs', packages: 'external', write: false });
       const mod = { exports: {} as any };
       new Function('require', 'module', 'exports', rebuilt.outputFiles[0].text)(() => vue, mod, mod.exports);
       const reboot = mod.exports;
-      delete dataset.theme; reboot.initTheme(); expect([reboot.themeMode.value, dataset.theme]).toEqual([expected, expected]);
+      delete dataset.theme; reboot.initTheme(); expect([reboot.themeMode.value, dataset.theme]).toEqual([choice, choice]);
     });
   }
-  it('TopBar event reaches AppShell toggle; settings reflect current module, not an old stored choice', async () => {
-    const shell = await runSetup<(ctx: object, cache: unknown[]) => VNode>(join(UI, 'AppShell.vue'), {}, effectScope(), { inlineTemplate: true });
-    const bar = nodes(shell.bindings({}, [])).find(n => (n.type as any)?.name === './TopBar.vue')!;
-    const top = await runSetup<(ctx: object, cache: unknown[]) => VNode>(join(UI, 'TopBar.vue'), { railOpen: true, asideOpen: true, termOpen: false }, effectScope(), { inlineTemplate: true, emit: e => { if (e === 'toggle-theme') bar.props!.onToggleTheme(); } });
+  it('settings reflect the current module, not an old stored choice; the top bar has no theme button', async () => {
+    const top = await runSetup<(ctx: object, cache: unknown[]) => VNode>(join(UI, 'TopBar.vue'), { title: '新会话', railOpen: true, asideOpen: true, termOpen: false, railCol: 'full', asideCol: true, asideToggle: true }, effectScope(), { inlineTemplate: true });
     const settings = await runSetup<(ctx: object, cache: unknown[]) => VNode>(join(UI, 'settings/SecLook.vue'), {}, effectScope(), { inlineTemplate: true });
     try {
-      const button = nodes(top.bindings({}, [])).find(n => n.type === 'button' && n.props?.title === '切换明暗')!;
-      expect(button.props?.['aria-label']).toBe('切换明暗'); button.props!.onClick();
-      expect(dataset.theme).toBe('dark'); expect(mem.get('deskminis.theme')).toBe('dark');
+      expect(nodes(top.bindings({}, [])).filter(n => n.type === 'button').map(n => n.props?.title)).toEqual(['侧栏', '终端', '工作台']);
+      setTheme('dark');
       // 模拟写存储失败/外部旧值；当前选择必须来自共享状态。
       mem.set('deskminis.theme', 'light'); settings.mount(); await nextTick();
       const buttons = nodes(settings.bindings({}, [])).filter(n => n.type === 'button');
       expect(buttons.map(n => n.props?.['aria-pressed'])).toEqual([false, false, true]);
       buttons[0].props!.onClick(); expect(dataset.theme).toBeUndefined(); expect(mem.get('deskminis.theme')).toBe('system');
-    } finally { shell.unmount(); top.unmount(); settings.unmount(); }
+    } finally { top.unmount(); settings.unmount(); }
   });
-  it('unchanged terminal observer rereads palette after the shared toggle and disconnects on unmount', async () => {
+  it('unchanged terminal observer rereads palette after the shared choice changes and disconnects on unmount', async () => {
     const term = await runSetup<any>(join(UI, 'TerminalPane.vue'), {}, effectScope());
     term.mount();
     try {
       expect(xt.instances[0].options.theme.background).toBe('#ffffff');
-      toggleTheme(); await nextTick(); expect(xt.instances[0].options.theme).toMatchObject({ background: '#101010', foreground: '#eeeeee', cursor: '#eeeeee' });
-      toggleTheme(); await nextTick(); expect(xt.instances[0].options.theme.background).toBe('#ffffff');
+      setTheme('dark'); await nextTick(); expect(xt.instances[0].options.theme).toMatchObject({ background: '#101010', foreground: '#eeeeee', cursor: '#eeeeee' });
+      setTheme('light'); await nextTick(); expect(xt.instances[0].options.theme.background).toBe('#ffffff');
     } finally { term.unmount(); }
     expect(observer).toBeUndefined();
   });

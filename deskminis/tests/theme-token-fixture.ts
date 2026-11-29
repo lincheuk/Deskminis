@@ -1,4 +1,9 @@
-/** 补充14a：按真实CSS级联取四种主题的值，供出处与Markdown对比度守卫共用。 */
+/** 按真实 CSS 级联取四种主题的令牌值，并在光场上算对比度：tests/theme-contrast 用。
+ *
+ *  新界面（阶段 2）的文字很少落在实色上：左栏和顶栏直接落在光场上，对话落在半透明玻璃上，
+ *  玻璃底下又是一片渐变。只拿令牌两两比是骗自己，所以这里把光场按 theme.css 里的 --field
+ *  在多种窗口尺寸下逐点算出来，取最难读的那一点，再把玻璃、浅底一层层叠上去，最后才和文字比。
+ *  模糊会把底下的颜色抹匀，取单点最坏值只会更严，不会放过。 */
 import fs from 'node:fs';
 import path from 'node:path';
 import postcss from 'postcss';
@@ -8,6 +13,11 @@ export const themeCss = fs.readFileSync(path.join(rendererRoot, 'styles/theme.cs
 export const MODES = ['system-light', 'system-dark', 'forced-dark', 'forced-light'] as const;
 export type Mode = typeof MODES[number];
 
+/** 与明暗无关的作用域：触屏加大命中区、降低透明度、按窗口分档的留白。取令牌时跳过，
+ *  其余没见过的作用域一律报错，免得新加的主题块悄悄绕过对比度检查。 */
+const OTHER_MEDIA = ['(pointer: coarse)', '(prefers-reduced-transparency: reduce)'];
+const OTHER_SELECTOR = /^(\[data-tier="\w+"\]|\.pad-tight)$/;
+
 export function themeTokens(mode: Mode): Record<string, string> {
   const systemDark = mode === 'system-dark' || mode === 'forced-light';
   const forced = mode === 'forced-dark' ? 'dark' : mode === 'forced-light' ? 'light' : null;
@@ -16,9 +26,12 @@ export function themeTokens(mode: Mode): Record<string, string> {
     const declarations = rule.nodes.filter(n => n.type === 'decl' && n.prop.startsWith('--'));
     if (!declarations.length) return;
     for (let p = rule.parent; p && p.type !== 'root'; p = p.parent) {
-      if (p.type !== 'atrule' || p.name !== 'media' || p.params !== '(prefers-color-scheme: dark)') throw new Error('未处理的令牌作用域');
+      if (p.type !== 'atrule' || p.name !== 'media') throw new Error('未处理的令牌作用域');
+      if (OTHER_MEDIA.includes(p.params)) return;
+      if (p.params !== '(prefers-color-scheme: dark)') throw new Error(`未处理的令牌作用域 @media ${p.params}`);
       if (!systemDark) return;
     }
+    if (OTHER_SELECTOR.test(rule.selector)) return;
     let matches = false, specificity = 0;
     switch (rule.selector) {
       case ':root': matches = true; specificity = 1; break;
@@ -38,89 +51,99 @@ export function themeTokens(mode: Mode): Record<string, string> {
   return Object.fromEntries(Object.keys(result).map(name => [name, resolve(name)]));
 }
 
-export function oklchParts(value: string): number[] {
-  const m = /^oklch\(([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+)(%)?)?\)$/.exec(value);
-  if (!m) throw new Error(`不是OKLCH值 ${value}`);
-  return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4]) / (m[5] ? 100 : 1)];
-}
-
-const decode = (c: number) => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
-const encode = (c: number) => c <= .0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - .055;
-type Rgba = [number, number, number, number];
-function rgba(value: string): Rgba {
-  if (/^#[\da-f]{6}$/i.test(value)) {
-    const n = parseInt(value.slice(1), 16);
+/** 显示 sRGB 0..1 加不透明度。 */
+export type Rgba = [number, number, number, number];
+export function rgba(value: string): Rgba {
+  const v = value.trim();
+  if (/^#[\da-f]{6}$/i.test(v)) {
+    const n = parseInt(v.slice(1), 16);
     return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, 1];
   }
-  // 沿用退场Aurora守卫的OKLCH→linear sRGB系数及clamp；混色在显示sRGB中做source-over。
-  const [L, C, H, alpha] = oklchParts(value), h = H * Math.PI / 180, a = C * Math.cos(h), b = C * Math.sin(h);
-  const l = (L + .3963377774 * a + .2158037573 * b) ** 3;
-  const m = (L - .1055613458 * a - .0638541728 * b) ** 3;
-  const s = (L - .0894841775 * a - 1.291485548 * b) ** 3;
-  return [...[
-    4.0767416621 * l - 3.3077115913 * m + .2309699292 * s,
-    -1.2684380046 * l + 2.6097574011 * m - .3413193965 * s,
-    -.0041960863 * l - .7034186147 * m + 1.707614701 * s,
-  ].map(c => encode(Math.max(0, Math.min(1, c)))), alpha] as Rgba;
+  const m = /^rgba?\(([^)]+)\)$/.exec(v);
+  if (!m) throw new Error(`不认识的颜色 ${value}`);
+  const [r, g, b, a = 1] = m[1].split(',').map(Number);
+  return [r / 255, g / 255, b / 255, a];
 }
-const over = (a: Rgba, b: Rgba): Rgba => [a[0] * a[3] + b[0] * (1 - a[3]), a[1] * a[3] + b[1] * (1 - a[3]), a[2] * a[3] + b[2] * (1 - a[3]), 1];
-const lum = (c: Rgba) => .2126 * decode(c[0]) + .7152 * decode(c[1]) + .0722 * decode(c[2]);
-export function colorLuminance(value: string): number { return lum(rgba(value)); }
-export function contrastOf(tokens: Record<string, string>, foreground: string, background: string, underlay?: string): number {
-  let bg = rgba(tokens[background]);
-  if (bg[3] !== 1) { if (!underlay) throw new Error(`缺少半透明底色 ${background} 的底层`); bg = over(bg, rgba(tokens[underlay])); }
-  const fg = over(rgba(tokens[foreground]), bg), a = lum(fg), b = lum(bg);
+const over = (a: Rgba, b: Rgba): Rgba => [0, 1, 2].map(i => a[i] * a[3] + b[i] * (1 - a[3])).concat(1) as Rgba;
+const decode = (c: number) => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+export const luminance = (c: Rgba) => .2126 * decode(c[0]) + .7152 * decode(c[1]) + .0722 * decode(c[2]);
+export function contrast(fg: Rgba, bg: Rgba): number {
+  const f = over(fg, bg), a = luminance(f), b = luminance(bg);
   return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
 }
+/** 一层层叠到底色上（底色在最后一个）。 */
+export function stack(layers: string[], base: Rgba): Rgba {
+  return layers.reduceRight((under, layer) => over(rgba(layer), under), base);
+}
 
-/** 每行：前景、背景、半透明背景的底层、出处。四模式各算一次，不把选区/边框当文字。 */
-export const MARKDOWN_PAIRS: [string, string, string | undefined, string][] = [
-  ['--c-ink', '--c-bg', undefined, 'StageChat/LiveTurn .ablock + AppShell .stage；PreviewPane .doc'],
-  ['--c-ink', '--c-bg-1', undefined, 'StageMarket .readme正文'],
-  ['--c-ink', '--grouped-bg-secondary', undefined, 'MarkdownView .md-pre/.md-table th'],
-  ['--label-secondary', '--c-bg', undefined, 'MarkdownView .md-quote；会话/文档'],
-  ['--label-secondary', '--c-bg-1', undefined, 'MarkdownView .md-quote；市场说明'],
-  ['--label-secondary', '--grouped-bg-secondary', undefined, 'MarkdownView .md-codebar/.md-copy；引用内表头'],
-  ['--link', '--c-bg', undefined, 'MarkdownInline .md-link；会话/文档/引用'],
-  ['--link', '--c-bg-1', undefined, 'MarkdownInline .md-link；市场说明/引用'],
-  ['--link', '--grouped-bg-secondary', undefined, 'MarkdownInline .md-link；MarkdownView表头'],
-  ['--c-ink', '--fill-quaternary', '--c-bg', 'MarkdownInline .md-icode；会话/文档正文'],
-  ['--c-ink', '--fill-quaternary', '--c-bg-1', 'MarkdownInline .md-icode；市场正文'],
-  ['--c-ink', '--fill-quaternary', '--grouped-bg-secondary', 'MarkdownInline .md-icode；表头'],
-  ['--label-secondary', '--fill-quaternary', '--c-bg', 'MarkdownInline .md-icode；会话/文档引用'],
-  ['--label-secondary', '--fill-quaternary', '--c-bg-1', 'MarkdownInline .md-icode；市场引用'],
-  ['--label-secondary', '--fill-quaternary', '--grouped-bg-secondary', 'MarkdownInline .md-icode；引用内表头'],
-  ['--link', '--fill-quaternary', '--c-bg', 'MarkdownInline .md-link内行内码；会话/文档'],
-  ['--link', '--fill-quaternary', '--c-bg-1', 'MarkdownInline .md-link内行内码；市场说明'],
-  ['--link', '--fill-quaternary', '--grouped-bg-secondary', 'MarkdownInline .md-link内行内码；表头'],
-  ['--label', '--fill-tertiary', undefined, 'MarkdownView .md-copy:hover'],
-];
-export const pairKey = (pair: readonly (string | undefined)[]) => pair.slice(0, 3).map(v => v ?? '').join('|');
+/* ---- 光场 ---- */
+type Stop = [Rgba, number];
+type Layer = { kind: 'radial'; rx: number; ry: number; cx: number; cy: number; stops: Stop[] } | { kind: 'linear'; deg: number; stops: Stop[] };
 
-/** 从实际声明独立推导配对全集：新增/漏掉表项也必须被看见。透明块继承所在容器底色。 */
-export function expectedMarkdownPairs(): string[] {
-  const property = (file: string, selector: string, prop: string): string => {
-    const source = fs.readFileSync(path.join(rendererRoot, file), 'utf8');
-    let value: string | undefined;
-    for (const [, style] of source.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)) postcss.parse(style).walkRules(rule => {
-      if (!rule.selector.split(',').map(s => s.trim()).includes(selector)) return;
-      rule.walkDecls(prop, d => { value = d.value; });
-    });
-    const m = /^var\((--[\w-]+)\)$/.exec(value ?? '');
-    if (!m) throw new Error(`${file} ${selector} ${prop}不是单一令牌`);
-    return m[1];
-  };
-  const main = property('ui/StageChat.vue', '.ablock', 'color');
-  if (property('ui/LiveTurn.vue', '.ablock', 'color') !== main || property('ui/PreviewPane.vue', '.doc', 'color') !== main || property('ui/StageMarket.vue', '.readme', 'color') !== main) throw new Error('Markdown继承文字语境改变');
-  const surfaces = [...new Set([property('ui/AppShell.vue', '.stage', 'background'), property('ui/PreviewPane.vue', '.doc', 'background'), property('ui/StageMarket.vue', '.readme', 'background')])];
-  const md = 'components/MarkdownView.vue', inline = 'components/MarkdownInline.vue';
-  const secondary = property(md, '.md-quote', 'color'), link = property(inline, '.md-link', 'color');
-  const grouped = property(md, '.md-code', 'background'), fill = property(inline, '.md-icode', 'background');
-  if (property(md, '.md-codebar', 'color') !== secondary || property(md, '.md-copy', 'color') !== secondary || property(md, '.md-table th', 'background') !== grouped) throw new Error('Markdown局部文字/底色语境改变');
-  const backgrounds = [...new Set([...surfaces, grouped])], keys: string[] = [];
-  for (const fg of [main, secondary, link]) for (const bg of backgrounds) {
-    keys.push(pairKey([fg, bg, undefined]), pairKey([fg, fill, bg]));
+function topLevelSplit(v: string): string[] {
+  const out: string[] = []; let depth = 0, cur = '';
+  for (const ch of v) {
+    if (ch === '(') depth++;
+    if (ch === ')') depth--;
+    if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; } else cur += ch;
   }
-  keys.push(pairKey([property(md, '.md-copy:hover', 'color'), property(md, '.md-copy:hover', 'background'), undefined]));
-  return [...new Set(keys)].sort();
+  return [...out, cur.trim()];
+}
+const stopsOf = (s: string): Stop[] => [...s.matchAll(/(rgba?\([^)]+\)|#[\da-f]{6})\s+([\d.]+)%/gi)].map(m => [rgba(m[1]), Number(m[2]) / 100]);
+
+/** 只认 theme.css 里光场的写法：径向（vmax 半径、百分比圆心）叠在一层线性渐变上。写法变了就报错，别默默算错。 */
+export function parseField(value: string): Layer[] {
+  return topLevelSplit(value).map(part => {
+    const r = /^radial-gradient\(([\d.]+)vmax ([\d.]+)vmax at ([\d.-]+)% ([\d.-]+)%,([\s\S]*)\)$/.exec(part);
+    if (r) return { kind: 'radial', rx: +r[1], ry: +r[2], cx: +r[3], cy: +r[4], stops: stopsOf(r[5]) } as Layer;
+    const l = /^linear-gradient\(([\d.]+)deg,([\s\S]*)\)$/.exec(part);
+    if (l) return { kind: 'linear', deg: +l[1], stops: stopsOf(l[2]) } as Layer;
+    throw new Error(`光场里有不认识的一层：${part.slice(0, 60)}`);
+  });
+}
+/** 渐变插值按浏览器的做法在预乘不透明度的空间里进行。 */
+function at(stops: Stop[], t: number): Rgba {
+  if (t <= stops[0][1]) return stops[0][0];
+  for (let i = 1; i < stops.length; i++) {
+    const [c0, p0] = stops[i - 1], [c1, p1] = stops[i];
+    if (t > p1) continue;
+    const f = (t - p0) / (p1 - p0), a = c0[3] + (c1[3] - c0[3]) * f;
+    if (a === 0) return [0, 0, 0, 0];
+    return [0, 1, 2].map(k => (c0[k] * c0[3] + (c1[k] * c1[3] - c0[k] * c0[3]) * f) / a).concat(a) as Rgba;
+  }
+  return stops[stops.length - 1][0];
+}
+export function fieldAt(layers: Layer[], x: number, y: number, w: number, h: number): Rgba {
+  const vmax = Math.max(w, h) / 100;
+  let out: Rgba = [0, 0, 0, 1];
+  for (const layer of [...layers].reverse()) {
+    if (layer.kind === 'linear') {
+      const a = layer.deg * Math.PI / 180, dx = Math.sin(a), dy = -Math.cos(a);
+      out = at(layer.stops, ((x - w / 2) * dx + (y - h / 2) * dy) / (Math.abs(w * dx) + Math.abs(h * dy)) + .5);
+    } else {
+      const t = Math.hypot((x - layer.cx / 100 * w) / (layer.rx * vmax), (y - layer.cy / 100 * h) / (layer.ry * vmax));
+      out = over(at(layer.stops, Math.min(t, 1)), out);
+    }
+  }
+  return out;
+}
+
+/** 窗口尺寸：手机竖屏到 2K 桌面，含竖着放的平板。光斑的位置和半径都跟着窗口走。 */
+export const WINDOW_SIZES: [number, number][] = [
+  [360, 780], [600, 600], [600, 960], [720, 1024], [840, 900], [1024, 768],
+  [1280, 800], [1440, 900], [1920, 1080], [2560, 1440], [1200, 1920],
+];
+export type Region = (x: number, y: number, w: number, h: number) => boolean;
+/** 区域内光场最难读的一点：浅色主题的字是深色，取光场最暗处；深色主题的字是浅色，取最亮处。 */
+export function worstField(tokens: Record<string, string>, region: Region, dark: boolean): Rgba {
+  const layers = parseField(tokens['--field']);
+  let worst: Rgba | null = null;
+  for (const [w, h] of WINDOW_SIZES) for (let i = 0; i <= 40; i++) for (let j = 0; j <= 40; j++) {
+    const x = w * i / 40, y = h * j / 40;
+    if (!region(x, y, w, h)) continue;
+    const c = fieldAt(layers, x, y, w, h);
+    if (!worst || (dark ? luminance(c) > luminance(worst) : luminance(c) < luminance(worst))) worst = c;
+  }
+  if (!worst) throw new Error('区域里没有取到点');
+  return worst;
 }

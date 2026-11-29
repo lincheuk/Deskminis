@@ -25,12 +25,9 @@ const C = (n: string) => R(`../src/renderer/src/ui/${n}.vue`);
 
 
 describe('MU3 保留归属与组件守卫（补充14a）', () => {
-  it('1. theme.css 保留值归属：AionUi、Apache-2.0、参考文件与取值唯一来源', () => {
-    expect(theme).toContain('AionUi');
-    expect(theme).toContain('Apache-2.0');
-    expect(theme).toContain('docs/specs/2026-08-20-aionui-tokens-reference.css');
-    expect(theme).toContain('取值唯一来源');
-  });
+  // 改锚（申报，阶段 2 新界面）：「1. theme.css 保留值归属：AionUi、Apache-2.0、参考文件与取值唯一来源」退场。
+  // 新界面整表换成自己的取值，theme.css 里已没有取自 AionUi 的值，再要求它写 AionUi 的署名就成了假声明。
+  // 参考文件的出处仍登记在 THIRD-PARTY-NOTICES.md 第 2 节（license-consistency 守着）。
   it('5. theme.css 不含 color-mix', () => { expect(theme).not.toContain('color-mix'); });
   it('6. theme.css 不含 --material', () => { expect(theme).not.toContain('--material'); });
   it('8. backdrop-filter 白名单制：仅登记组件可用，且带弹出层的组件一律禁止', () => {
@@ -40,7 +37,9 @@ describe('MU3 保留归属与组件守卫（补充14a）', () => {
     // TitleBar 当年就是这么中招的（renderer-titlebar-stacking 有实测取证），
     // MU5 §15 又刚因为同族问题（容器裁剪弹层）吃过一次「点了没反应」。
     // I2 缩容为空集（AionUi 换向，设计稿 2026-08-20 §6）：玻璃消费全面退场，白名单清零。
-    // 白名单机制与 POPUP_OWNERS 双保险保留——将来谁想再上 blur，仍要过这道闸逐个登记
+    // 白名单机制与 POPUP_OWNERS 双保险保留——将来谁想再上 blur，仍要过这道闸逐个登记。
+    // 阶段 2 的磨砂玻璃不走组件：模糊只写在 theme.css 的 .glass / .glass-2 / .glass-dock 原语里、画在 ::before 上，
+    // 宿主不会变成 fixed 弹层的包含块（theme-contrast「磨砂玻璃只在 theme.css 的三个原语里」守着），白名单仍是空集。
     const ALLOW: string[] = [];
     // 这些组件自带弹出层/浮层，永久禁用——加进 ALLOW 也不行，下面单独再断言一次
     const POPUP_OWNERS = ['TitleBar', 'ModelPicker', 'PermissionPicker', 'SettingsModal', 'DevicesModal', 'ChatView', 'SessionList', 'MarketPanel'];
@@ -76,8 +75,10 @@ describe('MU3 保留归属与组件守卫（补充14a）', () => {
     expect(found).toEqual(['#0e0e0e', '#e8eaee', '#333333'].sort());
   });
   it('12. StageMarket 遮罩仍走 var(--c-scrim)', () => { expect(C('StageMarket')).toContain('var(--c-scrim)'); });
-  it('13. mono 栈 CJK 回退：唯一 --font-mono 在 monospace 前包含两种中文字体', () => {
-    const monoDecls = [...theme.matchAll(/--font-mono\s*:[^;]+;/g)].map(m => m[0].replace(/\s+/g, ' '));
+  it('13. mono 栈 CJK 回退：唯一 --f-mono 在 monospace 前包含两种中文字体', () => {
+    // 改锚（申报，阶段 2）：旧 Markdown 专用的 --font-mono 退场，Markdown 改用全站唯一的等宽栈 --f-mono。意图不变：
+    // 等宽字体多半不含汉字，代码里的中文注释要回落到黑体，而不是落到系统随便挑的一款。
+    const monoDecls = [...theme.matchAll(/--f-mono\s*:[^;]+;/g)].map(m => m[0].replace(/\s+/g, ' '));
     expect(monoDecls).toHaveLength(1);
     for (const d of monoDecls) {
       expect(d).toContain('"Noto Sans SC"'); expect(d).toContain('"Microsoft YaHei"');

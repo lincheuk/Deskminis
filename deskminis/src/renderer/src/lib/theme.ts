@@ -20,7 +20,3 @@ export function setTheme(m: ThemeMode): void {
   apply(m);
   try { localStorage.setItem('deskminis.theme', m); } catch { /* 不可写时本窗口仍生效 */ }
 }
-export function toggleTheme(): void {
-  const dark = mode.value === 'dark' || (mode.value === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  setTheme(dark ? 'light' : 'dark');
-}

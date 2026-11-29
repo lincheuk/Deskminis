@@ -30,5 +30,9 @@ export default defineConfig({
   renderer: {
     plugins: [vue()],
     resolve: { alias: { '@shared': resolve(__dirname, 'src/shared') } },
+    // 界面以后也要跑在手机和平板的浏览器里，基线放宽到 iOS 17 的 WebView：
+    // 构建时把新语法降下来，并补上 Safari 要的 -webkit- 前缀（比如磨砂玻璃的 backdrop-filter）。
+    // 降不下来的 CSS 特性由 tests/renderer-baseline.test.ts 拦着。chrome140 是 Electron 38 的内核。
+    build: { target: ['chrome140', 'safari17'] },
   },
 });

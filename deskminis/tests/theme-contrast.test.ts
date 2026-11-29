@@ -1,108 +1,146 @@
-/** T1 新设计系统守卫（设计稿 2026-08-21-ui-rebuild-design.md §2）。
+/** 主题守卫：文字必须可读，设计系统的几条规矩不许悄悄破掉。
  *
- *  接棒退役的 tokens-aurora-contrast：那份锚的是旧 oklch 令牌体系，随旧 UI 一同作废。
- *  锚的意图不变且更严——**文字必须可读**，逐对算 WCAG 对比度，浅深双主题各一遍。
- *  现行色阶保留hex算法；补充14a另补Markdown的OKLCH及半透明底色配对。 */
+ *  新界面（阶段 2，2026-11）的文字落在光场和半透明玻璃上，对比度要叠着算：
+ *  光场在多种窗口尺寸下取最难读的一点，再把玻璃、浅底一层层叠上去，最后才和文字比（见 theme-token-fixture）。
+ *  四种主题模式（跟随系统浅/深、强制深、强制浅）各算一遍。文字一律按正文 AA 4.5:1。 */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import postcss from 'postcss';
-import { MODES, themeTokens, MARKDOWN_PAIRS, pairKey, expectedMarkdownPairs, contrastOf, colorLuminance } from './theme-token-fixture';
+import { MODES, themeTokens, themeCss as css, rgba, stack, contrast, worstField, type Region, type Rgba } from './theme-token-fixture';
 
-const css = fs.readFileSync(
-  path.join(path.resolve(__dirname, '..'), 'src/renderer/src/styles/theme.css'), 'utf8');
+/** 左栏在左侧 12+240 以内、顶栏以下，而且只在它常驻的窗口里（宽高都不小于 600，见 lib/tier）落在光场上；
+ *  更小的窗口里它是不透明的抽屉，归「纸」管。顶栏是最上面 48。
+ *  对话和右栏的玻璃会随窗口宽度挪到任何地方，按整窗算。 */
+const RAIL: Region = (x, y, w, h) => w >= 600 && h >= 600 && x <= 12 + 240 && y >= 48;
+const TOP: Region = (_x, y) => y <= 48;
+const ANY: Region = () => true;
 
-/** 取某个作用域块内的令牌表。scope 为 ':root' 或 ':root[data-theme="dark"]'。 */
-function tokensOf(scope: string): Record<string, string> {
-  const i = css.indexOf(scope + ' {');
-  if (i < 0) throw new Error(`找不到作用域 ${scope}`);
-  const body = css.slice(i, css.indexOf('\n}', i));
-  const out: Record<string, string> = {};
-  for (const m of body.matchAll(/(--[\w-]+):\s*([^;]+);/g)) out[m[1]] = m[2].trim();
-  return out;
-}
+/** 面：在哪片光场上（或者不透明的哪个令牌上），往上叠了哪几层（上层在前）。 */
+type Surface = { region?: Region; base?: string; layers: string[] };
+const SURFACES: Record<string, Surface> = {
+  左栏光场: { region: RAIL, layers: [] },
+  顶栏光场: { region: TOP, layers: [] },
+  左栏选中行: { region: RAIL, layers: ['--c-sel'] },
+  对话玻璃: { region: ANY, layers: ['--glass'] },
+  对话玻璃上的代码块: { region: ANY, layers: ['--c-chip', '--glass'] },
+  对话玻璃上的成功浅底: { region: ANY, layers: ['--c-ok-soft', '--glass'] },
+  对话玻璃上的警示浅底: { region: ANY, layers: ['--c-warn-soft', '--glass'] },
+  对话玻璃上的错误浅底: { region: ANY, layers: ['--c-err-soft', '--glass'] },
+  右栏玻璃: { region: ANY, layers: ['--glass-2'] },
+  批准条: { region: ANY, layers: ['--c-strip'] },
+  批准条上的命令块: { region: ANY, layers: ['--c-chip', '--c-strip'] },
+  输入行: { region: ANY, layers: ['--c-dock'] },
+  纸: { base: '--c-bg', layers: [] },
+  纸上的填充: { base: '--c-bg', layers: ['--c-bg-2'] },
+  纸上的成功浅底: { base: '--c-bg', layers: ['--c-ok-soft'] },
+  纸上的警示浅底: { base: '--c-bg', layers: ['--c-warn-soft'] },
+  纸上的错误浅底: { base: '--c-bg', layers: ['--c-err-soft'] },
+  主按钮: { base: '--c-brand', layers: [] },
+  危险按钮: { base: '--c-err', layers: [] },
+  信号按钮: { base: '--c-signal', layers: [] },
+};
 
-const srgb = (c: number): number => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-function luminance(hex: string): number {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex.trim());
-  if (!m) throw new Error(`不是 6 位 hex：${hex}`);
-  const n = parseInt(m[1], 16);
-  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => srgb(v / 255));
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-function contrast(fg: string, bg: string): number {
-  const [a, b] = [luminance(fg), luminance(bg)].sort((x, y) => y - x);
-  return (a + 0.05) / (b + 0.05);
-}
-
-/** 每对 [前景, 背景, 最低对比度, 说明]。
- *  4.5 = 正文 AA；3.0 = 弱文字/大字 AA（仅用于非关键信息）。 */
-const PAIRS: [string, string, number, string][] = [
-  ['--c-ink', '--c-bg', 7, '主文字/舞台底'],
-  ['--c-ink', '--c-bg-1', 7, '主文字/导航底'],
-  ['--c-ink', '--c-bg-2', 7, '主文字/卡片底'],
-  ['--c-ink-2', '--c-bg', 4.5, '次文字/舞台底'],
-  ['--c-ink-2', '--c-bg-1', 4.5, '次文字/导航底'],
-  ['--c-ink-2', '--c-bg-2', 4.5, '次文字/卡片底'],
-  ['--c-ink-3', '--c-bg', 3, '弱文字/舞台底'],
-  ['--c-ink-3', '--c-bg-1', 3, '弱文字/导航底'],
-  ['--c-brand-ink', '--c-brand', 4.5, '主色按钮文字'],
-  ['--c-ink', '--c-brand-soft', 7, '主文字/选中行底'],
-  ['--c-ink-2', '--c-brand-soft', 4.5, '次文字/选中行底'],
-  ['--c-link', '--c-bg', 4.5, '链接/舞台底'],
-  ['--c-err', '--c-bg', 3, '错误色/舞台底'],
-  // W2b-3：断线横幅是一整句正文，错误色字压在错误浅底上（f-tag.err 同一组合），要过正文 AA
-  ['--c-err', '--c-err-soft', 4.5, '错误色正文/错误浅底'],
-  ['--c-ok', '--c-bg', 3, '成功色/舞台底'],
-  ['--c-err-ink', '--c-err', 4.5, '危险按钮文字'],
+/** 每个面上允许出现的文字色。右栏那层玻璃更淡，弱文字不上去。 */
+const TEXT: [string, string[]][] = [
+  ['左栏光场', ['--c-ink', '--c-ink-2', '--c-ink-3']],
+  ['顶栏光场', ['--c-ink', '--c-ink-2']],
+  ['左栏选中行', ['--c-ink', '--c-ink-2']],
+  ['对话玻璃', ['--c-ink', '--c-ink-2', '--c-ink-3', '--c-link', '--c-ok', '--c-warn', '--c-err']],
+  ['对话玻璃上的代码块', ['--c-ink', '--c-ink-2']],
+  ['对话玻璃上的成功浅底', ['--c-ok', '--c-ink']],
+  ['对话玻璃上的警示浅底', ['--c-warn', '--c-ink']],
+  ['对话玻璃上的错误浅底', ['--c-err', '--c-ink']],
+  ['右栏玻璃', ['--c-ink', '--c-ink-2', '--c-ok', '--c-warn', '--c-err']],
+  ['批准条', ['--c-ink', '--c-ink-2']],
+  ['批准条上的命令块', ['--c-ink']],
+  ['输入行', ['--c-ink', '--c-ink-2', '--c-ink-3']],
+  ['纸', ['--c-ink', '--c-ink-2', '--c-ink-3', '--c-link', '--c-ok', '--c-warn', '--c-err']],
+  ['纸上的填充', ['--c-ink', '--c-ink-2']],
+  ['纸上的成功浅底', ['--c-ok']],
+  ['纸上的警示浅底', ['--c-warn']],
+  ['纸上的错误浅底', ['--c-err']],
+  ['主按钮', ['--c-brand-ink']],
+  ['危险按钮', ['--c-err-ink']],
+  ['信号按钮', ['--c-signal-ink']],
 ];
 
-for (const [scope, label] of [[':root', '浅色'], [':root[data-theme="dark"]', '深色']] as const) {
-  describe(`T1 主题对比度（${label}）`, () => {
-    const t = tokensOf(scope);
-    for (const [fg, bg, min, why] of PAIRS) {
-      it(`${why}：${fg} on ${bg} ≥ ${min}:1`, () => {
-        const f = t[fg] ?? tokensOf(':root')[fg];
-        const b = t[bg] ?? tokensOf(':root')[bg];
-        expect(contrast(f, b)).toBeGreaterThanOrEqual(min);
-      });
+for (const mode of MODES) {
+  describe(`主题对比度（${mode}）`, () => {
+    const t = themeTokens(mode);
+    const dark = mode === 'system-dark' || mode === 'forced-dark';
+    const backdrop = (s: Surface): Rgba => (s.base ? rgba(t[s.base]) : worstField(t, s.region!, dark));
+    for (const [name, inks] of TEXT) {
+      const surface = SURFACES[name];
+      for (const ink of inks) {
+        it(`${ink} 在${name}上 ≥ 4.5:1`, () => {
+          const bg = stack(surface.layers.map(l => t[l]), backdrop(surface));
+          expect(contrast(rgba(t[ink]), bg)).toBeGreaterThanOrEqual(4.5);
+        });
+      }
     }
+    it('文字三档拉得开：主文字与弱文字的亮度比不小于 1.6', () => {
+      const field = worstField(t, ANY, dark);
+      const [a, b] = ['--c-ink', '--c-ink-3'].map(k => contrast(rgba(t[k]), field));
+      expect(Math.max(a, b) / Math.min(a, b)).toBeGreaterThanOrEqual(1.6);
+    });
   });
 }
 
-describe('T1 设计系统立系原则（锚意图，不锚具体值）', () => {
-  it('阴影只有两条合法定义：浮层与聚焦晕（卡片零阴影是硬规矩）', () => {
-    // 各主题块都会改写 --sh-pop，故数个数是锚实现；锚意图 = 阴影令牌的**名字**只有这两个
+describe('设计系统的规矩（锚意图，不锚具体值）', () => {
+  const vueStyles = (): { file: string; css: string }[] => {
+    const root = path.resolve(__dirname, '../src/renderer/src');
+    const walk = (p: string): string[] => fs.readdirSync(p, { withFileTypes: true }).flatMap(e => e.isDirectory() ? walk(path.join(p, e.name)) : [path.join(p, e.name)]);
+    return walk(root).filter(f => f.endsWith('.vue')).flatMap(f => [...fs.readFileSync(f, 'utf8').matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/g)].map(m => ({ file: path.relative(root, f), css: m[1] })));
+  };
+  it('阴影令牌只有五个，各有用途：浮层、输入区落影、选中行、输入框聚焦、预览里的纸', () => {
     const names = new Set([...css.matchAll(/(--sh-[\w-]+):/g)].map(m => m[1]));
-    expect([...names].sort()).toEqual(['--sh-focus', '--sh-paper', '--sh-pop']);
+    expect([...names].sort()).toEqual(['--sh-dock', '--sh-focus', '--sh-paper', '--sh-pop', '--sh-sel']);
   });
-  it('字号与行高成对：每个排版档都必须同时有 -size 与 -lh', () => {
-    const sizes = [...css.matchAll(/--t-([\w]+)-size:/g)].map(m => m[1]).sort();
+  it('字号与行高成对：每个排版档都必须同时有 -size 与 -lh，最小一档不小于 12px', () => {
+    const sizes = [...css.matchAll(/--t-([\w]+)-size:\s*(\d+)px/g)];
     const lhs = [...css.matchAll(/--t-([\w]+)-lh:/g)].map(m => m[1]).sort();
-    expect(sizes).toEqual(lhs);
+    expect(sizes.map(m => m[1]).sort()).toEqual(lhs);
     expect(sizes.length).toBeGreaterThanOrEqual(7);
+    expect(Math.min(...sizes.map(m => Number(m[2])))).toBeGreaterThanOrEqual(12);
   });
-  it('字体只从本地随包取，绝不联网；栈里没有 Inter（AionUi 实测：装了它反而显细）', () => {
-    // 改锚（申报）：原断言「一个 @font-face 都不许有」锚的是实现，把「随包字体」也一并禁了。
-    // 真正的红线是**不联网取字体**（断网即失效、首屏闪字），本地文件不在此列。
-    // 故改锚为：@font-face 的 src 必须是相对路径的本地资源，CSS 里不得出现任何字体 CDN。
+  it('字体只从本地随包取，绝不联网；文件都在；栈里没有 Inter（AionUi 实测：装了它反而显细）', () => {
+    // 红线是**不联网取字体**（断网即失效、首屏闪字），随包的本地文件不在此列。
     expect(css).not.toContain('fonts.googleapis');
     expect(css).not.toContain('fonts.gstatic');
     const srcs = [...css.matchAll(/@font-face[^}]*?src:\s*url\(([^)]+)\)/g)].map(m => m[1]);
-    expect(srcs.length).toBeGreaterThan(0);          // 随包字体必须在（否则 Windows 上只剩雅黑）
-    for (const u of srcs) expect(u).toMatch(/^"\.\.\/assets\/fonts\//);
-    // 只检字体栈的**值**（注释里提到某字体名不算违规）
+    expect(srcs.length).toBeGreaterThan(0);
+    for (const u of srcs) {
+      expect(u).toMatch(/^"\.\.\/assets\/fonts\//);
+      expect(fs.existsSync(path.resolve(__dirname, '../src/renderer/src/styles', u.slice(1, -1))), u).toBe(true);
+    }
     const stacks = [...css.matchAll(/--f-(?:ui|mono):\s*([^;]+);/g)].map(m => m[1]).join(' ');
     expect(stacks).not.toMatch(/\bInter\b/);
   });
-  it('主色分工：交互蓝 --c-brand 与品牌紫 --c-aou 各司其职', () => {
-    // 改锚（申报）：原断言把 --bg-8(#4e5969) 钉成主色——那是**读错源码**留下的锚，
-    // 它只是灰阶一档（AionUi 拿它做次文字）。真正的语义主色是 --primary #165dff，
-    // 另有 --aou-* 紫色品牌阶梯（源码抬头即 "AOU Purple Theme"）。锚随事实修正。
-    const t = tokensOf(':root');
-    expect(t['--c-brand'].toLowerCase()).toBe('#165dff');
-    expect(t['--c-aou'].toLowerCase()).toBe('#7583b2');
-    expect(t['--c-brand']).not.toBe(t['--c-aou']);   // 交互与品牌不许同色，否则界面失焦
+  it('主按钮是深墨色，与主文字同色；余烬橙不当主色用', () => {
+    for (const mode of MODES) {
+      const t = themeTokens(mode);
+      expect(t['--c-brand'], mode).toBe(t['--c-ink']);
+      expect(t['--c-signal'], mode).not.toBe(t['--c-brand']);
+    }
+  });
+  it('余烬橙只表示「要你动手」：组件里不直接取信号色，只能用 .sig-dot 与 .f-btn.signal 两个原语', () => {
+    const offenders = vueStyles().filter(s => /--c-signal/.test(s.css)).map(s => s.file);
+    expect(offenders).toEqual([]);
+    postcss.parse(css).walkDecls(d => {
+      if (d.prop.startsWith('--') || !/var\(--c-signal/.test(d.value)) return;
+      const selector = (d.parent as postcss.Rule).selector;
+      for (const sel of selector.split(',')) expect(sel.trim(), selector).toMatch(/^\.(sig-dot|f-btn\.signal)\b/);
+    });
+  });
+  it('磨砂玻璃只在 theme.css 的三个原语里，模糊画在 ::before 上，并带 Safari 的 -webkit- 前缀', () => {
+    // 模糊画在宿主上会让宿主成为 fixed 定位元素的包含块，里面的弹层就被困住；画在 ::before 上只多一个层叠上下文。
+    postcss.parse(css).walkDecls('backdrop-filter', d => {
+      const rule = d.parent as postcss.Rule;
+      for (const sel of rule.selector.split(',')) expect(sel.trim(), rule.selector).toMatch(/^\.glass(-2|-dock)?::before$/);
+      expect(rule.nodes.some(n => n.type === 'decl' && n.prop === '-webkit-backdrop-filter'), rule.selector).toBe(true);
+    });
+    expect(vueStyles().filter(s => /backdrop-filter/.test(s.css)).map(s => s.file)).toEqual([]);
   });
   it('边框基线设 transparent（漏写颜色的边框保持隐形，不冒黑线）', () => {
     expect(css).toMatch(/\*::before,\s*\*::after\s*\{[^}]*border-color:\s*transparent/);
@@ -142,22 +180,3 @@ describe('T6d — 渲染端唯一令牌表与作用域声明', () => {
   });
 });
 
-describe('N14a Markdown 实际对比度', () => {
-  it('配对表覆盖全部实际文字与底色，不能漏掉一对', () => {
-    const keys = MARKDOWN_PAIRS.map(pairKey);
-    expect(keys.length).toBe(new Set(keys).size);
-    expect([...keys].sort()).toEqual(expectedMarkdownPairs());
-  });
-  for (const mode of MODES) {
-    const tokens = themeTokens(mode);
-    for (const [fg, bg, underlay, source] of MARKDOWN_PAIRS) {
-      it(`${mode} ${fg} on ${bg}${underlay ? ' over ' + underlay : ''} ≥ 4.5:1（${source}）`, () => {
-        expect(contrastOf(tokens, fg, bg, underlay)).toBeGreaterThanOrEqual(4.5);
-      });
-    }
-    it(`${mode} 正文色与次级色的亮度比 ≥ 1.25`, () => {
-      const a = colorLuminance(tokens['--c-ink']), b = colorLuminance(tokens['--label-secondary']);
-      expect(Math.max(a, b) / Math.min(a, b)).toBeGreaterThanOrEqual(1.25);
-    });
-  }
-});

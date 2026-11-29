@@ -242,13 +242,15 @@ function openInSystem(url: string): void {
 
 async function createWindow(): Promise<BrowserWindow> {
   const win = new BrowserWindow({
-    width: 1280, height: 800, minWidth: 900, minHeight: 600,
+    // 最小尺寸放到手机竖屏那么窄：界面按窗口宽度分四档收放（renderer lib/tier.ts），窄到 360 也排得开
+    width: 1280, height: 800, minWidth: 360, minHeight: 480,
     // 无边框 + 自绘标题栏（设计 §4.0）：DOM 里不画窗口控制，
     // titleBarOverlay 让系统在右上角绘制原生 min/max/close（透明底；符号色当前固定 #808080，不随明暗主题变，
     // 随主题同步排在 W9c。W2b-11a 订正：这里原写「符号色随明暗」，与下面 titleBarOverlay 的取值不符）。
     frame: false,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#00000000', symbolColor: '#808080', height: 40 },
+    // 高度与界面顶栏 --h-topbar 一致；界面用 env(titlebar-area-*) 算出这组按钮占的宽度给它让位
+    titleBarOverlay: { color: '#00000000', symbolColor: '#808080', height: 48 },
     webPreferences: { preload: join(__dirname, '../preload/index.cjs') },
   });
   // W2b-6 导航守卫，抢在加载页面之前挂上（加载期间页面就可能新开窗口或跳走）。

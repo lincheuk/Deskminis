@@ -49,15 +49,13 @@ SOFTWARE.
 
 ## 2. AionUi — 令牌取值（Apache-2.0）
 
-**用了什么**：`deskminis/src/renderer/src/styles/theme.css` 中保留的 Markdown 与全局基线令牌**取值**（I 波 UI 换向，2026-08-20；阶段14由旧 tokens.css 收敛至此）。
-取值据 AionUi v2.1.59 `default-color-scheme.css` 的 Arco / AOU 色系移植换算（hex → oklch），
-文本档为过 WCAG AA 压深的自研调整。与 A 区逐行一致的是本仓参考文件
-`docs/specs/2026-08-20-aionui-tokens-reference.css`（其文件头记有换算来历）。没有复制 AionUi 的源码。
+**用了什么**：本仓参考文件 `docs/specs/2026-08-20-aionui-tokens-reference.css` 里的令牌**取值**
+（I 波 UI 换向，2026-08-20）。取值据 AionUi v2.1.59 `default-color-scheme.css` 的 Arco / AOU 色系移植换算（hex → oklch），
+文本档为过 WCAG AA 压深的自研调整，文件头记有换算来历。没有复制 AionUi 的源码。
 
-现行界面的主令牌 `deskminis/src/renderer/src/styles/theme.css`（T 波新设计系统）的色值、字号与行高、圆角同样取自 AionUi v2.1.59：
-字号行高与圆角的档位按 AionUi 源码实测定下（T1，d06c74b）；色值在 T7（999bb5c）改按它 `default-color-scheme.css` 的语义色
-（交互主色 `--primary`、AOU 紫色品牌阶梯、用户消息底色等）。实测依据见源码仓 `docs/research/2026-08-21-aionui-typography-radius.md`。
-同样只取值，没有复制 AionUi 的源码。
+0.3.0 及以前的界面令牌 `deskminis/src/renderer/src/styles/theme.css`（T 波设计系统）的色值、字号与行高、圆角取自上面这份参考
+（实测依据见源码仓 `docs/research/2026-08-21-aionui-typography-radius.md`）。2026-11 的新界面（阶段 2，晨光光场与磨砂玻璃）
+整表换成自己的取值，theme.css 里已不再含 AionUi 的值；参考文件仍留在仓库里，故本节保留。
 
 - 项目：<https://github.com/iOfficeAI/AionUi>
 - 版本：v2.1.59
@@ -253,6 +251,24 @@ OFL 1.1 允许自由使用、修改与**随软件捆绑分发**，条件是：
 
 随包理由记录在 `deskminis/src/renderer/src/styles/theme.css` 的 @font-face 注释里：
 Windows 自带中文仅微软雅黑一档，随包才能保证任何机器上界面一致。
+
+### Plus Jakarta Sans（界面西文与数字）
+
+- 文件：`deskminis/src/renderer/src/assets/fonts/PlusJakartaSans-Latin.woff2`
+- 著作权：Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
+- 项目：<https://fonts.google.com/specimen/Plus+Jakarta+Sans>
+- 许可：**SIL Open Font License 1.1**（<https://scripts.sil.org/OFL>）
+
+### JetBrains Mono（等宽）
+
+- 文件：`deskminis/src/renderer/src/assets/fonts/JetBrainsMono-Latin.woff2`
+- 著作权：Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+- 项目：<https://www.jetbrains.com/lp/mono/>
+- 许可：**SIL Open Font License 1.1**（<https://scripts.sil.org/OFL>）
+
+这两款取自 Fontsource 打包的 Google Fonts 版本（`@fontsource-variable/plus-jakarta-sans` 与
+`@fontsource-variable/jetbrains-mono` 5.3.0）的拉丁子集、可变字重文件，原样随包，未做修改；没有作为依赖安装。
+OFL 1.1 的三个条件同上。定稿的界面设计按这两款字体画，随包才能在任何机器上长得一样（2026-11-28 定）。
 
 ---
 
