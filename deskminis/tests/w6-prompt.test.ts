@@ -9,9 +9,12 @@ import {OpenAIProvider} from '../src/minisd/providers/openai';
 import {AnthropicProvider,buildAnthropicBody} from '../src/minisd/providers/anthropic';
 import {buildDisciplineBlock} from '../src/minisd/agent/model-discipline';
 import {TOOL_USE_GUIDANCE,WINDOWS_COMMAND_SAFETY} from '../src/minisd/agent/system-prompt';
+import {onHost} from './host-prompt';
 
 const policy=JSON.parse(readFileSync(join(__dirname,'fixtures/w6-policy.json'),'utf8'));
 const before=JSON.parse(readFileSync(join(__dirname,'fixtures/w6-before-prompts.json'),'utf8')).rows;
+// 引擎按宿主给提示：夹具与补充 24 的原文是 Windows 上的，别的平台上换成这台宿主的那几段（host-prompt.ts）
+const safety=onHost(policy.windows as string),noToolsBefore=onHost(before.noTools);
 afterEach(()=>vi.restoreAllMocks());
 it('两段原文与补充24一致',()=>{
   expect(TOOL_USE_GUIDANCE).toBe(policy.tool);
@@ -39,15 +42,15 @@ it.each([
     for(const req of requests){
       const stable=req.systemPromptParts.stable;
       if(tools){
-        for(const text of[policy.tool,policy.windows]){expect(req.systemPrompt.split(text)).toHaveLength(2);expect(stable).toContain(text);expect(req.systemPromptParts.dynamic).not.toContain(text);}
-        expect(stable).toContain('\n\n'+policy.tool+'\n\n'+policy.windows);
-        expect(stable.endsWith(policy.windows)).toBe(true);
+        for(const text of[policy.tool,safety]){expect(req.systemPrompt.split(text)).toHaveLength(2);expect(stable).toContain(text);expect(req.systemPromptParts.dynamic).not.toContain(text);}
+        expect(stable).toContain('\n\n'+policy.tool+'\n\n'+safety);
+        expect(stable.endsWith(safety)).toBe(true);
         const discipline=buildDisciplineBlock('unlisted-model',(config as any).discipline??{});
         if(discipline)expect(stable.indexOf(policy.tool)).toBe(stable.indexOf(discipline)+discipline.length+2);
         else{expect(stable).not.toContain('操作纪律');expect(stable).not.toContain('MINIS_BRIDGE');}
       }else{
-        expect({systemPrompt:req.systemPrompt,systemPromptParts:req.systemPromptParts}).toEqual(before.noTools);
-        expect(req.systemPrompt).not.toContain(policy.tool);expect(req.systemPrompt).not.toContain(policy.windows);
+        expect({systemPrompt:req.systemPrompt,systemPromptParts:req.systemPromptParts}).toEqual(noToolsBefore);
+        expect(req.systemPrompt).not.toContain(policy.tool);expect(req.systemPrompt).not.toContain(safety);
       }
       if(kind==='anthropic'){
         const body:any=buildAnthropicBody(req,'synthetic');expect(body.system[0].text).toBe(stable);expect(body.system[0].cache_control).toEqual({type:'ephemeral'});

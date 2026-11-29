@@ -69,6 +69,8 @@ export interface DryRunDeps {
   pairingService: PairingService;
   /** 技能根目录（检查 SKILL.md 可读性用，计划内修正：增 skillsRoot 字段） */
   skillsRoot: string;
+  /** 引擎跑在哪个平台上：系统提示预览按它给，能力桥只在 Windows 上查。 */
+  platform: string;
   config: PromptConfig;
   /** M6 R2：本端同步暂停状态读取器（懒读取，反映调用时状态；未注入视为未暂停） */
   syncPaused?: () => boolean;
@@ -189,9 +191,10 @@ export async function dryRun(deps: DryRunDeps): Promise<DryRunResult> {
     }
   }
 
-  // 6. 桥 node 解析（无 node.exe 且无垫片 = warning，桥命令不可用但不阻断主流程）
-  const bridgeNodePath = resolveBridgeNode();
-  const bridgeNodeCheck: CheckResult = classifyBridgeNode(bridgeNodePath);
+  // 6. 桥 node 解析（无 node.exe 且无垫片 = warning，桥命令不可用但不阻断主流程）。别的平台上没有能力桥，不用查
+  const bridgeNodeCheck: CheckResult = deps.platform === 'win32'
+    ? classifyBridgeNode(resolveBridgeNode())
+    : { status: 'ready', detail: '这台电脑不是 Windows，没有 Windows 能力桥' };
 
   // 7. M3c 配对状态（列出已配对设备，纯信息性）
   const pairing = pairingService.listWithAddress().map(d => ({
@@ -214,6 +217,7 @@ export async function dryRun(deps: DryRunDeps): Promise<DryRunResult> {
   }));
   const skillsBlock = buildSkillsBlock(enabledSkills, skillsRoot, Math.floor(Date.now() / 1000));
   const promptPreview = buildSystemPrompt({
+    platform: deps.platform,
     sessionId: '__dryrun__',
     modelId,
     bridgeGranted: true,

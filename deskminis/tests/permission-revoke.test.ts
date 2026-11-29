@@ -179,7 +179,8 @@ describe('F05 收回授权的接线（源码守卫，先剥注释）', () => {
     expect(report).toBeGreaterThan(revoke);
   });
 
-  it('index.ts 的网关接着 onRevoked：shell 卡带出的桥合并授权按批准时的方式收回（探测用同一个函数）', async () => {
+  // 能力桥只在 Windows 上起（index.ts 的 bridgeTriggersOf），别的平台上见下一例
+  it.runIf(process.platform === 'win32')('index.ts 的网关接着 onRevoked：shell 卡带出的桥合并授权按批准时的方式收回（探测用同一个函数）', async () => {
     // 调引擎真正交给网关的回调，按user-session/user-once收回对应桥授权。
     const w = watchEngine();
     await qStart();
@@ -231,6 +232,18 @@ describe('F05 收回授权的接线（源码守卫，先剥注释）', () => {
     } satisfies Record<Exclude<PermissionRequest['kind'], 'shell'>, true>;
     for (const kind of Object.keys(nonShell)) hook({ ...shellReq('windows-notify show hi'), kind }, allowed('user-once', 'Q20A-CARD'));
     hook(shellReq(''), allowed('user-session', 'Q20A-CARD'));
+    expect(w.count('gateway.revokeBridgeSession', from)).toBe(0);
+    expect(w.count('gateway.revokeBridgeOnce', from)).toBe(0);
+    expect(w.count('stable.invalidate', from)).toBe(0);
+  }, 60000);
+
+  it.skipIf(process.platform === 'win32')('别的平台上没有能力桥：onRevoked 碰到桥命令也不收回什么、不动缓存', async () => {
+    const w = watchEngine();
+    await qStart();
+    const hook = w.args('new PermissionGatewayImpl')[4].onRevoked;
+    const from = callMark();
+    hook(shellReq('windows-notify show hi'), allowed('user-session', 'Q20A-CARD'));
+    hook(shellReq('windows-clipboard get'), allowed('user-once', 'Q20A-CARD'));
     expect(w.count('gateway.revokeBridgeSession', from)).toBe(0);
     expect(w.count('gateway.revokeBridgeOnce', from)).toBe(0);
     expect(w.count('stable.invalidate', from)).toBe(0);

@@ -9,7 +9,7 @@ import type { OwnedTree, ProcSupervisor, ProcTreeMeta } from '../proc/owned';
 import type { ProcStopCause } from '../../shared/proc';
 import { cancelCauseOf } from '../../shared/permission';
 import { ShellOutput, SHELL_OUTPUT_LIMIT } from './shell-output';
-import { isReadonlyCommand } from './permissions';
+import { shellRulesFor } from './bash-rules';
 import { LOWER_HOOK_PS, SANDBOX_LOWER_PS, SANDBOX_NATIVE_PS, SANDBOX_REFUSED_EXIT, SANDBOX_REFUSED_TEXT, overrideEnv, type ShellSandbox } from '../proc/sandbox';
 
 const MAX_OUTPUT = SHELL_OUTPUT_LIMIT;
@@ -46,9 +46,24 @@ ${hook === '' ? '' : `  ${hook}\n`}  $sp = $line.IndexOf(' ')
 `;
 const DRIVER_PS = driverPs('');
 
+/** 非 Windows 的驱动（bash），行协议与 PowerShell 那份相同：每行「标记 base64(命令)」，命令在驱动自己的 shell 里 eval（cd 与
+ *  环境变量跨命令持久），stderr 并入，跑完回一行哨兵。命令行从 fd 3 读：命令自己的标准输入换成 /dev/null，读 stdin 的命令
+ *  （cat、read）不会吞掉后面的命令行，也不会卡住等输入；执行命令时把 fd 3 关掉，命令碰不到这条通道。
+ *  驱动内部的名字带 __minis_ 前缀：命令就在驱动的作用域里执行，普通名字会被命令意外改写。 */
+export const DRIVER_BASH = `exec 3<&0 0</dev/null
+while IFS= read -r -u 3 __minis_line; do
+  __minis_marker=\${__minis_line%% *}
+  __minis_cmd=$(printf '%s' "\${__minis_line#* }" | base64 -d)
+  eval "$__minis_cmd" 2>&1 3<&-
+  printf '__MINIS_DONE_%s_EXIT_%s__\\n' "$__minis_marker" "$?"
+done
+`;
+
 /** 问驱动此刻在哪个目录（隔离方案第 1 步：只读命令的相对路径按它解析）。包在 & { } 里，不在会话作用域留下变量；
  *  不是文件系统位置（cd 到了 HKLM: 之类）时回空。路径按 UTF-8 转 base64，避开控制台编码。 */
 const LOCATION_QUERY = "& { $l = Get-Location; if ($l.Provider.Name -eq 'FileSystem') { [Console]::Out.WriteLine('__MINIS_LOC_' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($l.ProviderPath)) + '__') } else { [Console]::Out.WriteLine('__MINIS_LOC___') } }";
+/** bash 版的同一个查询：$PWD 按字节转 base64（去掉换行），回同样的标记。 */
+const LOCATION_QUERY_BASH = `printf '__MINIS_LOC_%s__\\n' "$(printf '%s' "$PWD" | base64 | tr -d '\\n')"`;
 const LOCATION_RE = /__MINIS_LOC_([A-Za-z0-9+/=]*)__/;
 const LOCATION_TIMEOUT_MS = 10_000;
 
@@ -111,6 +126,43 @@ export class PersistentShell {
 
   private ensure(): ChildProcessWithoutNullStreams {
     if (this.proc && this.proc.exitCode === null && !this.proc.killed) return this.proc;
+    const proc = this.platform === 'win32' ? this.spawnPowerShell() : this.spawnBash();
+    // spawn 失败（cwd 不存在 / ENOENT / EACCES）会在 child 上发 'error'；
+    // 没有监听器时该事件会在事件循环里抛出并杀死整个 minisd 进程。常驻一个兜底监听器，
+    // 并清掉缓存引用，使下次 ensure() 重建而不是复用僵尸。
+    proc.on('error', () => { if (this.proc === proc) this.proc = undefined; });
+    // 子进程已退出但 Node 尚未 flush 时向 stdin 写入，会在 stdin 流上异步发 'error'（EPIPE）；
+    // 无监听器时它会冒泡到进程级 unhandled 处理并杀死整个 minisd。挂一个吞掉的兜底监听器，
+    // 让 runNow 的 close/error 分支正常兜底。（同步 write 抛出仍由下方 try/catch 兜住，纵深防御。）
+    proc.stdin.on('error', () => { /* 子进程已退出时写入的异步 EPIPE：吞掉，runNow 的 close/error 处理会兜底 */ });
+    this.proc = proc;
+    this.loc = { proc, path: this.cwd }; // 新驱动在出生目录里
+    return proc;
+  }
+
+  /** 非 Windows：bash 驱动。detached 让它自成进程组：超时、取消、关停时连同命令里起的进程一起结束（见 proc/win-exec.ts 的 killTree）。
+   *  沙箱与 F09 的作业托管都只在 Windows 上有；进程账本照样登记。 */
+  private spawnBash(): ChildProcessWithoutNullStreams {
+    const proc = this.spawnImpl('bash', ['--noprofile', '--norc', '-c', DRIVER_BASH], {
+      cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'], detached: true,
+      env: childEnv(this.sysEnv, this.env ? { ELECTRON_RUN_AS_NODE: '1', ...this.env } : undefined),
+    });
+    this.track(proc, false);
+    return proc;
+  }
+
+  /** 登记进进程账本（有 supervisor 与 meta 时）；没登记的排空真实 stderr。 */
+  private track(proc: ChildProcessWithoutNullStreams, armed: boolean): void {
+    if (this.supervisor && this.meta) {
+      // F09：登记这棵树。adopt 自己在 stderr 上挂了 data 监听（从里面摘归属标记），等价于排空，不再 resume
+      this.tree = this.supervisor.adopt(proc, this.meta, { platform: this.platform, spawnImpl: this.spawnImpl, sysEnv: this.sysEnv }, { armed });
+    } else {
+      this.tree = undefined;
+      proc.stderr.resume(); // 驱动已 2>&1 并入 stdout；排空真实 stderr 管道避免写满阻塞
+    }
+  }
+
+  private spawnPowerShell(): ChildProcessWithoutNullStreams {
     // F09：托管可用时驱动带归属前导——读到第一条命令之后、执行它之前，自己建作业并把自己放进去（proc/own-script.ts）。
     // 托管不可用（非 win32、已停用、没有 supervisor）时用的就是原来的脚本
     const armed = this.meta !== undefined && this.supervisor?.wants(this.platform) === true;
@@ -121,10 +173,9 @@ export class PersistentShell {
       ? this.supervisor!.armedDriver(sbx ? lowered : driverPs)
       : (sbx ? lowered('') : DRIVER_PS);
     const encoded = Buffer.from(script, 'utf16le').toString('base64');
-    // win32 用 System32 下的绝对路径：cwd 是工作区（可能是克隆来的仓库），裸名会先在 cwd 里找同名 exe。
-    // 非 win32 保留裸名，Linux 上 shell.test.ts 的失败与通过逐例不变。
+    // System32 下的绝对路径：cwd 是工作区（可能是克隆来的仓库），裸名会先在 cwd 里找同名 exe。
     // windowsHide：打包后的 minisd 自己没有控制台（推断），控制台程序不加这一项会另开一个可见的控制台窗口。
-    const exe = this.platform === 'win32' ? powershellPath(this.sysEnv) : 'powershell.exe';
+    const exe = powershellPath(this.sysEnv);
     // -ExecutionPolicy Bypass（W3-ps，真机验证报告 §3.2）：Windows 客户端默认策略是 Restricted，npm / npx / pnpm / yarn 会先解析到
     // 同名 .ps1 垫片而被挡下，agent 跑不了它们（set-executionpolicy 在危险规则里，agent 也改不了——这是对的）。
     // 只作用于这个进程（从它里面再起的 PowerShell 经 PSExecutionPolicyPreference 继承）、不改系统设置；组策略设定的执行策略仍优先，
@@ -135,25 +186,9 @@ export class PersistentShell {
       // 沙箱里 TEMP 与缓存指到 agent 根下（Low 进程写不了原来的位置）
       env: overrideEnv(childEnv(this.sysEnv, this.env ? { ELECTRON_RUN_AS_NODE: '1', ...this.env } : undefined), this.sandbox?.env),
     });
-    // spawn 失败（cwd 不存在 / ENOENT / EACCES）会在 child 上发 'error'；
-    // 没有监听器时该事件会在事件循环里抛出并杀死整个 minisd 进程。常驻一个兜底监听器，
-    // 并清掉缓存引用，使下次 ensure() 重建而不是复用僵尸。
-    proc.on('error', () => { if (this.proc === proc) this.proc = undefined; });
-    // 子进程已退出但 Node 尚未 flush 时向 stdin 写入，会在 stdin 流上异步发 'error'（EPIPE）；
-    // 无监听器时它会冒泡到进程级 unhandled 处理并杀死整个 minisd。挂一个吞掉的兜底监听器，
-    // 让 runNow 的 close/error 分支正常兜底。（同步 write 抛出仍由下方 try/catch 兜住，纵深防御。）
-    proc.stdin.on('error', () => { /* 子进程已退出时写入的异步 EPIPE：吞掉，runNow 的 close/error 处理会兜底 */ });
     // 不 setEncoding('utf8')：那会「按 UTF-8 解码后再拼接」，GBK 字节被解成替换符后原始信息不可逆丢失
     // （之后再也拿不回字节做兜底解码）。保持流吐 Buffer，流式保留两种解码的受限头部。
-    if (this.supervisor && this.meta) {
-      // F09：登记这棵树。adopt 自己在 stderr 上挂了 data 监听（从里面摘归属标记），等价于排空，不再 resume
-      this.tree = this.supervisor.adopt(proc, this.meta, { platform: this.platform, spawnImpl: this.spawnImpl, sysEnv: this.sysEnv }, { armed });
-    } else {
-      this.tree = undefined;
-      proc.stderr.resume(); // 驱动已 2>&1 并入 stdout；排空真实 stderr 管道避免写满阻塞
-    }
-    this.proc = proc;
-    this.loc = { proc, path: this.cwd }; // 新驱动在出生目录里
+    this.track(proc, armed);
     return proc;
   }
 
@@ -164,7 +199,7 @@ export class PersistentShell {
     const live = this.proc !== undefined && this.proc.exitCode === null && !this.proc.killed;
     if (!live) return this.cwd;
     if (this.loc !== undefined && this.loc.proc === this.proc) return this.loc.path;
-    const r = await this.run(LOCATION_QUERY, LOCATION_TIMEOUT_MS, { keepsLocation: true, internal: true });
+    const r = await this.run(this.platform === 'win32' ? LOCATION_QUERY : LOCATION_QUERY_BASH, LOCATION_TIMEOUT_MS, { keepsLocation: true, internal: true });
     const m = LOCATION_RE.exec(r.output);
     if (m === null || m[1] === '') return undefined;
     const path = Buffer.from(m[1], 'base64').toString('utf8');
@@ -301,8 +336,11 @@ export class ShellManager {
   /** 已经给模型说过的工作区说明（会话 + 目录）：每个只说一次。 */
   private notesShown = new Set<string>();
 
+  /** 会话 shell 跑在哪个平台上：Windows 上是 PowerShell，别的平台是 bash。 */
+  get platform(): string { return this.procOpts.platform ?? process.platform; }
+
   /** 开了命令隔离吗（且在 Windows 上，且没有落定为开不了）。 */
-  get sandboxed(): boolean { return this.sandbox !== undefined && !this.unavailable && (this.procOpts.platform ?? process.platform) === 'win32'; }
+  get sandboxed(): boolean { return this.sandbox !== undefined && !this.unavailable && this.platform === 'win32'; }
 
   /** 执行隔离第 3 步：沙箱里的命令要在 dir 里跑之前调用（给 agent 根以外的工作区打 Low 标签）。
    *  返回要附在这条命令输出前面的说明：同一会话同一目录只返回一次。没开沙箱时什么也不做。 */
@@ -376,12 +414,16 @@ export class ShellManager {
 /** envFor：按 ToolContext 产出会话级环境变量（M2e 注入 MINIS_CHAT_SESSION_ID/桥三件套）。
  *  注意只在会话 shell 首次创建时生效；envFor 每次调用都求值、由 getShell 决定是否使用。 */
 export function makeShellTool(manager: ShellManager, envFor?: (ctx: ToolContext) => Record<string, string>): ToolExecutor {
+  const win = manager.platform === 'win32';
+  const rules = shellRulesFor(manager.platform);
   return {
     definition: {
       name: 'shell_execute',
-      description: '在会话的长驻 PowerShell 中执行命令。cwd 初始为会话工作区，cd 与环境变量跨命令持久。stderr 并入输出。',
+      description: win
+        ? '在会话的长驻 PowerShell 中执行命令。cwd 初始为会话工作区，cd 与环境变量跨命令持久。stderr 并入输出。'
+        : '在会话的长驻 bash 中执行命令。cwd 初始为会话工作区，cd 与环境变量跨命令持久。stderr 并入输出。没有终端，标准输入为空。',
       parameters: {
-        command: { type: 'string', description: 'PowerShell 命令，可多行' },
+        command: { type: 'string', description: win ? 'PowerShell 命令，可多行' : 'bash 命令，可多行' },
         timeout_seconds: { type: 'integer', description: '超时秒数，范围 1–3600，默认 120；超出范围按边界执行，非有限数字按默认值执行' },
         sandbox: { type: 'boolean', description: '只在开了命令隔离时有意义。命令隔离下 shell 跑在低权限沙箱里：读写不了 DeskMinis 的数据，写不了工作区和临时目录以外的地方。确实要在沙箱外做的事（装系统软件、改用户配置）传 false，每次都要用户确认；没开命令隔离时忽略' },
         tool_title: { type: 'string', description: '这次调用的 5-10 字中文摘要，用于 UI 卡片' },
@@ -437,7 +479,7 @@ export function makeShellTool(manager: ShellManager, envFor?: (ctx: ToolContext)
         // 执行隔离第 3 步：沙箱里第一次在这个工作区跑命令前给它打 Low 标签；打不了的，在输出前面说一句
         const note = outside ? undefined : await manager.prepareWorkspace(ctx.sessionId, cwd);
         if (ctx.signal?.aborted) return { output: '[已取消]', success: false };
-        const r = await manager.run(ctx.sessionId, cwd, command, timeoutMs, envFor?.(ctx), { keepsLocation: isReadonlyCommand(command), ...(outside ? { outside } : {}) });
+        const r = await manager.run(ctx.sessionId, cwd, command, timeoutMs, envFor?.(ctx), { keepsLocation: rules.isReadonly(command), ...(outside ? { outside } : {}) });
         let output = note === undefined ? r.output : `${note}\n${r.output}`;
         if (output.length > MAX_OUTPUT) output = output.slice(0, MAX_OUTPUT) + `\n[输出超过 100KB 被截断]`;
         return { output: `${timeoutNote}${output}\n[exit=${r.exitCode}, ${r.durationMs}ms]`, success: r.exitCode === 0 };

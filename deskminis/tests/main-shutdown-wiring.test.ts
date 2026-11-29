@@ -36,7 +36,10 @@ const read = (rel: string) => stripComments(readFileSync(join(__dirname, '..', r
 const main = read('src/main/index.ts');
 const engines: CapturedEngine[] = [];
 const savedFake = process.env.DESKMINIS_FAKE_PROVIDER;
-const CLOSE = ['sync.stop', 'broker.settleWhere', 'terminals.disposeAll', 'shells.disposeAll', 'mcp.disposeAll', 'bridge.close', 'rpc.close', 'inputQueue.close', 'ledger.close', 'procLedger.close', 'db.close', 'lock.release'];
+// 能力桥只在 Windows 上起（src/minisd/index.ts），别的平台上关停没有「关桥」这一步
+const WIN = process.platform === 'win32';
+const BRIDGE_CLOSE = WIN ? ['bridge.close'] : [];
+const CLOSE = ['sync.stop', 'broker.settleWhere', 'terminals.disposeAll', 'shells.disposeAll', 'mcp.disposeAll', ...BRIDGE_CLOSE, 'rpc.close', 'inputQueue.close', 'ledger.close', 'procLedger.close', 'db.close', 'lock.release'];
 afterEach(async () => {
   for (const e of engines.splice(0).reverse()) {
     try { await e.close(); } catch { /* 变异失败后的收尾尽力 */ }
@@ -217,6 +220,43 @@ describe('minisd：standalone 分支接 shutdown 消息', () => {
     }
   }, 60000);
 
+  it('有 parentPort（utilityProcess）时不接关停信号：主进程超时后的 kill() 要当场结束引擎', async () => {
+    const run = await runStandaloneBranch();
+    try {
+      await run.settled();
+      expect(run.signalListeners()).toEqual({ SIGTERM: 0, SIGINT: 0, SIGHUP: 0 });
+    } finally {
+      await run.dispose();
+    }
+  }, 60000);
+
+  it.each(['SIGTERM', 'SIGINT', 'SIGHUP'] as const)('没有 parentPort（用 Node 直接起）时 %s 走同一条有序关停：关完、放锁，才以 0 退出', async sig => {
+    let release!: () => void;
+    const closeGate = new Promise<void>(resolve => { release = resolve; });
+    const run = await runStandaloneBranch({ parentPort: false, closeGate });
+    try {
+      await run.settled();
+      expect(run.signalListeners()).toEqual({ SIGTERM: 1, SIGINT: 1, SIGHUP: 1 });
+      run.signal(sig);
+      await until('RPC关闭已经开始且挂在闸上', () => run.spies['rpc.close'].mock.calls.length === 1);
+      // 关停途中又来一个信号（再按一次 Ctrl+C）：不另起一轮，也不提前退
+      run.signal(sig);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(run.spies.exit.mock.calls).toHaveLength(0);
+      expect(run.spies['lock.release'].mock.calls).toHaveLength(0);
+      release();
+      expect(await run.exited()).toBe(0);
+      // 第二个信号挂在同一个 close 上（close 幂等，只关一轮）：关完之后两条都调 exit(0)，真进程里第一条就已退出
+      expect(run.order().filter(name => ['sync.stop', 'lock.release', 'exit'].includes(name))).toEqual(['sync.stop', 'lock.release', 'exit', 'exit']);
+      expect(run.spies.exit.mock.calls).toEqual([[0], [0]]);
+      expect(run.spies['sync.stop'].mock.calls).toHaveLength(1);
+      expect(run.spies['rpc.close'].mock.calls).toHaveLength(1);
+    } finally {
+      release();
+      await run.dispose();
+    }
+  }, 60000);
+
   it('分支里 process.exit( 只有交给 closeThenExit 的那一处：不在 close 做完之前另退', async () => {
     // 实际RPC关闭尚未完成时不能提前exit，完成之后恰好一次exit(0)。
     let release!: () => void;
@@ -272,7 +312,7 @@ describe('minisd：shutdown 的每一步各自兜住，关库放锁在 finally',
 
   it('同步的步骤都包在 shutdownStep(…) 里：一步抛错只记一笔，后面的 abort、销毁子进程照做', async () => {
     // 每个同步或异步步骤抛错，其余步骤仍各走一次；错误后资源确实收尾。
-    for (const failure of ['sync.stop', 'broker.settleWhere', 'bridge.close', 'rpc.close']) {
+    for (const failure of ['sync.stop', 'broker.settleWhere', ...BRIDGE_CLOSE, 'rpc.close']) {
       vi.restoreAllMocks();
       const w = await watchCurrentEngine();
       const e = await engine();

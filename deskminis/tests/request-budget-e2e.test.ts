@@ -568,7 +568,8 @@ describe('F02 端到端：上下文条、最终请求、落库 usage 用同一�
     const mem = join(srv.dataDir, 'memory');
     mkdirSync(mem, { recursive: true });
     writeFileSync(join(mem, 'SOUL.md'), 'PERSONA-MARK you are a careful assistant.');
-    writeFileSync(join(mem, 'GLOBAL.md'), `MEMORY-MARK the user prefers short answers. ${'remember this detail. '.repeat(60)}`);
+    // 记忆要和稳定段长短明显不同，下面「两列不相等」才说明分列没有取错（稳定段的长短随平台变：只有 Windows 上带桥段落）
+    writeFileSync(join(mem, 'GLOBAL.md'), `MEMORY-MARK the user prefers short answers. ${'remember this detail. '.repeat(120)}`);
     const c = rpcClient(srv.port, srv.authToken); await c.ready;
     const inst = (await c.call('provider.instances.create', {
       name: 'Claude 中转', kind: 'anthropic', baseUrl: base('claude/hold-e12'), modelId: 'claude-relay', apiKey: 'test-key', contextWindow: 200_000,

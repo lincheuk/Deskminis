@@ -15,6 +15,9 @@
  * 服务名，它们要是也搬了再删，正式根就找不到这些密钥了。别的根只抄一份进自己的文件，老副本留着。
  * 文件坏了或钥匙对不上：原文件改名留底（secrets.vault.broken-<时间>），从空的开始，并告警；凭据管理器里还没搬的照样读得到。
  * 写文件先写 .tmp 再 rename，不会写出半个文件。
+ *
+ * 钥匙也可以由启动引擎的一方给（KeyFile，DESKMINIS_VAULT_KEY_FILE）：没有 Electron 主进程的无界面运行常常也没有能长期保存的
+ * 凭据库——Linux 上没有 Secret Service 时，凭据库退回内核的密钥环，重启就没了（2026-11-28 实测），下次启动密钥文件解不开。
  */
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -84,8 +87,10 @@ export class SecretFileVault implements SecretVault {
     if (this.cache) return this.cache;
     let map = new Map<string, string>();
     if (existsSync(this.file)) {
+      // 放钥匙的地方本身出错（钥匙文件指错了、读不了）就让启动报错，不搁置密钥文件：改对之后还解得开。
+      // 凭据管理器那边从不抛（KeyringVault.get 吞掉错误），照旧走下面「没有钥匙就搁置」
+      const key = this.keyFor(false);
       try {
-        const key = this.keyFor(false);
         if (!key) throw new Error('凭据管理器里没有钥匙');
         map = this.readFile(key);
       } catch (e) {
@@ -166,4 +171,32 @@ export function isHomeDataRoot(root: string, service: string, env: Readonly<Reco
   if (variant === undefined) return false;
   const a = resolve(root); const b = resolve(defaultDataRoot(env, variant));
   return win ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+/**
+ * 钥匙放在启动方指定的文件里（DESKMINIS_VAULT_KEY_FILE），给 SecretFileVault 当 keystore：只认 KEY_ACCOUNT 这一项。
+ * 文件不存在时第一次用到就生成（只有本用户能读写）；已经存在就只读不写。内容不是一把钥匙（指错了文件）或读不了时读取就报错：
+ * 引擎启动失败，文件和数据根里的密钥文件都不动，改对变量再起就好。
+ * 这台机器上同一用户的程序读得到它，和读得到凭据库一样：这一层管的是钥匙能留下来，不是挡同一用户。
+ */
+export class KeyFile implements SecretVault {
+  constructor(readonly path: string) {}
+
+  get(k: string): string | undefined {
+    if (k !== KEY_ACCOUNT) return undefined; // 没有老版本留在这里的逐项密钥
+    let raw: string;
+    try { raw = readFileSync(this.path, 'utf8').trim(); } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw e;
+    }
+    if (Buffer.from(raw, 'base64').length !== 32) throw new Error(`钥匙文件 ${this.path} 里不是一把钥匙，不用它也不覆盖它；检查 DESKMINIS_VAULT_KEY_FILE 是否指错了文件`);
+    return raw;
+  }
+
+  set(k: string, v: string): void {
+    if (k !== KEY_ACCOUNT) throw new Error(`钥匙文件只存密钥文件的钥匙，不存 ${k}`);
+    writeFileSync(this.path, v + '\n', { mode: 0o600, flag: 'wx' }); // 只新建：已有的文件一律不覆盖
+  }
+
+  delete(): void { /* 钥匙不删：删了密钥文件就再也解不开 */ }
 }

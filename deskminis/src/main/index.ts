@@ -115,9 +115,12 @@ function startMinisdProcess(): Promise<number> {
     // 开发者一眼看得出这次 dev 用的是哪份数据（dev 默认不再碰正式版的库与 keyring）
     if (dirs.variant === 'dev') process.stderr.write(`开发态数据根：${dirs.dataRoot}（keyring 服务名 ${dirs.keyringService}；userData ${dirs.userData}；日志目录 ${dirs.logRoot}；agent 目录 ${dirs.agentRoot}）\n`);
     minisdLog.append('[main] 启动引擎进程（fork minisd）');
+    // 钥匙文件（DESKMINIS_VAULT_KEY_FILE）只给无界面运行用：桌面版的钥匙在凭据管理器里（下面的 keyring 服务名）。
+    // 外层 shell 里留着这个变量也不传下去，不然数据根里已有的密钥文件会因为在那个文件里找不到钥匙被搁置
+    const { DESKMINIS_VAULT_KEY_FILE: _headlessOnly, ...inherited } = process.env;
     minisd = utilityProcess.fork(join(__dirname, 'minisd.js'), [], {
       env: {
-        ...process.env,
+        ...inherited,
         DESKMINIS_STANDALONE: '1',
         // 几个目录变量写在展开之后：外层 shell 里残留的同名变量不能盖掉主进程算出来的值。
         DESKMINIS_DATA_DIR: dirs.dataRoot,

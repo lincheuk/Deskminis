@@ -4,7 +4,9 @@
  * 为什么要它：发版前的真 key 冒烟——新一代 Claude（Fable 5.1 / Opus 5.5）的多轮工具调用与 memory_write、
  * DeepSeek V4 第二轮起的 reasoning_content 回放、参数带空格路径的 MCP 试连、shell 里长命令点停止后进程树不留 ping——
  * 手工做一遍要十几步，还容易碰到用户真实的数据根与凭据。脚本把它做成一条命令，用户在 Windows 上跑；
- * --mock 把两个模型用例改连脚本内起的假端点，在 Linux 上就能验证脚本本身。
+ * --mock 把模型用例改连脚本内起的假端点，在 Linux 上就能验证脚本本身。
+ * 后来又加了两样（成熟度评估 C1、C2）：compact 用例把上下文窗口改小、让引擎真的压缩一次（压缩此前没在真模型上验过）；
+ * 引擎另给 agent 根，Windows 上命令隔离才开着（只给数据根时两者重叠，隔离不开，冒烟测的不是用户默认的形态）。
  *
  * 本文件分三层：
  *  1. 纯函数：参数解析、跳过判定、minisd 的环境、脱敏、握手行与致命行、结果表与退出码、剧本与指令、
@@ -18,14 +20,14 @@
  *  2. 假端点对真 provider：假端点的流式格式必须让 src 里的 AnthropicProvider / OpenAIProvider 解析出剧本里的工具调用；
  *     假端点照真端点拦下错误的请求（key 不对、思考块签名被改、tool_use 没有配对结果、DeepSeek V4 历史缺 reasoning_content）；
  *     脚本写出的最小 MCP 服务器能握手、列工具，参数被拆开时以 3 退出；
- *  3. 整条 --mock：先构建，再以 --mock --memory-vault 跑脚本——四个用例与「清理」都有结论、退出 0、临时目录已删；
+ *  3. 整条 --mock：先构建，再以 --mock --memory-vault 跑脚本——五个用例与「清理」都有结论、退出 0、临时目录已删；
  *     打印的每一行都先脱敏（key 恰好取一段一定会打印的字，输出里只剩 [已隐藏]）；输出管道被读的一端先关掉也不崩、照样清理；
- *     shell-stop 单独再走一遍（非 Windows 在 PATH 前面放照驱动行协议办事的假 powershell.exe 与假 ping，
+ *     shell-stop 单独再走一遍（非 Windows 在 PATH 前面放包一层的 bash（记下进程号再 exec 真的 bash）与假 ping，
  *     测的是权限卡放行、进程表里找 ping、chat.cancel 之后它退出这整条链）；清理那步的明文 key 扫描用一次植入来证明它接上了；
  *     引擎中途被杀（一握手就 kill -9；shell-stop 里 ping 一起来就杀）时几秒内判完、不干等超时，每行都写明引擎退出了；
  *     用例进行中收到 SIGINT、SIGHUP、SIGTERM（清理途中再来一次 Ctrl+C 也一样）时照样停引擎、删临时目录，再以 128+信号号退出，
  *     打断之后不再开新的用例；停引擎前那次取进程表慢（Windows 上起 PowerShell 要一两秒，用小驱动把它放慢）时，在跑的用例
- *     也不再发新回合；shell-stop 里 ping 已经起来时按 Ctrl+C，引擎名下没跟着退的驱动与 ping 也一并结束；信号那条路等清理那一行
+ *     也不再发新回合；shell-stop 里 ping 已经起来时按 Ctrl+C，引擎名下没跟着退的进程（自己另开会话的 ping）也一并结束；信号那条路等清理那一行
  *     真写出去再退（小驱动在「收到 SIG…」之后大量输出、测试这边停读一阵：POSIX 上 stdout 接管道是异步写，不等就丢掉排队的尾巴）。
  *     --memory-vault 让整条例不碰系统凭据库（与产品单测用 InMemoryVault 同一个理由）；凭据库那一半由第 1 层的假凭据库测。
  *  变异自检见各步提交正文（W3-smoke、W3-smokeb）：那里逐条列出的变异（脚本里的判定与接线，以及它守的产品链——
@@ -49,7 +51,13 @@ import { OpenAIProvider, requiresReasoningContentEcho } from '../src/minisd/prov
 import type { StreamRequest } from '../src/minisd/providers/types';
 import { parseMinisdFatal } from '../src/main/minisd-fatal';
 import { bridgePipePath } from '../src/minisd/bridge/server';
-import type { AgentMessage, AgentStreamEvent, AgentToolDefinition } from '../src/shared/types';
+import { sandboxDecision } from '../src/minisd/proc/sandbox';
+import { parseSummaryReply } from '../src/minisd/agent/compact-meta';
+import { flattenForSummary, SUMMARY_SYSTEM_PROMPT } from '../src/minisd/agent/compact';
+import { COMPACT_CAPS } from '../src/shared/compaction';
+import { buildRequestBudget, COMPACT_MIN_GAIN } from '../src/shared/request-budget';
+import { estimateTextTokens } from '../src/shared/token-estimate';
+import type { AgentMessage, AgentStreamEvent, AgentToolDefinition, RawMessage } from '../src/shared/types';
 
 const appRoot = join(dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT = join(appRoot, 'scripts', 'smoke-release.mjs');
@@ -57,7 +65,7 @@ const SCRIPT = join(appRoot, 'scripts', 'smoke-release.mjs');
 type Status = 'PASS' | 'FAIL' | 'SKIP';
 interface CaseResult { name: string; status: Status; detail: string }
 interface ToolRecord { name: string; input: unknown; success: boolean; output: string }
-interface TurnRecord { terminal: { kind: string; message?: string; stopReason?: string }; errors: string[]; tools: ToolRecord[] }
+interface TurnRecord { terminal: { kind: string; message?: string; stopReason?: string }; errors: string[]; tools: ToolRecord[]; text?: string; compacted?: number; compactFailures?: string[] }
 interface MockHit { path: string; model: string; action: string; status: number }
 interface MockServer { url: string; hits: MockHit[]; close(): Promise<void> }
 interface ProcEntry { pid: number; ppid: number; name: string; start?: string; state?: string }
@@ -85,25 +93,28 @@ interface FakeClient {
   call(method: string, params?: unknown, timeoutMs?: number): Promise<unknown>;
   onNotify(fn: (method: string, params: unknown) => void): () => void;
 }
-interface Directive { kind: string; file?: string; content?: string; markdown?: string; command?: string }
+interface Directive { kind: string; file?: string; content?: string; markdown?: string; command?: string; marker?: string }
 /** 脚本导出的形状（.mjs 没有类型声明，动态导入时在这里补上；静态 import .mjs 会让 typecheck 报缺声明）。 */
 interface SmokeModule {
   CASE_NAMES: string[];
   ANTHROPIC_MODELS: string[];
   DEEPSEEK_DEFAULT_MODEL: string;
-  parseArgs(argv: string[]): { mock: boolean; memoryVault: boolean; only?: string[]; help: boolean };
+  parseArgs(argv: string[]): { mock: boolean; memoryVault: boolean; node: boolean; only?: string[]; help: boolean };
   skipReason(name: string, ctx: {
     mock: boolean; env: Record<string, string | undefined>; platform: string;
     which: (cmd: string) => string | undefined; only?: string[];
   }): string | undefined;
   whichCommand(cmd: string, env: Record<string, string | undefined>, platform: string): string | undefined;
   keyringServiceName(pid: number): string;
-  buildMinisdEnv(base: Record<string, string | undefined>, o: { dataRoot: string; logDir: string; keyringService?: string }): Record<string, string>;
+  buildMinisdEnv(base: Record<string, string | undefined>, o: { dataRoot: string; agentRoot: string; homeDir: string; logDir: string; keyringService?: string }): Record<string, string>;
   redactSecrets(text: string, secrets: Array<string | undefined>): string;
   parseHandshakeLine(line: string): { port: number; token: string } | undefined;
   parseFatalLine(line: string): unknown;
   formatResults(results: CaseResult[]): { lines: string[]; exitCode: number };
   smokePrompts(nonce: string): { file: string; fileMarker: string; memMarker: string; turns: string[] };
+  compactPrompts(nonce: string): { marker: string; turns: string[] };
+  tightWindow(budget: { input: { tokens: number }; safetyMargin: number }): number;
+  assessCompactSession(turns: TurnRecord[], exp: { marker: string; expectedTurns: number }): { ok: boolean; problems: string[] };
   shellStopPrompt(command: string): string;
   pingCommand(platform: string): string;
   parseDirective(text: string): Directive;
@@ -127,7 +138,6 @@ interface SmokeModule {
   chooseVault(o: { memoryVault?: boolean; platform: string; service: string; loadKeyring?: () => KeyringLike }): Vault;
   cleanup(ctx: CleanupCtx): Promise<CaseResult>;
   cleanupSignals(platform: string): NodeJS.Signals[];
-  engineCwd(hostPlatform: string, tempRoot: string): string | undefined;
   findSecretsInTree(dir: string, secrets: Array<string | undefined>, unreadable?: string[]): string[];
   mcpServerSource(expectedArgs: string[]): string;
   startMockAnthropic(o: { apiKey: string }): Promise<MockServer>;
@@ -147,7 +157,11 @@ interface SmokeModule {
     engine: { booted: boolean; stopping: boolean; exit?: { code: number | null; signal: string | null } }; client?: { closed: boolean };
   }): Promise<{ code: number | null; signal: string | null } | undefined>;
   runToolSession(ctx: {
-    client: FakeClient; accounts: Set<string>; turnTimeoutMs: number; dataRoot: string;
+    client: FakeClient; accounts: Set<string>; turnTimeoutMs: number; dataRoot: string; agentRoot: string;
+    denied: Array<{ sessionId: string }>; say(line: string): void;
+  }, label: string, providerParams: Record<string, unknown>): Promise<{ ok: boolean; summary: string }>;
+  runCompactSession(ctx: {
+    client: FakeClient; accounts: Set<string>; turnTimeoutMs: number;
     denied: Array<{ sessionId: string }>; say(line: string): void;
   }, label: string, providerParams: Record<string, unknown>): Promise<{ ok: boolean; summary: string }>;
   caseShellStop(ctx: unknown): Promise<{ status: string; detail: string }>;
@@ -210,10 +224,11 @@ const reasoningOf = (ev: AgentStreamEvent[]): string => ev.map(e => (e.kind === 
 const lastOf = (ev: AgentStreamEvent[]): AgentStreamEvent | undefined => ev[ev.length - 1];
 
 describe('smoke-release：参数与跳过判定', () => {
-  it('parseArgs 认 --mock、--memory-vault、--only（两种写法）、--help，别的一律报参数错误', async () => {
+  it('parseArgs 认 --mock、--memory-vault、--node、--only（两种写法）、--help，别的一律报参数错误', async () => {
     const m = await load();
-    expect(m.parseArgs([])).toEqual({ mock: false, memoryVault: false, only: undefined, help: false });
-    expect(m.parseArgs(['--mock', '--memory-vault'])).toMatchObject({ mock: true, memoryVault: true, help: false });
+    expect(m.parseArgs([])).toEqual({ mock: false, memoryVault: false, node: false, only: undefined, help: false });
+    expect(m.parseArgs(['--mock', '--memory-vault'])).toMatchObject({ mock: true, memoryVault: true, node: false, help: false });
+    expect(m.parseArgs(['--node']).node).toBe(true);
     expect(m.parseArgs(['--only', 'anthropic,shell-stop']).only).toEqual(['anthropic', 'shell-stop']);
     expect(m.parseArgs(['--only=mcp-spaces']).only).toEqual(['mcp-spaces']);
     expect(m.parseArgs(['-h']).help).toBe(true);
@@ -221,7 +236,7 @@ describe('smoke-release：参数与跳过判定', () => {
     expect(() => m.parseArgs(['--bogus'])).toThrow(/不认识的参数 --bogus/);
     expect(() => m.parseArgs(['--only'])).toThrow(/--only 后面缺值/);
     expect(() => m.parseArgs(['--only', 'anthropic,nope'])).toThrow(/nope/);
-    expect(m.CASE_NAMES).toEqual(['anthropic', 'deepseek', 'mcp-spaces', 'shell-stop']);
+    expect(m.CASE_NAMES).toEqual(['anthropic', 'deepseek', 'compact', 'mcp-spaces', 'shell-stop']);
   });
 
   it('命令行：参数错误退 2 并说原因，--help 退 0（都不需要先构建）', () => {
@@ -237,10 +252,10 @@ describe('smoke-release：参数与跳过判定', () => {
   it('parseArgs 组合选项：都写在同一个 -- 后面照认；npm 原样转交的第二个起的 --（每个选项前各写一个 --）也照认', async () => {
     const m = await load();
     expect(m.parseArgs(['--mock', '--memory-vault', '--only', 'deepseek,mcp-spaces']))
-      .toEqual({ mock: true, memoryVault: true, only: ['deepseek', 'mcp-spaces'], help: false });
+      .toEqual({ mock: true, memoryVault: true, node: false, only: ['deepseek', 'mcp-spaces'], help: false });
     // npm 10 实测：npm run x -- --mock -- --memory-vault 交给脚本的 argv 是 ["--mock","--","--memory-vault"]
     expect(m.parseArgs(['--mock', '--', '--memory-vault', '--', '--only', 'anthropic']))
-      .toEqual({ mock: true, memoryVault: true, only: ['anthropic'], help: false });
+      .toEqual({ mock: true, memoryVault: true, node: false, only: ['anthropic'], help: false });
     expect(() => m.parseArgs(['--only', '--', 'anthropic'])).toThrow(/--only 后面缺值/);
   });
 
@@ -260,7 +275,7 @@ describe('smoke-release：参数与跳过判定', () => {
     expect(r.status, `${argv.join(' ')}\n${String(r.stderr)}`).toBe(0);
   });
 
-  it('skipReason：缺 key 的模型用例在真 key 模式下标「跳过（缺 XXX）」，--mock 不跳；shell-stop 看本机有没有 powershell.exe 与 ping', async () => {
+  it('skipReason：缺 key 的模型用例在真 key 模式下标「跳过（缺 XXX）」，--mock 不跳；非 Windows 上 shell-stop 看本机有没有 bash 与 ping', async () => {
     const m = await load();
     const none = (): string | undefined => undefined;
     const ctx = { mock: false, env: {} as Record<string, string | undefined>, platform: 'linux', which: none };
@@ -271,10 +286,16 @@ describe('smoke-release：参数与跳过判定', () => {
     expect(m.skipReason('deepseek', { ...ctx, env: { DEEPSEEK_API_KEY: 'sk-something' } })).toBeUndefined();
     expect(m.skipReason('anthropic', { ...ctx, mock: true })).toBeUndefined();
     expect(m.skipReason('deepseek', { ...ctx, mock: true })).toBeUndefined();
+    // compact 两把 key 有一把就跑，两把都缺才跳过
+    expect(m.skipReason('compact', ctx)).toMatch(/^跳过（缺 ANTHROPIC_API_KEY 与 DEEPSEEK_API_KEY/);
+    expect(m.skipReason('compact', { ...ctx, env: { ANTHROPIC_API_KEY: '  ', DEEPSEEK_API_KEY: '' } })).toMatch(/^跳过（缺/);
+    expect(m.skipReason('compact', { ...ctx, env: { ANTHROPIC_API_KEY: 'sk-ant-something' } })).toBeUndefined();
+    expect(m.skipReason('compact', { ...ctx, env: { DEEPSEEK_API_KEY: 'sk-something' } })).toBeUndefined();
+    expect(m.skipReason('compact', { ...ctx, mock: true })).toBeUndefined();
     expect(m.skipReason('mcp-spaces', ctx)).toBeUndefined();
-    // 非 Windows：tools/shell.ts 也起 powershell.exe（裸名），本机没有就测不了
-    expect(m.skipReason('shell-stop', ctx)).toMatch(/^跳过（.*powershell\.exe/);
-    expect(m.skipReason('shell-stop', { ...ctx, which: (c: string) => (c === 'powershell.exe' ? '/x/powershell.exe' : undefined) })).toMatch(/^跳过（.*ping/);
+    // 非 Windows：tools/shell.ts 起 PATH 里的 bash，本机没有就测不了
+    expect(m.skipReason('shell-stop', ctx)).toMatch(/^跳过（本机找不到 bash/);
+    expect(m.skipReason('shell-stop', { ...ctx, which: (c: string) => (c === 'bash' ? '/x/bash' : undefined) })).toMatch(/^跳过（.*ping/);
     expect(m.skipReason('shell-stop', { ...ctx, which: (c: string) => `/x/${c}` })).toBeUndefined();
     // Windows：System32 下两样都在，产品也按绝对路径起
     expect(m.skipReason('shell-stop', { ...ctx, platform: 'win32' })).toBeUndefined();
@@ -300,22 +321,29 @@ describe('smoke-release：隔离与脱敏', () => {
     expect(m.keyringServiceName(4242)).toBe('DeskMinis-smoke-4242');
   });
 
-  it('buildMinisdEnv：剥掉 key、外层的 DESKMINIS_*（不分大小写）与 MINISD_HOST，再写临时数据根、日志目录与凭据库选择', async () => {
+  it('buildMinisdEnv：剥掉 key、外层的 DESKMINIS_*（不分大小写）与 MINISD_HOST，再写临时数据根、单独的 agent 根、日志目录与凭据库选择；USERPROFILE / APPDATA 换成临时目录里的', async () => {
     const m = await load();
     const base = {
       PATH: '/usr/bin', HOME: '/home/u',
       ANTHROPIC_API_KEY: 'sk-ant-real', DEEPSEEK_API_KEY: 'sk-real',
-      DESKMINIS_DATA_DIR: '/real/root', DESKMINIS_KEYRING_SERVICE: 'DeskMinis', DESKMINIS_TEST: '1',
-      deskminis_fake_provider: '1', MINISD_HOST: '0.0.0.0',
+      DESKMINIS_DATA_DIR: '/real/root', DESKMINIS_AGENT_DIR: '/real/agent', DESKMINIS_KEYRING_SERVICE: 'DeskMinis', DESKMINIS_TEST: '1',
+      DESKMINIS_SANDBOX: '0', deskminis_fake_provider: '1', MINISD_HOST: '0.0.0.0',
+      // Windows 上变量名不分大小写：拷成普通对象之后写成什么样的都有，都得换掉，不能留下两份
+      UserProfile: 'C:\\Users\\real', AppData: 'C:\\Users\\real\\AppData\\Roaming',
     };
-    const keyring = m.buildMinisdEnv(base, { dataRoot: '/tmp/smoke/data', logDir: '/tmp/smoke/logs', keyringService: 'DeskMinis-smoke-7' });
+    const dirs = { dataRoot: '/tmp/smoke/data', agentRoot: '/tmp/smoke/agent', homeDir: '/tmp/smoke/home', logDir: '/tmp/smoke/logs' };
+    const keyring = m.buildMinisdEnv(base, { ...dirs, keyringService: 'DeskMinis-smoke-7' });
     expect(keyring).toEqual({
       PATH: '/usr/bin', HOME: '/home/u',
       ELECTRON_RUN_AS_NODE: '1', DESKMINIS_STANDALONE: '1',
-      DESKMINIS_DATA_DIR: '/tmp/smoke/data', DESKMINIS_LOG_DIR: '/tmp/smoke/logs',
+      DESKMINIS_DATA_DIR: '/tmp/smoke/data', DESKMINIS_AGENT_DIR: '/tmp/smoke/agent', DESKMINIS_LOG_DIR: '/tmp/smoke/logs',
+      // 引擎按这两个变量找 .ssh、.aws 这些位置打「沙箱不许读」的标签：指到临时目录里，真实用户目录一个不碰
+      USERPROFILE: '/tmp/smoke/home', APPDATA: join('/tmp/smoke/home', 'AppData', 'Roaming'),
       DESKMINIS_KEYRING_SERVICE: 'DeskMinis-smoke-7',
     });
-    const memory = m.buildMinisdEnv(base, { dataRoot: '/tmp/smoke/data', logDir: '/tmp/smoke/logs' });
+    // agent 根与数据根不重叠，产品才会开命令隔离（Windows 上）；交给引擎的环境里也没有强制关掉它的开关
+    expect(sandboxDecision({ env: keyring, platform: 'win32', root: keyring.DESKMINIS_DATA_DIR, agentRoot: keyring.DESKMINIS_AGENT_DIR })).toEqual({ enabled: true });
+    const memory = m.buildMinisdEnv(base, dirs);
     expect(memory.DESKMINIS_TEST).toBe('1');
     expect(memory).not.toHaveProperty('DESKMINIS_KEYRING_SERVICE');
     expect(memory).not.toHaveProperty('ANTHROPIC_API_KEY');
@@ -325,7 +353,7 @@ describe('smoke-release：隔离与脱敏', () => {
   it('buildMinisdEnv：交给引擎的凭据库服务名不是 DeskMinis-smoke-<进程号> 就拒绝——正式版、开发态的不行，空白也不行（引擎读到空白回落正式版的 DeskMinis）', async () => {
     const m = await load();
     for (const svc of ['DeskMinis', 'DeskMinis-dev', ' ', 'DeskMinis-smoke-']) {
-      expect(() => m.buildMinisdEnv({ PATH: '/usr/bin' }, { dataRoot: '/d', logDir: '/l', keyringService: svc }), JSON.stringify(svc))
+      expect(() => m.buildMinisdEnv({ PATH: '/usr/bin' }, { dataRoot: '/d', agentRoot: '/a', homeDir: '/h', logDir: '/l', keyringService: svc }), JSON.stringify(svc))
         .toThrow(/不是冒烟专用的 DeskMinis-smoke-<进程号>/);
     }
   });
@@ -545,13 +573,6 @@ describe('smoke-release：清理与选凭据库（Windows 真跑时唯一要删�
     expect(r.detail).not.toContain('引擎已停');
     expect([...fake.store.keys()]).toEqual(['DeskMinis\u0000provider:REAL']);
     expect(existsSync(root)).toBe(false);
-  });
-
-  it('engineCwd：非 Windows 上引擎以临时根为 cwd（管道套接字随临时根删掉），Windows 上沿用脚本的 cwd、真机行为不变（W3-smokec）', async () => {
-    const m = await load();
-    expect(m.engineCwd('linux', '/tmp/dm-smoke-x')).toBe('/tmp/dm-smoke-x');
-    expect(m.engineCwd('darwin', '/tmp/dm-smoke-x')).toBe('/tmp/dm-smoke-x');
-    expect(m.engineCwd('win32', 'C:\\Temp\\dm-smoke-x')).toBeUndefined();
   });
 
   it('cleanup：引擎进程没拿到 pid（spawn 运行期报 EACCES 一类错，Node 只发 error 与 close、不发 exit）时按没起来处理：不取进程表、不空等，不报「停不下来」（W3-smokec）', async () => {
@@ -800,7 +821,9 @@ describe('smoke-release：清理与选凭据库（Windows 真跑时唯一要删�
     const entry = join(dir, 'fake-minisd.mjs');
     writeFileSync(entry, [
       "import { writeFileSync } from 'node:fs';",
-      'writeFileSync(process.env.SMOKE_ENV_DUMP, JSON.stringify({ service: process.env.DESKMINIS_KEYRING_SERVICE ?? null, test: process.env.DESKMINIS_TEST ?? null }));',
+      'const e = process.env;',
+      'writeFileSync(e.SMOKE_ENV_DUMP, JSON.stringify({ service: e.DESKMINIS_KEYRING_SERVICE ?? null, test: e.DESKMINIS_TEST ?? null,',
+      '  data: e.DESKMINIS_DATA_DIR, agent: e.DESKMINIS_AGENT_DIR, home: e.USERPROFILE, appData: e.APPDATA, sandbox: e.DESKMINIS_SANDBOX ?? null }));',
       '',
     ].join('\n'));
     const lines: string[] = [];
@@ -816,7 +839,11 @@ describe('smoke-release：清理与选凭据库（Windows 真跑时唯一要删�
     cleanups.push(() => { if (root) rmSync(root, { recursive: true, force: true }); });
     expect(out).toContain(`凭据库：系统凭据库，服务名 ${svc}（`);
     expect(existsSync(dump), `假引擎没起来：\n${out}`).toBe(true);
-    expect(JSON.parse(readFileSync(dump, 'utf8')), '交给引擎的凭据库选择').toEqual({ service: svc, test: null });
+    const engineEnv = JSON.parse(readFileSync(dump, 'utf8')) as { service: string | null; test: string | null; data: string; agent: string; home: string; appData: string; sandbox: string | null };
+    expect({ service: engineEnv.service, test: engineEnv.test }, '交给引擎的凭据库选择').toEqual({ service: svc, test: null });
+    // 引擎的四个位置都在临时目录里：数据根、单独的 agent 根（两者不重叠，Windows 上命令隔离才开）、它当成用户目录去打标签的那两处
+    expect(engineEnv).toMatchObject({ data: join(root!, 'data'), agent: join(root!, 'agent'), home: join(root!, 'home'), appData: join(root!, 'home', 'AppData', 'Roaming'), sandbox: null });
+    expect(sandboxDecision({ env: {}, platform: 'win32', root: engineEnv.data, agentRoot: engineEnv.agent })).toEqual({ enabled: true });
     const clean = results.find(r => r.name === '清理');
     expect(clean?.status, clean?.detail).toBe('PASS');
     expect(clean?.detail).toContain(`凭据库 ${svc} 已清空（删 1 条）`);
@@ -891,6 +918,64 @@ describe('smoke-release：剧本、判定与权限卡', () => {
     expect(m.pingCommand('win32')).toBe('ping -t 127.0.0.1');
     expect(m.pingCommand('linux')).toBe('ping 127.0.0.1');
     expect(m.parseDirective(m.shellStopPrompt('ping -t 127.0.0.1'))).toEqual({ kind: 'shell', command: 'ping -t 127.0.0.1' });
+  });
+
+  it('压缩剧本：四轮都不用工具；第一轮带暗号与够摘的填充文字，第四轮问暗号，假端点从提示里读得出这两样', async () => {
+    const m = await load();
+    const pr = m.compactPrompts('a1b2c3');
+    expect(pr.marker).toBe('SMOKE-A1B2C3-RECALL');
+    expect(pr.turns.map(t => m.parseDirective(t))).toEqual([{ kind: 'remember', marker: pr.marker }, { kind: 'text' }, { kind: 'text' }, { kind: 'recall' }]);
+    // 暗号在最前面：程序记录里较早的用户原话只留开头这么多字（摘要请求里单条消息留头 4000 字，更宽）
+    expect(pr.turns[0].indexOf(pr.marker) + pr.marker.length).toBeLessThan(COMPACT_CAPS.instructionHead);
+    // 产品只在「这一次能摘走的」不少于 COMPACT_MIN_GAIN 时才为减压发摘要请求，按校准后的估算；校准系数最低 0.5
+    expect(estimateTextTokens(pr.turns[0])).toBeGreaterThanOrEqual(2 * COMPACT_MIN_GAIN);
+  });
+
+  it('tightWindow：照它改窗口，产品算出的预算落在「余量不足」（循环据此减压），不到「放不下」；第一轮被摘走之后回到正常——校准系数 0.5 到 2、固定开销大小都一样', async () => {
+    const m = await load();
+    const filler = estimateTextTokens(m.compactPrompts('a1b2c3').turns[0]);
+    const calibrations = [{ ratio: 1, calibrated: false }, { ratio: 0.5, calibrated: true }, { ratio: 1.2, calibrated: true }, { ratio: 2, calibrated: true }];
+    for (const fixed of [3_000, 15_000]) for (const calibration of calibrations) {
+      // 手动填窗口时产品给的约束形态（providers/runtime-model.ts 的 limitProfile）：输入与输出共占这一个窗口
+      const budget = (window: number, history: number): ReturnType<typeof buildRequestBudget> => buildRequestBudget({
+        slot: { label: '冒烟', modelId: 'x', key: 'x' },
+        measure: { system: fixed / 2, systemStable: fixed / 2, tools: fixed / 2, toolCount: 12, history, reasoningReplay: 0, media: [] },
+        limits: { kind: 'shared', inputLimit: window, sharedWindow: window, outputCap: 64_000, windowKnown: true, authority: 'manual', basis: 'window', note: '' },
+        calibration, preference: { tokens: 65_536, source: 'default' },
+      });
+      const where = `固定开销 ${fixed}、校准 ${calibration.ratio}`;
+      const first = budget(200_000, filler + 10);
+      expect(first.status, where).toBe('ok');
+      const window = m.tightWindow(first);
+      // 第二、三、四轮：历史比量的时候多几轮短问答
+      for (const more of [0, 300]) expect(budget(window, filler + 10 + more).status, `${where}、多 ${more}`).toBe('tight');
+      expect(budget(window, 600).status, `${where}、摘走之后`).toBe('ok');
+    }
+  });
+
+  it('assessCompactSession：四轮都正常收尾、没有压缩失败、写下过压缩记录、最后一轮答出暗号才算过', async () => {
+    const m = await load();
+    const marker = 'SMOKE-A1B2C3-RECALL';
+    const turn = (o: Partial<TurnRecord> = {}): TurnRecord => ({ terminal: { kind: 'turnEnd', stopReason: 'endTurn' }, errors: [], tools: [], text: '好', compacted: 0, compactFailures: [], ...o });
+    const good = (): TurnRecord[] => [turn(), turn(), turn(), turn({ compacted: 1, text: `暗号是 ${marker}。` })];
+    const exp = { marker, expectedTurns: 4 };
+    expect(m.assessCompactSession(good(), exp)).toEqual({ ok: true, problems: [] });
+
+    const failed = good();
+    failed[3] = turn({ compactFailures: ['摘要格式不对：缺少小节【待办】'], text: marker });
+    expect(m.assessCompactSession(failed, exp).problems).toEqual(['压缩失败：摘要格式不对：缺少小节【待办】']);
+
+    const never = good();
+    never[3] = turn({ text: marker });
+    expect(m.assessCompactSession(never, exp).problems).toEqual(['没有触发压缩']);
+
+    const forgot = good();
+    forgot[3] = turn({ compacted: 1, text: '不记得了。' });
+    expect(m.assessCompactSession(forgot, exp).problems.join('\n')).toMatch(/^压缩成功，但压缩之后没答出第一轮的暗号（回答：不记得了。）/);
+
+    // 有回合出错时只报回合的错：没压缩、没答出暗号都是它的后果
+    const errored = [turn(), { terminal: { kind: 'error', message: 'Anthropic HTTP 400: prompt is too long' }, errors: ['Anthropic HTTP 400: prompt is too long'], tools: [] }];
+    expect(m.assessCompactSession(errored, exp).problems).toEqual(['第 2 轮以错误结束：Anthropic HTTP 400: prompt is too long']);
   });
 
   it('模型 ID 以代码里的规则为准：两个 Claude 在绑定模型表里（官方端点才发 drop_block），DeepSeek 缺省模型命中 V4 回放规则', async () => {
@@ -1241,6 +1326,49 @@ describe('smoke-release：假端点对真 provider', () => {
     expect(JSON.parse(call!.input)).toMatchObject({ command: 'ping -t 127.0.0.1' });
     expect(typeof JSON.parse(call!.input).tool_title).toBe('string');
   });
+
+  it('压缩剧本：两个假端点收到产品的摘要请求都回七个小节（产品的 parseSummaryReply 认）、暗号记在【约束】里、不回思考；压缩之后只凭摘要那条消息答得出暗号', async () => {
+    const m = await load();
+    const pr = m.compactPrompts('a1b2c3');
+    const aKey = 'sk-ant-unit-0123456789abcdef';
+    const dKey = 'sk-unit-0123456789abcdef';
+    const anthropic = await m.startMockAnthropic({ apiKey: aKey });
+    cleanups.push(() => anthropic.close());
+    const deepseek = await m.startMockOpenAI({ apiKey: dKey, requireReasoningEcho: true });
+    cleanups.push(() => deepseek.close());
+    const user = (text: string): AgentMessage => ({ role: 'user', parts: [{ type: 'text', value: text }] });
+    // DeepSeek 假端点要求每条 assistant 历史都带回推理；Anthropic 这边不看它
+    const bot = (text: string): AgentMessage => ({ role: 'assistant', parts: [{ type: 'text', value: text }], reasoningContent: '（推理）' });
+    const stored = (role: RawMessage['role'], text: string, n: number): RawMessage => ({
+      id: `M${n}`, sessionId: 'S1', role, parts: [{ type: 'text', value: text }], createdAt: n, updatedAt: n, sortOrder: n, streamInterruptCount: 0,
+    });
+    for (const { mock, p } of [
+      { mock: anthropic, p: new AnthropicProvider({ apiKey: aKey, modelId: 'claude-fable-5-1', baseUrl: anthropic.url }) },
+      { mock: deepseek, p: new OpenAIProvider({ apiKey: dKey, modelId: 'deepseek-v4-flash', baseUrl: deepseek.url }) },
+    ]) {
+      const chat = (messages: AgentMessage[]): Promise<AgentStreamEvent[]> => collect(p.streamAgentMessage({ messages, tools: TOOLS, maxTokens: 1024, thinkingLevel: 'off', systemPrompt: 's' }));
+      const first = await chat([user(pr.turns[0])]);
+      expect(callsOf(first)).toEqual([]);
+      expect(textOf(first)).toBe('收到。');
+
+      // 摘要请求照 CompactEngine 发的样子：正文是 flattenForSummary 压平的一条用户消息，不带工具，关思考
+      const summary = await collect(p.streamAgentMessage({
+        messages: [user(flattenForSummary(undefined, [stored('user', pr.turns[0], 1), stored('assistant', '收到。', 2)]))],
+        systemPrompt: SUMMARY_SYSTEM_PROMPT, tools: [], maxTokens: 4096, thinkingLevel: 'off',
+      }));
+      expect(mock.hits[mock.hits.length - 1]).toMatchObject({ action: 'summary', status: 200 });
+      expect(summary.filter(e => e.kind === 'thinkingDelta' || e.kind === 'thinkingComplete')).toEqual([]);
+      const parsed = parseSummaryReply(textOf(summary));
+      expect(parsed).toMatchObject({ ok: true, form: 'structured' });
+      expect(parsed.ok && parsed.form === 'structured' ? parsed.part.constraints.join('\n') : '').toContain(pr.marker);
+
+      // 压缩之后的第四轮：第一轮的原文不在了，前面是摘要那条消息
+      const after = [user(`[对话摘要] ${textOf(summary)}`), user(pr.turns[1]), bot('2'), user(pr.turns[2]), bot('4'), user(pr.turns[3])];
+      expect(textOf(await chat(after))).toBe(pr.marker);
+      expect(textOf(await chat(after.slice(1))), '请求里没有摘要那条消息时答不出来').toBe('不记得了。');
+      expect(mock.hits.every(h => h.status === 200)).toBe(true);
+    }
+  });
 });
 
 describe('smoke-release：最小 MCP 服务器', () => {
@@ -1388,6 +1516,7 @@ describe('smoke-release：与引擎的 RPC 连接', () => {
       closed: false,
       async call(method: string): Promise<unknown> {
         calls.push(method);
+        if (method === 'sandbox.status') return { state: 'on' }; // 只有 Windows 上才问
         if (method === 'provider.instances.create') return { id: 'P1' };
         if (method === 'chat.sessions.create') return { id: 'S1' };
         if (method === 'chat.prompt') throw new Error('chat.prompt：模型实例不存在');
@@ -1400,6 +1529,40 @@ describe('smoke-release：与引擎的 RPC 连接', () => {
     expect(listeners.size, '回合监听没摘').toBe(0);
     expect(ctx.allow).toEqual([]);
     expect(calls).toEqual(expect.arrayContaining(['chat.sessions.delete', 'provider.instances.delete']));
+  });
+
+  it('shell-stop 在 Windows 上先看命令隔离：还在打标签就等它，开着才往下测；没开（关着、打不上标签）直接判 FAIL 并写明原因，不起命令', async () => {
+    const m = await load();
+    /** 假引擎：sandbox.status 依次回 states（回完停在最后一个）；走到建 provider 就抛错收场——这里只看隔离这道门。 */
+    const run = async (states: Array<{ state: string; reason?: string }>): Promise<{ calls: string[]; result: { status: string; detail: string } | Error }> => {
+      const calls: string[] = [];
+      let asked = 0;
+      const client = {
+        closed: false,
+        async call(method: string): Promise<unknown> {
+          calls.push(method);
+          if (method === 'sandbox.status') return states[Math.min(asked++, states.length - 1)];
+          if (method === 'provider.instances.create') throw new Error('provider.instances.create：到这里为止');
+          return {};
+        },
+        onNotify(): () => void { return () => {}; },
+      };
+      const result = await m.caseShellStop({ client, platform: 'win32', allow: [], engine: { child: { pid: 0 } } }).catch((e: Error) => e);
+      return { calls, result };
+    };
+
+    const off = await run([{ state: 'off' }]);
+    expect(off.result).toEqual({ status: 'FAIL', detail: expect.stringMatching(/^命令隔离没有开着（off）/) });
+    expect(off.calls).toEqual(['sandbox.status']);
+
+    const unavailable = await run([{ state: 'unavailable', reason: '给 C:\\Users\\x\\.ssh 打标签失败' }]);
+    expect(unavailable.result).toMatchObject({ status: 'FAIL', detail: expect.stringContaining('unavailable：给 C:\\Users\\x\\.ssh 打标签失败') });
+    expect(unavailable.calls).not.toContain('provider.instances.create');
+
+    const on = await run([{ state: 'starting' }, { state: 'starting' }, { state: 'on' }]);
+    expect(on.calls.filter(c => c === 'sandbox.status')).toHaveLength(3);
+    expect(on.result).toBeInstanceOf(Error);
+    expect(on.calls).toContain('provider.instances.create');
   });
 
   it('runToolSession：建过的 provider 登记成凭据库账户 provider:<id>（清理据此删用户的 key），收尾照删会话与 provider', async () => {
@@ -1422,11 +1585,44 @@ describe('smoke-release：与引擎的 RPC 连接', () => {
       },
       onNotify(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
     };
-    const ctx = { client, accounts: new Set(['pairing.static-identity']), turnTimeoutMs: 5_000, dataRoot: dir, denied: [], say: () => {} };
+    const ctx = { client, accounts: new Set(['pairing.static-identity']), turnTimeoutMs: 5_000, dataRoot: dir, agentRoot: join(dir, 'agent'), denied: [], say: () => {} };
     const r = await m.runToolSession(ctx, 'claude-opus-5-5', { name: '冒烟', kind: 'anthropic', modelId: 'claude-opus-5-5', apiKey: 'sk-ant-x' });
     expect([...ctx.accounts]).toEqual(['pairing.static-identity', 'provider:P1']);
     expect(r.ok).toBe(false);
     expect(calls).toEqual(expect.arrayContaining(['chat.sessions.delete', 'provider.instances.delete']));
+  });
+
+  it('runToolSession：问不到工作区（引擎半路没了）时到缺省位置找文件——agent 根下的 sessions/<会话>/workspace，记忆仍在数据根下', async () => {
+    const m = await load();
+    const dataRoot = tempDir('dm-smoke-data-');
+    const agentRoot = tempDir('dm-smoke-agent-');
+    const listeners = new Set<(method: string, params: unknown) => void>();
+    const client: FakeClient = {
+      closed: false,
+      async call(method: string, params?: unknown): Promise<unknown> {
+        if (method === 'provider.instances.create') return { id: 'P1' };
+        if (method === 'chat.sessions.create') return { id: 'S1' };
+        if (method === 'workspace.get') throw new Error('workspace.get：与引擎的连接断了（引擎退出了？）');
+        if (method === 'chat.prompt') {
+          // 第一轮：把剧本要的文件放到缺省工作区（像引擎写完文件之后才没的）
+          const d = m.parseDirective(String((params as { text: string }).text));
+          if (d.kind === 'write-read') {
+            const ws = join(agentRoot, 'sessions', 'S1', 'workspace');
+            mkdirSync(ws, { recursive: true });
+            writeFileSync(join(ws, d.file!), `${d.content}\n`);
+          }
+          setTimeout(() => { for (const l of [...listeners]) l('chat.event', { sessionId: 'S1', event: { kind: 'turnEnd', stopReason: 'endTurn' } }); }, 0);
+        }
+        return {};
+      },
+      onNotify(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    };
+    const ctx = { client, accounts: new Set<string>(), turnTimeoutMs: 5_000, dataRoot, agentRoot, denied: [], say: () => {} };
+    const r = await m.runToolSession(ctx, 'claude-opus-5-5', { name: '冒烟', kind: 'anthropic', modelId: 'claude-opus-5-5', apiKey: 'sk-ant-x' });
+    // 没调工具，判定照样是 FAIL；但文件是找到了的
+    expect(r.ok).toBe(false);
+    expect(r.summary).toMatch(/没有成功的 file_write/);
+    expect(r.summary).not.toMatch(/工作区里没有/);
   });
 
   it('runToolSession：provider 一建好就登记，紧接着建会话就失败（引擎半路没了）也不漏——凭据库里那条存着用户的 key，系统不支持枚举时清理只认这份清单', async () => {
@@ -1442,11 +1638,92 @@ describe('smoke-release：与引擎的 RPC 连接', () => {
       },
       onNotify() { return () => {}; },
     };
-    const ctx = { client, accounts: new Set(['pairing.static-identity']), turnTimeoutMs: 5_000, dataRoot: tempDir('dm-smoke-session-'), denied: [], say: () => {} };
+    const dir = tempDir('dm-smoke-session-');
+    const ctx = { client, accounts: new Set(['pairing.static-identity']), turnTimeoutMs: 5_000, dataRoot: dir, agentRoot: join(dir, 'agent'), denied: [], say: () => {} };
     await expect(m.runToolSession(ctx, 'claude-opus-5-5', { name: '冒烟', kind: 'anthropic', modelId: 'claude-opus-5-5', apiKey: 'sk-ant-x' }))
       .rejects.toThrow(/^chat\.sessions\.create：/);
     expect([...ctx.accounts]).toEqual(['pairing.static-identity', 'provider:P2']);
     expect(calls, '建过的 provider 收尾照删').toContain('provider.instances.delete');
+  });
+
+  /** 压缩会话用的假引擎：chat.prompt 一来，就把 script 给的这一轮事件发回去。calls 记下每次 RPC。 */
+  function compactEngine(script: (turn: number, text: string) => Array<Record<string, unknown>>, budget: unknown): { client: FakeClient; calls: Array<{ method: string; params: unknown }> } {
+    const listeners = new Set<(method: string, params: unknown) => void>();
+    const calls: Array<{ method: string; params: unknown }> = [];
+    let turn = 0;
+    const client: FakeClient = {
+      closed: false,
+      async call(method: string, params?: unknown): Promise<unknown> {
+        calls.push({ method, params });
+        if (method === 'provider.instances.create') return { id: 'P1' };
+        if (method === 'chat.sessions.create') return { id: 'S1' };
+        if (method === 'chat.contextInfo') return { windowTokens: 200_000, usedTokens: 11_800, remaining: 188_200, ...(budget ? { budget } : {}) };
+        if (method === 'chat.prompt') {
+          const events = script(++turn, String((params as { text: string }).text));
+          setTimeout(() => { for (const event of events) for (const l of [...listeners]) l('chat.event', { sessionId: 'S1', event }); }, 0);
+        }
+        return {};
+      },
+      onNotify(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
+    };
+    return { client, calls };
+  }
+  const BUDGET = { input: { tokens: 11_800 }, safetyMargin: 1_770 };
+  const PROVIDER = { name: '冒烟 压缩', kind: 'anthropic', modelId: 'claude-opus-5-5', apiKey: 'sk-ant-x' };
+
+  it('runCompactSession：先把会话绑到这个 provider，第一轮之后按 chat.contextInfo 量到的预算把窗口改小（只改一次），跑完四轮；压缩过、答出暗号才算过', async () => {
+    const m = await load();
+    let marker = '';
+    const { client, calls } = compactEngine((turn, text) => {
+      if (turn === 1) marker = m.parseDirective(text).marker ?? '';
+      return [
+        ...(turn === 4 ? [{ kind: 'compacted', markerId: 'K1', summary: '【目标】…' }] : []),
+        { kind: 'textDelta', text: turn === 4 ? marker : '好' },
+        { kind: 'turnEnd', stopReason: 'endTurn' },
+      ];
+    }, BUDGET);
+    const ctx = { client, accounts: new Set<string>(), turnTimeoutMs: 5_000, denied: [], say: () => {} };
+    const window = m.tightWindow(BUDGET);
+    const r = await m.runCompactSession(ctx, 'claude-opus-5-5', PROVIDER);
+    expect(marker).toMatch(/^SMOKE-[0-9A-F]{6}-RECALL$/);
+    expect(r).toEqual({ ok: true, summary: `4 轮都正常结束；窗口改为 ${window} 之后触发压缩并写下压缩记录，压缩之后答出了第一轮的暗号` });
+    expect([...ctx.accounts]).toEqual(['provider:P1']);
+
+    const at = (method: string): number[] => calls.flatMap((c, i) => (c.method === method ? [i] : []));
+    const prompts = at('chat.prompt');
+    expect(prompts).toHaveLength(4);
+    // chat.contextInfo 按会话绑定找模型：不先绑，量到的就是缺省模型的预算
+    expect(at('chat.sessions.setModelBinding')).toHaveLength(1);
+    expect(calls[at('chat.sessions.setModelBinding')[0]].params).toEqual({ sessionId: 'S1', binding: 'provider:P1' });
+    expect(at('chat.sessions.setModelBinding')[0]).toBeLessThan(prompts[0]);
+    const updates = at('provider.instances.update');
+    expect(updates).toHaveLength(1);
+    expect(calls[updates[0]].params).toEqual({ id: 'P1', contextWindow: window });
+    expect(updates[0]).toBeGreaterThan(prompts[0]);
+    expect(updates[0]).toBeLessThan(prompts[1]);
+    expect(calls.slice(-2).map(c => c.method)).toEqual(['chat.sessions.delete', 'provider.instances.delete']);
+  });
+
+  it('runCompactSession：引擎报压缩失败（compactFailed）就判不过，结论里带上引擎说的原因', async () => {
+    const m = await load();
+    const { client } = compactEngine((turn) => [
+      ...(turn === 4 ? [{ kind: 'compactFailed', reason: 'malformed', message: '摘要格式不对：缺少小节【待办】', trigger: 'relief' }] : []),
+      { kind: 'textDelta', text: '好' },
+      { kind: 'turnEnd', stopReason: 'endTurn' },
+    ], BUDGET);
+    const r = await m.runCompactSession({ client, accounts: new Set<string>(), turnTimeoutMs: 5_000, denied: [], say: () => {} }, 'claude-opus-5-5', PROVIDER);
+    expect(r).toEqual({ ok: false, summary: '压缩失败：摘要格式不对：缺少小节【待办】' });
+  });
+
+  it('runCompactSession：chat.contextInfo 没给预算就定不了窗口——报错收场，不瞎改窗口、不接着花钱跑后三轮，会话与 provider 照删', async () => {
+    const m = await load();
+    const { client, calls } = compactEngine(() => [{ kind: 'textDelta', text: '好' }, { kind: 'turnEnd', stopReason: 'endTurn' }], undefined);
+    await expect(m.runCompactSession({ client, accounts: new Set<string>(), turnTimeoutMs: 5_000, denied: [], say: () => {} }, 'claude-opus-5-5', PROVIDER))
+      .rejects.toThrow(/chat\.contextInfo 没有给出请求预算/);
+    const methods = calls.map(c => c.method);
+    expect(methods.filter(x => x === 'chat.prompt')).toHaveLength(1);
+    expect(methods).not.toContain('provider.instances.update');
+    expect(methods.slice(-2)).toEqual(['chat.sessions.delete', 'provider.instances.delete']);
   });
 });
 
@@ -1458,6 +1735,11 @@ describe('smoke-release：package.json 入口', () => {
   });
 });
 
+// 引擎跟着测试用的运行时走：npm test 下脚本照发版时那样拿 require('electron') 起引擎；用纯 Node 跑单测时
+// （docs/TESTING.md「Linux 与纯 Node」）不装 Electron、原生模块也是照 Node 编的，脚本带 --node，引擎用同一个 Node 起，
+// 正好是不开界面的引擎那条路。
+const ENGINE_ARGS = process.versions.electron !== undefined ? [] : ['--node'];
+
 describe('smoke-release：整条 --mock（先构建）', () => {
   // out/ 是 main 与 minisd 的构建产物：脚本起的是 out/main/minisd.js，不先构建就测的是旧代码（或根本没有）。
   // 构建与 npm run build 相同（electron-vite build），只写 out/，没有别的测试读它。
@@ -1467,7 +1749,7 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     expect(r.status, `构建失败：\n${r.stdout}\n${r.stderr}`).toBe(0);
   }, 180_000);
 
-  /** 照 npm run smoke:release 的方式起脚本（cwd 是工程目录，Electron 当 Node 跑），收齐输出。
+  /** 照 npm run smoke:release 的方式起脚本（cwd 是工程目录，Electron 当 Node 跑；纯 Node 下脚本另带 --node），收齐输出。
    *  onOutput 在每块输出到达时拿到累计的全文与脚本进程：植入明文 key 的那例要赶在清理之前动手，信号那几例要在用例进行中发信号。
    *  deadlineMs（缺省 85 秒）还没完就发 SIGINT（脚本清理后退出）。signal 非空说明脚本是被信号当场打死的，没走自己的清理。
    *  file 缺省是脚本本身；换成调 runSmoke 的小驱动时，用同样的方式起。
@@ -1476,7 +1758,7 @@ describe('smoke-release：整条 --mock（先构建）', () => {
   function runScript(args: string[], env: Record<string, string | undefined>, onOutput?: (all: string, child: ChildProcess) => void, deadlineMs = 85_000, file = SCRIPT): Promise<{ code: number | null; signal: NodeJS.Signals | null; out: string; stdout: string; elapsed: number; endedAt: number }> {
     const started = Date.now();
     return new Promise((resolve) => {
-      const child = spawn(process.execPath, [file, ...args], { cwd: appRoot, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      const child = spawn(process.execPath, [file, ...args, ...(file === SCRIPT ? ENGINE_ARGS : [])], { cwd: appRoot, env: { ...env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
       let out = '';
       let stdout = '';
       child.stdout.setEncoding('utf8');
@@ -1501,31 +1783,28 @@ describe('smoke-release：整条 --mock（先构建）', () => {
   };
   const tempRootOf = (out: string): string | undefined => /临时目录：(.+)$/m.exec(out)?.[1]?.trim();
 
-  /** 非 Windows 上 shell_execute 起的是裸名 powershell.exe：在 PATH 最前面放一个照驱动行协议办事的假货，再放一个假 ping（正文由调用方给）。
-   *  驱动把自己与引擎（它的父进程）的进程号导出给假 ping 用。 */
+  /** 非 Windows 上 shell_execute 起的是 PATH 里的 bash（src/minisd/tools/shell.ts 的 DRIVER_BASH）：在 PATH 最前面放一个包一层的 bash，
+   *  把驱动自己与引擎（它的父进程）的进程号导出给假 ping 用，再 exec 真的 bash（进程号不变，跑的还是产品的驱动）；
+   *  再放一个假 ping（正文由调用方给）。 */
   function fakeShellEnv(pingBody: string[]): Record<string, string | undefined> {
     const bin = tempDir('dm-smoke-fakebin-');
-    writeFileSync(join(bin, 'powershell.exe'), [
+    const realBash = spawnSync('sh', ['-c', 'command -v bash'], { encoding: 'utf8' }).stdout.trim();
+    expect(realBash, '本机要有 bash').not.toBe('');
+    writeFileSync(join(bin, 'bash'), [
       '#!/bin/sh',
-      '# 假 powershell.exe：每行「标记 base64(命令)」，交给 sh 跑完回一行哨兵（同 src/minisd/tools/shell.ts 的驱动）',
       'SMOKE_DRIVER_PID=$$',
       'SMOKE_ENGINE_PID=$PPID',
       'export SMOKE_DRIVER_PID SMOKE_ENGINE_PID',
-      'while IFS= read -r line; do',
-      '  marker=${line%% *}',
-      '  cmd=$(printf \'%s\' "${line#* }" | base64 -d)',
-      '  sh -c "$cmd" 2>&1',
-      '  printf \'__MINIS_DONE_%s_EXIT_%s__\\n\' "$marker" "$?"',
-      'done',
+      `exec '${realBash}' "$@"`,
       '',
     ].join('\n'));
     writeFileSync(join(bin, 'ping'), ['#!/bin/sh', ...pingBody, ''].join('\n'));
-    chmodSync(join(bin, 'powershell.exe'), 0o755);
+    chmodSync(join(bin, 'bash'), 0o755);
     chmodSync(join(bin, 'ping'), 0o755);
     return { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH ?? ''}` };
   }
 
-  it('四个用例与清理都有结论、退出 0；输出里没有任何 key；临时目录已删（总时长 90 秒内）', async () => {
+  it('五个用例与清理都有结论、退出 0；输出里没有任何 key；临时目录已删（总时长 90 秒内）', async () => {
     // 环境里故意放两把「真 key」：--mock 不该用它们，也绝不能让它们出现在输出里
     const envKeyA = 'sk-ant-envkey-must-not-leak-0123456789';
     const envKeyD = 'sk-envkey-must-not-leak-9876543210';
@@ -1533,9 +1812,16 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     expect(r.code, r.out).toBe(0);
     expect(row(r.out, 'anthropic'), r.out).toMatch(/^PASS/);
     expect(row(r.out, 'deepseek'), r.out).toMatch(/^PASS/);
+    // 压缩：三个模型各自真的走到引擎压缩那一步（假端点各收到一次摘要请求），压缩之后都答出了暗号
+    const compact = rowBlock(r.out, 'compact');
+    expect(compact, r.out).toMatch(/^PASS/);
+    for (const model of ['claude-fable-5-1', 'claude-opus-5-5', 'deepseek-v4-flash']) {
+      expect(compact, r.out).toMatch(new RegExp(`${model}：4 轮都正常结束；窗口改为 \\d+ 之后触发压缩并写下压缩记录，压缩之后答出了第一轮的暗号`));
+    }
+    expect(compact, r.out).toMatch(/其中摘要请求 3 次，非 200 的 0 次/);
     expect(row(r.out, 'mcp-spaces'), r.out).toMatch(/^PASS/);
-    // Linux 容器里没有 powershell.exe：写明原因的 SKIP（下一例用假的补上）；Windows 上真跑并 PASS
-    expect(row(r.out, 'shell-stop'), r.out).toMatch(/^(PASS|SKIP\s+shell-stop\s+跳过（.*(powershell\.exe|ping))/);
+    // 本机没有 bash 或 ping（容器里常没有 ping）：写明原因的 SKIP（下一例用假的补上）；Windows 上真跑并 PASS
+    expect(row(r.out, 'shell-stop'), r.out).toMatch(/^(PASS|SKIP\s+shell-stop\s+跳过（.*(bash|ping))/);
     expect(row(r.out, '清理'), r.out).toMatch(/^PASS/);
     expect(r.out).not.toContain(envKeyA);
     expect(r.out).not.toContain(envKeyD);
@@ -1543,13 +1829,22 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     const root = tempRootOf(r.out);
     expect(root, '脚本要说明临时目录在哪').toBeTruthy();
     expect(existsSync(root!), `临时目录没删：${root}`).toBe(false);
-    // W3-smokec：非 Windows 上桥的命名管道 \\.\pipe\deskminis-<哈希> 是相对路径，套接字文件落在引擎的 cwd。
-    // 引擎以临时根为 cwd 起，它就随临时根一起删；以前落在脚本的 cwd（应用目录），每跑一次留一个
+    // W3-smokec：桥的命名管道 \\.\pipe\deskminis-<哈希> 在 POSIX 上是相对路径，套接字文件会落在引擎的 cwd（这里沿用脚本的 cwd，
+    // 即应用目录）。非 Windows 上引擎不起桥，应用目录里不该有它
     if (process.platform !== 'win32') {
       const pipe = bridgePipePath(join(root!, 'data'));
       expect(existsSync(join(appRoot, pipe)), `应用目录里留下了引擎的管道套接字 ${pipe}`).toBe(false);
     }
     expect(r.elapsed).toBeLessThan(90_000);
+  }, 90_000);
+
+  it('只跑 compact（攒通过率时的用法）：DEEPSEEK_MODEL 换成不是 V4 族的也照跑——只有 deepseek 那一条才限定 V4', async () => {
+    const r = await runScript(['--mock', '--memory-vault', '--only', 'compact'], { ...process.env, DEEPSEEK_MODEL: 'deepseek-chat' });
+    expect(r.code, r.out).toBe(0);
+    const compact = rowBlock(r.out, 'compact');
+    expect(compact, r.out).toMatch(/^PASS/);
+    expect(compact, r.out).toMatch(/deepseek-chat：4 轮都正常结束；窗口改为 \d+ 之后触发压缩/);
+    expect(row(r.out, 'deepseek'), r.out).toMatch(/^SKIP\s+deepseek\s+跳过（--only 未选）/);
   }, 90_000);
 
   it('打印的每一行都先脱敏：key 恰好是一定会打印的字时，输出里只剩 [已隐藏]', async () => {
@@ -1574,7 +1869,7 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     // 带上 deepseek：读的一端关掉之后，脚本还要在好几拍里接着打印（每轮一行、最后是结果表）。只错一拍的话，console.log 自己就把那次
     // EPIPE 吞了——process.stdout 出错后会自己复位（dummyDestroy → _undestroy），console 只吞得住第一拍，第二拍的 'error' 没人接才崩
     // （只跑 mcp-spaces 时切断之后多半只剩结果表那一拍，入口不挂吞错监听也常常照绿）
-    const child = spawn(process.execPath, [SCRIPT, '--mock', '--memory-vault', '--only', 'deepseek,mcp-spaces'], { cwd: appRoot, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [SCRIPT, '--mock', '--memory-vault', '--only', 'deepseek,mcp-spaces', ...ENGINE_ARGS], { cwd: appRoot, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     let err = '';
     let cut = false;
@@ -1603,8 +1898,8 @@ describe('smoke-release：整条 --mock（先构建）', () => {
   }, 90_000);
 
   it('shell-stop 整条走一遍：权限卡只放行那条命令，chat.cancel 后引擎名下的 ping 几秒内退出（Windows 上是真 powershell 与 ping）', async () => {
-    // 非 Windows：假 ping 在驱动（假 powershell）没了之后自己退出——于是「停止后驱动被杀」就等价于「ping 退出」，测的正是
-    // chat.cancel → shell 中断这条产品链；最多活两分钟，测试中途失败也不会在测试机上留孤儿
+    // 非 Windows：chat.cancel 中断 shell 时连驱动的进程组一起结束，假 ping 在组里；万一组没结束、只结束了驱动，它也在驱动没了之后
+    // 自己退出——于是「停止后驱动被杀」就等价于「ping 退出」，测的正是 chat.cancel → shell 中断这条产品链；最多活两分钟，测试中途失败也不会在测试机上留孤儿
     const env = process.platform === 'win32' ? { ...process.env } : fakeShellEnv([
       'parent=${SMOKE_DRIVER_PID:-$PPID}',
       'n=0',
@@ -1613,6 +1908,8 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     const r = await runScript(['--mock', '--memory-vault', '--only', 'shell-stop'], env);
     expect(r.code, r.out).toBe(0);
     expect(row(r.out, 'shell-stop'), r.out).toMatch(/^PASS\s+shell-stop\s+chat\.cancel 后 \d+ms 内引擎名下的 ping 全部退出（pid \d+/);
+    // Windows 上这一条是在命令隔离开着时测的（引擎另有 agent 根，隔离才开得起来）；没开会判 FAIL，走不到上面那句
+    if (process.platform === 'win32') expect(row(r.out, 'shell-stop'), r.out).toMatch(/；命令隔离开着$/);
     expect(row(r.out, '清理'), r.out).toMatch(/^PASS/);
   }, 90_000);
 
@@ -1648,7 +1945,7 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     expect(r.out, '引擎没了之后不该再有 RPC 干等到超时').not.toMatch(/秒没有应答/);
     // 引擎死在哪个用例里，那一行第一句就点明；排在后面的一律「没有跑」。杀得几乎是一握手就动手，所以多半死在 anthropic 里；
     // 机器极忙、杀晚了的话前面的用例可能已经跑完（那就该是 PASS）
-    const ran = ['anthropic', 'deepseek', 'mcp-spaces', 'shell-stop'].map(name => ({ name, block: rowBlock(r.out, name) })).filter(c => !/^SKIP/.test(c.block));
+    const ran = ['anthropic', 'deepseek', 'compact', 'mcp-spaces', 'shell-stop'].map(name => ({ name, block: rowBlock(r.out, name) })).filter(c => !/^SKIP/.test(c.block));
     const during = ran.findIndex(c => new RegExp(`^FAIL\\s+${c.name}\\s+引擎在这个用例进行中退出（`).test(c.block));
     expect(during, r.out).toBeGreaterThanOrEqual(0);
     for (const c of ran.slice(0, during)) expect(c.block, r.out).toMatch(/^PASS/);
@@ -1666,8 +1963,8 @@ describe('smoke-release：整条 --mock（先构建）', () => {
   // Windows 上 shell_execute 起的是 System32 下真的 powershell 与 ping，没法在 ping 起来那一刻插手；这条链上等待与收手的逻辑
   // 与平台无关（连接断开 → 回合终态 → 轮询收手），在这里验
   it.skipIf(process.platform === 'win32')('shell-stop 途中引擎崩溃：不干等轮询与超时，几秒内判 FAIL、写明引擎退出了，也不留孤儿', async () => {
-    // 假 ping 一起来就 kill -9 引擎（假驱动的父进程），模拟 shell 命令跑着时引擎崩溃，随即自己退出；
-    // 假驱动随后往已断的管道写哨兵，跟着退出
+    // 假 ping 一起来就 kill -9 引擎（驱动的父进程），模拟 shell 命令跑着时引擎崩溃，随即自己退出；
+    // 驱动（bash）随后往已断的管道写哨兵，跟着退出
     const env = fakeShellEnv(['kill -9 "$SMOKE_ENGINE_PID"']);
     let caseStartedAt = 0; // 从用例开始算，不算引擎起动（机器忙时起动本身就可能要好几秒）
     const r = await runScript(['--mock', '--memory-vault', '--only', 'shell-stop'], env, (all) => {
@@ -1680,10 +1977,11 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     expect(rowBlock(r.out, 'shell-stop'), r.out).toMatch(/^FAIL\s+shell-stop\s+引擎在这个用例进行中退出（SIGKILL）\n\s+\S/);
     expect(row(r.out, '清理'), r.out).toMatch(/^FAIL\s+清理\s+引擎在冒烟过程中自己退出了（SIGKILL）/);
     if (existsSync('/proc/self/cmdline')) {
-      // 命令行里带着假 bin 目录的进程（假驱动、假 ping）一个也不剩；给 3 秒余量
+      // 命令行或环境里带着假 bin 目录的进程（驱动、假 ping）一个也不剩；给 3 秒余量。驱动由包一层的 bash exec 成真的 bash，
+      // 命令行里没有这个目录，PATH 里有
       const bin = env.PATH!.split(delimiter)[0];
       const survivors = (): string[] => readdirSync('/proc').filter(n => /^\d+$/.test(n)).filter(n => {
-        try { return readFileSync(`/proc/${n}/cmdline`, 'utf8').includes(bin); } catch { return false; }
+        try { return ['cmdline', 'environ'].some(f => readFileSync(`/proc/${n}/${f}`, 'utf8').includes(bin)); } catch { return false; }
       });
       for (let i = 0; survivors().length > 0 && i < 30; i++) await new Promise(res => setTimeout(res, 100));
       expect(survivors(), r.out).toEqual([]);
@@ -1778,9 +2076,8 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     // （没拒绝新请求时，3 秒够在跑的用例再跑好几轮）
     const driver = join(tempDir('dm-smoke-slowsnap-'), 'drive.mjs');
     writeFileSync(driver, [
-      "import { createRequire } from 'node:module';",
       `const m = await import(${JSON.stringify(pathToFileURL(SCRIPT).href)});`,
-      `const electronBin = createRequire(${JSON.stringify(SCRIPT)})('electron');`,
+      'const electronBin = process.execPath; // 驱动和测试跑在同一个可执行文件上：npm test 下是 Electron，纯 Node 下是 Node',
       'const printed = [];',
       'const print = (line) => { printed.push(line); console.log(line); };',
       'let first = true;',
@@ -1817,9 +2114,8 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     const MARK = '【驱动】清理那一行已交给 stdout';
     const driver = join(tempDir('dm-smoke-flush-'), 'drive.mjs');
     writeFileSync(driver, [
-      "import { createRequire } from 'node:module';",
       `const m = await import(${JSON.stringify(pathToFileURL(SCRIPT).href)});`,
-      `const electronBin = createRequire(${JSON.stringify(SCRIPT)})('electron');`,
+      'const electronBin = process.execPath; // 驱动和测试跑在同一个可执行文件上：npm test 下是 Electron，纯 Node 下是 Node',
       "const pad = 'x'.repeat(200);",
       'const print = (line) => {',
       '  console.log(line);',
@@ -1857,8 +2153,9 @@ describe('smoke-release：整条 --mock（先构建）', () => {
   }, 90_000);
 
   /** 命令行里带着 dir 的进程号（假 bin 目录里的假驱动、假 ping；僵尸的命令行是空的，不算）。 */
+  /** 命令行或环境里带着这个目录的进程：假 ping 的命令行里有它；包一层的 bash exec 成真的 bash 之后命令行里没有了，PATH 里还有。 */
   const procsWith = (dir: string): number[] => readdirSync('/proc').filter(n => /^\d+$/.test(n)).filter(n => {
-    try { return readFileSync(`/proc/${n}/cmdline`, 'utf8').includes(dir); } catch { return false; }
+    try { return ['cmdline', 'environ'].some(f => readFileSync(`/proc/${n}/${f}`, 'utf8').includes(dir)); } catch { return false; }
   }).map(Number);
   /** SIGTERM 是否挂在这个进程上没处理（进程被 SIGSTOP 停住时，发给它的信号都挂着，见 /proc/<pid>/status 的 SigPnd、ShdPnd）。 */
   const termPending = (pid: number): boolean => {
@@ -1869,11 +2166,13 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     } catch { return false; }
   };
 
-  it.skipIf(process.platform === 'win32' || !existsSync('/proc/self/status'))('shell-stop 里 ping 已经起来时按 Ctrl+C：清理停引擎前先记下它的整棵子树，停完把没跟着退的驱动与 ping 一并结束，写明结束了几个，再以 130 退出', async () => {
-    // 假 ping 像真 ping 一样一直跑、不管父进程还在不在（最多两分钟，红的时候也不会留孤儿太久）。它一起来就先停住引擎、再给脚本发 SIGINT：
+  it.skipIf(process.platform === 'win32' || !existsSync('/proc/self/status'))('shell-stop 里 ping 已经起来时按 Ctrl+C：清理停引擎前先记下它的整棵子树，停完把没跟着退的进程（自己另开会话的 ping）一并结束，写明结束了几个，再以 130 退出', async () => {
+    // 假 ping 先 setsid 另开会话（像自己脱离出去的守护进程）：引擎有序关停按进程组结束驱动时收不到它，它就是清理要收的那个。
+    // 它像真 ping 一样一直跑、不管父进程还在不在（最多两分钟，红的时候也不会留孤儿太久）。它一起来就先停住引擎、再给脚本发 SIGINT：
     // 引擎停住就处理不了 chat.cancel，驱动与 ping 在清理记下子树那一刻一定还挂在引擎名下（不然 shell-stop 自己的 chat.cancel
     // 可能抢先杀掉驱动，ping 被过继出去，这一例就时红时绿）；脚本是引擎的父进程，进程号取引擎 /proc/<pid>/stat 里最后一个「)」之后的第 2 段
     const env = fakeShellEnv([
+      '[ -n "$SMOKE_ESCAPED" ] || { SMOKE_ESCAPED=1; export SMOKE_ESCAPED; exec setsid "$0" "$@"; }',
       'kill -STOP "$SMOKE_ENGINE_PID"',
       'script=$(sed -e \'s/^.*) [^ ]* \\([0-9][0-9]*\\) .*$/\\1/\' "/proc/$SMOKE_ENGINE_PID/stat")',
       'kill -INT "$script"',
@@ -1892,7 +2191,7 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     const r = await runScript(['--mock', '--memory-vault', '--only', 'shell-stop'], env, (all) => {
       if (enginePid === 0) enginePid = Number(/引擎：pid (\d+)/.exec(all)?.[1] ?? 0);
       if (poll || !all.includes('收到 SIGINT：')) return;
-      // 清理对停住的引擎发了 kill（SIGTERM 挂着）才放行：这时子树早已记下，引擎一恢复就被 SIGTERM 结束，处理不了任何请求
+      // 清理对停住的引擎发了 kill（SIGTERM 挂着）才放行：这时子树早已记下、连接也已断开，引擎一恢复就按 SIGTERM 有序关停，处理不了任何请求
       poll = setInterval(() => {
         if (released || !termPending(enginePid)) return;
         released = true;
@@ -1905,11 +2204,10 @@ describe('smoke-release：整条 --mock（先构建）', () => {
     cleanups.push(() => { if (root) rmSync(root, { recursive: true, force: true }); });
     expect(released, r.out).toBe(true);
     expect({ code: r.code, signal: r.signal }, r.out).toEqual({ code: 130, signal: null });
-    // 驱动（假 powershell.exe）与 ping 都没跟着引擎退：清理把它们结束掉，清理行写明几个、是谁
+    // 引擎按 SIGTERM 有序关停时连进程组结束了驱动（bash）；另开会话的 ping 没跟着退，清理把它结束掉，清理行写明几个、是谁。
+    // 驱动不该出现在这一行：它该由引擎自己结束，不该留给清理
     const cleanLine = r.out.split(/\r?\n/).find(l => /^(PASS|FAIL)\s+清理\s/.test(l)) ?? '';
-    expect(cleanLine, r.out).toMatch(/^PASS\s+清理\s+引擎已停；结束了引擎名下没随它退出的 \d+ 个进程（/);
-    expect(cleanLine, r.out).toMatch(/powershell\.exe pid \d+/);
-    expect(cleanLine, r.out).toMatch(/ping pid \d+/);
+    expect(cleanLine, r.out).toMatch(/^PASS\s+清理\s+引擎已停；结束了引擎名下没随它退出的 1 个进程（ping pid \d+）/);
     expect(r.out, '被打断的一轮不该再打结果表').not.toMatch(/^汇总：/m);
     for (let i = 0; procsWith(bin).length > 0 && i < 30; i++) await new Promise(res => setTimeout(res, 100));
     expect(procsWith(bin), `命令行带假 bin 的进程还在\n${r.out}`).toEqual([]);

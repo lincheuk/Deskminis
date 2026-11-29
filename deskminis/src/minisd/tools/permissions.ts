@@ -137,6 +137,8 @@ const READONLY_SECOND_TOKEN_RULES: Record<string, SecondTokenRule[]> = {
   ],
   node: [{ flagsOnly: ['--version', '-v'] }], // -e/--eval 执行任意代码，绝不放行
   python: [{ flagsOnly: ['--version', '-v'] }], // -c/-m 执行代码，同理排除
+  // bash 那一套（bash-rules.ts）也用这张表：Linux 与 macOS 上 Python 多叫 python3
+  python3: [{ flagsOnly: ['--version', '-v'] }],
 };
 
 /** 管道右侧允许的纯过滤 cmdlet 白名单（B4 受限管道）。入选标准：只能是「读入→变换→输出」
@@ -168,7 +170,7 @@ const QUOTE_CHARS_RE = /["'\u2018-\u201e]/g;
 /** 只读判定里一个 token 该不该让整条命令回落询问（W3-sec1，安全审计第 1 条）：
  *  --output 前缀与执行型旗标按去掉引号后的样子认（以前只认原文，引号开头的写法漏掉，rg "--pre=…" 被静默执行）；
  *  另外，带引号、去掉引号后以 - 开头的 token 一律回落——引号包住的旗标没有正当的只读用途，认不全的写法宁可多问一次。 */
-function flagTokenUnsafe(token: string): boolean {
+export function flagTokenUnsafe(token: string): boolean {
   const raw = token.toLowerCase();
   const bare = raw.replace(QUOTE_CHARS_RE, '');
   if (bare.startsWith('--output') || EXEC_FLAG_RE.test(bare)) return true;
@@ -201,7 +203,7 @@ const REACH_OUT_PARAMS: Record<string, (token: string) => boolean> = {
 
 /** 引号必须配对，且引号内不得出现 $ 与反引号（防字符串内展开）。
  *  PS 单引号串本是字面量（$ 不展开），这里仍一并拒绝：少依赖一层语言语义，判定只看字符结构。 */
-function readonlyQuotesSafe(c: string): boolean {
+export function readonlyQuotesSafe(c: string): boolean {
   let quote: '"' | "'" | undefined;
   for (const ch of c) {
     if (quote !== undefined) {
@@ -216,7 +218,7 @@ function readonlyQuotesSafe(c: string): boolean {
 
 /** 引号感知切分顶层管道：单双引号内的 | 是字面量（正则模式里极常见），不算分隔。
  *  调用前 readonlyQuotesSafe 已保证引号配对，扫描不会以「悬空引号内」状态收尾。 */
-function splitTopLevelPipes(c: string): string[] {
+export function splitTopLevelPipes(c: string): string[] {
   const segments: string[] = [];
   let cur = '';
   let quote: '"' | "'" | undefined;
@@ -255,9 +257,14 @@ function isReadonlySingle(segment: string): boolean {
   // 命令只读，参数却让它去问别的机器或开浏览器（W1b-2g）：不算只读本地，回落 gated
   const reachOut = REACH_OUT_PARAMS[head];
   if (reachOut !== undefined && tokens.slice(1).some(reachOut)) return false;
+  return secondTokenRulesAllow(head, tokens.slice(1));
+}
+
+/** 首 token 命中白名单之后，按二段式规则表看后面的参数。表里没有这个命令就不再限制参数。 */
+export function secondTokenRulesAllow(head: string, args: string[]): boolean {
   const rules = READONLY_SECOND_TOKEN_RULES[head];
   if (rules === undefined) return true; // 白名单直收命令（dir/rg/…），参数不再限制
-  const rest = tokens.slice(1).map(t => t.toLowerCase());
+  const rest = args.map(t => t.toLowerCase());
   if (rest.length === 0) return false; // 裸 git/npm/node 是交互态或无只读语义，回落 gated
   for (const rule of rules) {
     if ('flagsOnly' in rule) {
@@ -473,6 +480,15 @@ export function classifyShellCommand(command: string): CommandClass {
   return 'gated';
 }
 
+/** 一种 shell 的命令判定。上面这一套是 PowerShell 的（Windows 上命令由它执行）；别的平台上命令由 bash 执行，用 bash-rules.ts 的那一套。
+ *  按宿主选哪套见 bash-rules.ts 的 shellRulesFor。 */
+export interface ShellRules {
+  classify(command: string): CommandClass;
+  /** 只读免批判定（不看路径等敏感字样）：plan 档据此只询问不拒绝，shell 工具据此知道命令改不了当前目录。 */
+  isReadonly(command: string): boolean;
+}
+export const POWERSHELL_RULES: ShellRules = { classify: classifyShellCommand, isReadonly: isReadonlyCommand };
+
 /** 权限判定类目：shell 命令分级 + 文件读写两类 + web 抓取/搜索两类 + MCP 一类 + windows-* 桥七类（其余 kind 即类目，绝不经 shell 分类器）。 */
 export type PermissionClass = CommandClass | 'file-write' | 'file-read' | 'web-fetch' | 'web-search' | 'mcp' | BridgePermissionKind;
 
@@ -547,6 +563,8 @@ export class PermissionGatewayImpl implements PermissionGateway {
       /** 隔离方案第 1 步：用 PowerShell 解析器进一步判断 shell 命令（见 shell-analysis.ts）。文本规则判为危险的不再问它；
        *  它返回 undefined 或抛错时照旧按文本规则。它可以把只读命令改成询问、把 ; 串起来的只读命令认作只读、认出更多危险命令。 */
       analyzeShell?(req: PermissionRequest): Promise<ShellAnalysis | undefined>;
+      /** shell 命令按哪种 shell 的规则判，要与执行命令的 shell 一致（index.ts 按宿主给）。没给就是 PowerShell 的。 */
+      shellRules?: ShellRules;
     },
   ) {
     this.levels = { ...DEFAULT_LEVELS, ...levels };
@@ -644,7 +662,8 @@ export class PermissionGatewayImpl implements PermissionGateway {
   async decide(req: PermissionRequest, opts: PermissionAskOptions = {}): Promise<PermissionOutcome> {
     // 非 shell 请求的 detail 是路径/能力串，不能喂给 shell 分类器：
     // 例如 C:\tools\diskpart\notes.txt 会被误判成 danger 而静默拒绝；桥 kind 直接就是类目。
-    let cls: PermissionClass = req.kind === 'shell' ? classifyShellCommand(req.detail) : req.kind;
+    const rules = this.hooks?.shellRules ?? POWERSHELL_RULES;
+    let cls: PermissionClass = req.kind === 'shell' ? rules.classify(req.detail) : req.kind;
     // 交给询问函数的请求：带上解析器的判断（权限卡据此显示风险与原因）。授权、审计照旧用原请求
     let asked = req;
     if (req.kind === 'shell' && cls !== 'danger' && this.hooks?.analyzeShell) {
@@ -656,7 +675,7 @@ export class PermissionGatewayImpl implements PermissionGateway {
       }
     }
     // plan 仍询问只因路径等敏感字样回落的只读命令；其它三档沿用原分类与档位。
-    let level = this.isPlanMode() && cls === 'gated' && isReadonlyCommand(req.detail) ? 'askOnce' : this.levels[cls];
+    let level = this.isPlanMode() && cls === 'gated' && rules.isReadonly(req.detail) ? 'askOnce' : this.levels[cls];
     // 执行隔离第 3 步：沙箱之外的操作永远要人点头——完全访问不覆盖（不然被注入的模型写一句 sandbox: false、
     // 或者改用文件工具、windows-open 桥就绕开了）。沙箱外的命令规划档直接拒；危险命令照旧拒
     if (req.outsideSandbox) {
