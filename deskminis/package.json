@@ -26,7 +26,9 @@
     "e2e:mcp": "node scripts/e2e-mcp-acceptance.mjs",
     "dist": "electron-vite build && electron-builder --publish never",
     "dist:dir": "electron-vite build && electron-builder --dir",
-    "verify:windows": "node scripts/verify-windows.mjs"
+    "verify:windows": "node scripts/verify-windows.mjs",
+    "shots": "electron-vite build && electron scripts/ui-shots/main.mjs",
+    "ui:entries": "node scripts/ui-shots/entries.mjs"
   },
   "keywords": [],
   "author": "",

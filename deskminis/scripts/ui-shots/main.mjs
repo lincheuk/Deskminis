@@ -1,5 +1,5 @@
 // 截图矩阵：宽度 × 明暗 × 画面，一次出齐（方案「界面适配 · 验收办法」）。
-// 用法（先构建）：npm run shots            全部
+// 用法：npm run shots                     全部（会先构建）
 //               npm run shots -- --only=批准中 --widths=360,1440 --themes=light
 //               其余参数：--out=输出目录  --scale=2（给人看的清晰度）  --renderer=另一份构建出的界面目录
 //               --click=".smore;;.cap"  截图前依次点这些选择器命中的第一个元素（看菜单、展开态用）
