@@ -3,7 +3,8 @@
 //
 // 用法：npm run verify:release [-- --dist <目录>] [-- --version <x.y.z>]
 //   dist 缺省为 <cwd>/dist，版本缺省取 <cwd>/package.json；npm run 的 cwd 就是 deskminis/。
-//   两个时机各跑一次（docs/RELEASE.md）：npm run dist 之后、上传之前；上传之后把公开 Release 的四件下载回临时目录再跑。
+//   两个时机各跑一次（docs/RELEASE.md）：npm run dist 之后、上传之前；建好草稿 Release 之后把草稿里的四件下载回临时目录再跑
+//   （两次都由 .github/workflows/package.yml 自动跑）。
 //
 // 为什么要它：发布资产传错，坏的是所有已装用户，而且只有在用户机器上才暴露——
 //   latest.yml 的 sha512 与安装包对不上，electron-updater 下载完就报 ERR_CHECKSUM_MISMATCH 丢弃；
@@ -443,7 +444,7 @@ async function main() {
     process.exitCode = 1;
     return;
   }
-  console.log('全部通过。上传到公开发布仓库 Release 的四件（docs/RELEASE.md §4）：');
+  console.log('全部通过。要传到 Release 的四件（docs/RELEASE.md §4）：');
   for (const name of [`DeskMinis-${version}-Setup.exe`, `DeskMinis-${version}-Setup.exe.blockmap`, `DeskMinis-${version}-win-x64-portable.exe`, 'latest.yml']) {
     console.log(`  - ${name}`);
   }
