@@ -273,8 +273,8 @@ describe('② 在沙箱外运行', () => {
 describe('② 引擎装配（源码守卫）', () => {
   const idx = readFileSync(resolve(__dirname, '..', 'src', 'minisd', 'index.ts'), 'utf8');
   it('开了沙箱：数据根打 protect、agent 根打 low，标签打完之前 shell 等着；没开时 ShellManager 拿到 undefined', () => {
-    expect(idx).toContain('const sandboxPlatform = procOpts.platform ?? process.platform;');
-    expect(idx).toContain('sandboxDecision({ env: process.env, platform: sandboxPlatform, root, agentRoot: paths.agentRoot, setting: sandboxSetting })');
+    expect(idx).toContain('const hostPlatform = procIn?.platform ?? process.platform;');
+    expect(idx).toContain('sandboxDecision({ env: process.env, platform: hostPlatform, root, agentRoot: paths.agentRoot, setting: sandboxSetting })');
     expect(idx).toContain("const jobs: LabelJob[] = [{ mode: 'protect', path: root }, { mode: 'low', path: paths.agentRoot }];");
     expect(idx).toContain("if (bridgePipe !== undefined) jobs.push({ mode: 'pipe', path: bridgePipe });");
     expect(idx).toContain('applyLabels(jobs, procOpts)');

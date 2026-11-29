@@ -75,9 +75,11 @@ describe('F09 源码守卫（W1–W5、W8）', () => {
       ['pkill', /\bpkill\b/i],
     ];
     const hits: string[] = [];
+    // bash 的危险命令规则（tools/bash-rules.ts）列着 pkill、killall：是规则文本、不是调用
+    const ruleText = (file: string, what: string) => file === 'src/minisd/tools/bash-rules.ts' && (what === 'killall' || what === 'pkill');
     for (const file of [...SRC, ...SCRIPTS, ...PROC_TESTS]) {
       const text = code(file);
-      for (const [what, re] of banned) if (re.test(text)) hits.push(`${file}: ${what}`);
+      for (const [what, re] of banned) if (re.test(text) && !ruleText(file, what)) hits.push(`${file}: ${what}`);
     }
     expect(hits).toEqual([]);
     // 作为 spawn 实参的 taskkill.exe：产品里只在 proc/win-exec.ts，实参是 /pid <根> /T /F。
@@ -290,10 +292,11 @@ describe('F09 源码守卫（W1–W5、W8）', () => {
     } finally {
       await run.dispose();
     }
+    // 没有 parentPort（用 Node 直接起）：标准流照样静音（读输出的一端没了，再写一样会冒错），不挂属主轮询（父进程是 shell 或 systemd）
     const absent = await runStandaloneBranch({ parentPort: false, lockHeld: true });
     try {
       await absent.settled();
-      expect(absent.spies['stdio.mute'].mock.calls).toHaveLength(0);
+      expect(absent.spies['stdio.mute'].mock.calls).toEqual([[]]);
       expect(absent.spies['parent.watch'].mock.calls).toHaveLength(0);
       expect(absent.spies['parentPort.on'].mock.calls).toHaveLength(0);
     } finally {

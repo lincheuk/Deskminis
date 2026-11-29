@@ -4,6 +4,7 @@ import {McpManager} from '../src/minisd/mcp/manager';import {McpServersStore} fr
 import {MinisPaths} from '../src/minisd/paths';import {ToolRegistry} from '../src/minisd/tools/registry';import {ChatStore} from '../src/minisd/store/chat-store';import {openDb} from '../src/minisd/store/db';
 import {ModelCatalog} from '../src/minisd/providers/model-catalog';import {buildAnthropicBody} from '../src/minisd/providers/anthropic';import {OpenAIProvider} from '../src/minisd/providers/openai';import {startCapturedEngine,probeConnection} from './engine-assembly';
 import {TOOL_USE_GUIDANCE,WINDOWS_COMMAND_SAFETY} from '../src/minisd/agent/system-prompt';
+import {onHost} from './host-prompt';
 const info=(name:string)=>({name,inputSchema:{type:'object',properties:{}}});
 afterEach(()=>vi.restoreAllMocks());
 it('45 tools and a built-in collision keep separate raw names, totals and reset state',async()=>{
@@ -36,7 +37,8 @@ it('actual engine request keeps pristine empty prompts; omitted names are capped
  const e=await startCapturedEngine();const call=(m:string,p:any)=>e.methods[m](p,probeConnection('local'));
  const original=JSON.parse(readFileSync(join(__dirname,'fixtures/w3-before-prompts.json'),'utf8')).rows;
  const guidance='\n\n'+TOOL_USE_GUIDANCE+'\n\n'+WINDOWS_COMMAND_SAFETY;
- const baseline={...original,tools:{systemPrompt:original.tools.systemPrompt+guidance,systemPromptParts:{...original.tools.systemPromptParts,stable:original.tools.systemPromptParts.stable+guidance}}};
+ // 夹具是 Windows 上的提示；别的平台上身份段、命令安全段换成这台宿主的，没有桥段落（host-prompt.ts）
+ const baseline=onHost({...original,tools:{systemPrompt:original.tools.systemPrompt+guidance,systemPromptParts:{...original.tools.systemPromptParts,stable:original.tools.systemPromptParts.stable+guidance}}});
  try{
  const sessions:any={};for(const tools of [true,false]){const inst:any=await call('provider.instances.create',{name:'synthetic',kind:'openai-compat',baseUrl:'https://synthetic.invalid/v1',modelId:'unlisted-model',apiKey:'synthetic',capabilityOverrides:{toolCall:tools}});const s:any=await call('chat.sessions.create',{title:'W3 synthetic'});await call('chat.sessions.setModelBinding',{sessionId:s.id,binding:'provider:'+inst.id});await call('chat.sessions.setMemoryEnabled',{sessionId:s.id,enabled:false});sessions[tools?'tools':'noTools']=s.id;}
  async function prompt(which='tools'){const done=new Promise<void>(r=>resolve=r);await call('chat.prompt',{sessionId:sessions[which],text:'synthetic'});await done;await new Promise(r=>setImmediate(r));return requests.at(-1);}

@@ -101,8 +101,8 @@ describe('② fork minisd 时显式下发三个目录变量', () => {
     expect(forkArgs).toMatch(/DESKMINIS_STANDALONE:\s*'1'/);
   });
 
-  it('三者都写在 `...process.env` 之后（后写的键才生效）', () => {
-    const iSpread = forkArgs.indexOf('...process.env');
+  it('三者都写在继承来的环境（`...inherited`，即去掉钥匙文件变量的 process.env）之后（后写的键才生效）', () => {
+    const iSpread = forkArgs.indexOf('...inherited');
     expect(iSpread).toBeGreaterThanOrEqual(0);
     for (const k of ['DESKMINIS_DATA_DIR:', 'DESKMINIS_AGENT_DIR:', 'DESKMINIS_KEYRING_SERVICE:', 'DESKMINIS_LOG_DIR:']) {
       expect(forkArgs.indexOf(k), `${k} 必须在 ...process.env 之后`).toBeGreaterThan(iSpread);

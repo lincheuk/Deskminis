@@ -130,8 +130,9 @@ export interface Engine {
  * 起一个真实的引擎进程：产品的 standalone 分支（DESKMINIS_STANDALONE=1），vite-node 直接跑 src/minisd/index.ts。
  * 凭据走数据根里的文件库（DESKMINIS_E2E=1，跨进程稳定、不碰开发机 keyring）；不设 DESKMINIS_TEST / DESKMINIS_FAKE_PROVIDER。
  * 从 stdout 读握手行拿端口与 token；handshakeMs 内没握手就抛（附 stderr）。
+ * parentPort: false 时不预加载假 parentPort，引擎像纯 Node 下那样靠信号关停（这时 post 无人接收）。
  */
-export function spawnEngine(dataDir: string, extraEnv: Record<string, string> = {}, handshakeMs = 60_000): Promise<Engine> {
+export function spawnEngine(dataDir: string, extraEnv: Record<string, string> = {}, handshakeMs = 60_000, opts: { parentPort?: boolean } = {}): Promise<Engine> {
   const env: NodeJS.ProcessEnv = {
     ...process.env, ...extraEnv,
     ELECTRON_RUN_AS_NODE: '1', DESKMINIS_STANDALONE: '1', DESKMINIS_E2E: '1',
@@ -140,7 +141,8 @@ export function spawnEngine(dataDir: string, extraEnv: Record<string, string> = 
   delete env.DESKMINIS_TEST;
   delete env.DESKMINIS_FAKE_PROVIDER;
   delete env.MINISD_HOST;
-  const child = spawn(process.execPath, ['-r', INJECT, VITE_NODE, 'src/minisd/index.ts'], { cwd: appRoot, env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const preload = opts.parentPort === false ? [] : ['-r', INJECT];
+  const child = spawn(process.execPath, [...preload, VITE_NODE, 'src/minisd/index.ts'], { cwd: appRoot, env, stdio: ['pipe', 'pipe', 'pipe'] });
   let out = ''; let err = '';
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>(res => { child.on('exit', (code, signal) => res({ code, signal })); });
   child.stderr!.setEncoding('utf8'); child.stderr!.on('data', (d: string) => { err += d; });

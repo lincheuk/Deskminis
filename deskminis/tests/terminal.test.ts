@@ -5,6 +5,13 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+/** 真起终端驱动：Windows 上是 powershell.exe，别的平台是 bash（src/minisd/terminal.ts）。按键是逐个回显的，
+ *  所以每例的标记都由命令算出来（键入里没有完整的标记），断言命中的是命令的输出，不是回显。
+ *  按平台各给一份命令；行末的 LF 两种驱动都当回车，exit 让驱动跑完这一行就退出。 */
+const WIN = process.platform === 'win32';
+/** 打印 `${prefix}42` 再退出。 */
+const print42 = (prefix: string): string => WIN ? `Write-Output ('${prefix}' + (40+2)) ; exit\n` : `echo "${prefix}$((40+2))"; exit\n`;
+
 let stop: (() => Promise<void>) | undefined;
 afterEach(async () => { await stop?.(); stop = undefined; });
 
@@ -71,13 +78,13 @@ describe('terminal.* RPC（独立交互式终端 shell）', () => {
     const s = (await c.call('chat.sessions.create', {})).result;
     await c.call('terminal.attach', { sessionId: s.id });
     // 命令末尾加 \n 才能执行
-    await c.call('terminal.input', { sessionId: s.id, data: "Write-Output 'term-echo-marker-unique' ; exit\n" });
+    await c.call('terminal.input', { sessionId: s.id, data: print42('term-echo-marker-') });
     await waitFor('terminal.output 广播含 marker', () =>
       c.notifications.some(n => n.method === 'terminal.output' && n.params.sessionId === s.id &&
-        String(n.params.data ?? '').includes('term-echo-marker-unique')));
+        String(n.params.data ?? '').includes('term-echo-marker-42')));
     // 再次 attach 返回的 scrollback 里也包含 marker
     const r = await c.call('terminal.attach', { sessionId: s.id });
-    expect(r.result.scrollback).toContain('term-echo-marker-unique');
+    expect(r.result.scrollback).toContain('term-echo-marker-42');
     c.close();
   }, 20000);
 
@@ -86,12 +93,12 @@ describe('terminal.* RPC（独立交互式终端 shell）', () => {
     const c = rpcClient(port, authToken); await c.ready;
     const s = (await c.call('chat.sessions.create', {})).result;
     await c.call('terminal.attach', { sessionId: s.id });
-    await c.call('terminal.input', { sessionId: s.id, data: "Write-Output 'persist-marker-abc' ; exit\n" });
+    await c.call('terminal.input', { sessionId: s.id, data: print42('persist-marker-') });
     await waitFor('terminal.output persist marker', () =>
       c.notifications.some(n => n.method === 'terminal.output' && n.params.sessionId === s.id &&
-        String(n.params.data ?? '').includes('persist-marker-abc')));
+        String(n.params.data ?? '').includes('persist-marker-42')));
     const sb = (await c.call('terminal.attach', { sessionId: s.id })).result.scrollback as string;
-    expect(sb).toContain('persist-marker-abc');
+    expect(sb).toContain('persist-marker-42');
     c.close();
   }, 20000);
 
@@ -102,13 +109,13 @@ describe('terminal.* RPC（独立交互式终端 shell）', () => {
     const s2 = (await c.call('chat.sessions.create', {})).result;
     await c.call('terminal.attach', { sessionId: s1.id });
     await c.call('terminal.attach', { sessionId: s2.id });
-    await c.call('terminal.input', { sessionId: s1.id, data: "Write-Output 'isolated-marker-XYZ' ; exit\n" });
+    await c.call('terminal.input', { sessionId: s1.id, data: print42('isolated-marker-') });
     await waitFor('s1 输出 marker', () =>
       c.notifications.some(n => n.method === 'terminal.output' && n.params.sessionId === s1.id &&
-        String(n.params.data ?? '').includes('isolated-marker-XYZ')));
-    // s2 的 scrollback 不应含 XYZ
+        String(n.params.data ?? '').includes('isolated-marker-42')));
+    // s2 的 scrollback 连键入的回显也不该有
     const sb2 = (await c.call('terminal.attach', { sessionId: s2.id })).result.scrollback as string;
-    expect(sb2).not.toContain('isolated-marker-XYZ');
+    expect(sb2).not.toContain('isolated-marker-');
     c.close();
   }, 20000);
 
@@ -118,17 +125,17 @@ describe('terminal.* RPC（独立交互式终端 shell）', () => {
     const s = (await c.call('chat.sessions.create', {})).result;
     const sid = s.id;
     await c.call('terminal.attach', { sessionId: sid });
-    await c.call('terminal.input', { sessionId: sid, data: "Write-Output 'deleted-mark-999' ; exit\n" });
+    await c.call('terminal.input', { sessionId: sid, data: print42('deleted-mark-') });
     await waitFor('deleted marker 广播', () =>
       c.notifications.some(n => n.method === 'terminal.output' && n.params.sessionId === sid &&
-        String(n.params.data ?? '').includes('deleted-mark-999')));
+        String(n.params.data ?? '').includes('deleted-mark-42')));
     await c.call('chat.sessions.delete', { sessionId: sid, confirm: true });
     // 注意：会话删除后 listMessages 会报错；但 terminal.attach 经 assertSessionId 后，manager 的旧实例已销毁，重新 attach 会新建一个清干净的
     // 因为会话 ID 已不存在数据库里，我们用同 ID 再试 attach：如果销毁生效则内容应干净（不含 deleted-mark-999）
     try {
       const post = await c.call('terminal.attach', { sessionId: sid });
       // 允许无输出（新建 proc 尚未输出）或者只含 prompt，但必须不含旧 marker
-      expect(post.result.scrollback as string).not.toContain('deleted-mark-999');
+      expect(post.result.scrollback as string).not.toContain('deleted-mark-');
     } catch {
       // 一些实现会因为会话已不存在于 chat.sessions.list 而让 assertSessionId 抛错——这也算 OK（管理器已清理）
     }
@@ -140,7 +147,7 @@ describe('terminal.* RPC（独立交互式终端 shell）', () => {
     const c = rpcClient(port, authToken); await c.ready;
     const s = (await c.call('chat.sessions.create', {})).result;
     await c.call('terminal.attach', { sessionId: s.id });
-    await c.call('terminal.input', { sessionId: s.id, data: "$env:MINIS_CHAT_SESSION_ID + '|ENDMARK' ; exit\n" });
+    await c.call('terminal.input', { sessionId: s.id, data: WIN ? "$env:MINIS_CHAT_SESSION_ID + '|ENDMARK' ; exit\n" : 'echo "$MINIS_CHAT_SESSION_ID|ENDMARK"; exit\n' });
     await waitFor('terminal.output 含 MINIS_CHAT_SESSION_ID', () =>
       c.notifications.some(n => n.method === 'terminal.output' && n.params.sessionId === s.id &&
         String(n.params.data ?? '').includes(s.id + '|ENDMARK')));

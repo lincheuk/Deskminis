@@ -15,8 +15,8 @@ import { tmpdir } from 'node:os';
 import { join, win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { spawn } from 'node:child_process';
-import { PersistentShell, ShellManager } from '../src/minisd/tools/shell';
-import { TerminalSession, TerminalManager } from '../src/minisd/terminal';
+import { DRIVER_BASH, PersistentShell, ShellManager } from '../src/minisd/tools/shell';
+import { TERMINAL_DRIVER_BASH, TerminalSession, TerminalManager } from '../src/minisd/terminal';
 import { runPowerShell } from '../src/minisd/bridge/handlers';
 import { McpStdioClient, spawnMcpProcess, killTree } from '../src/minisd/mcp/stdio';
 import { MinisPaths } from '../src/minisd/paths';
@@ -172,13 +172,14 @@ describe('PersistentShell（shell_execute 的常驻驱动）', () => {
     expect(children[0].kills).toEqual([]);
   });
 
-  it('⑧ 非 win32：仍用裸名 powershell.exe（Linux 基线逐例不变），interrupt 直接 kill(SIGKILL)，不起 taskkill', async () => {
+  it('⑧ 非 win32：起 bash 驱动、自成进程组（detached）；interrupt 不起 taskkill，假子进程上退回 kill(SIGKILL)（真进程组见 tests/shell-posix.test.ts）', async () => {
     const { calls, children, spawnImpl } = fakeSpawn();
     const sh = new PersistentShell(CWD, undefined, linux(spawnImpl));
     void sh.run('x');
     await tick();
-    expect(calls[0].cmd).toBe('powershell.exe');
-    expect(calls[0].opts.windowsHide).toBe(true);
+    expect(calls[0].cmd).toBe('bash');
+    expect(calls[0].args).toEqual(['--noprofile', '--norc', '-c', DRIVER_BASH]);
+    expect(calls[0].opts.detached).toBe(true);
     sh.interrupt();
     expect(calls).toHaveLength(1);
     expect(children[0].kills).toEqual(['SIGKILL']);
@@ -277,10 +278,12 @@ describe('TerminalSession / TerminalManager（终端面板的交互式 powershel
     expect(children[1].kills).toEqual([]);
   });
 
-  it('非 win32：终端仍用裸名 powershell.exe', () => {
+  it('非 win32：终端起 bash 驱动、自成进程组（detached）', () => {
     const { calls, spawnImpl } = fakeSpawn();
     new TerminalSession(CWD, () => {}, {}, linux(spawnImpl)).attach();
-    expect(calls[0].cmd).toBe('powershell.exe');
+    expect(calls[0].cmd).toBe('bash');
+    expect(calls[0].args).toEqual(['--noprofile', '--norc', '-c', TERMINAL_DRIVER_BASH]);
+    expect(calls[0].opts.detached).toBe(true);
   });
 });
 

@@ -2,7 +2,7 @@
  * Q20：在测试进程里把引擎的 standalone 分支真的跑一遍，并观察它做了什么（辅助，不是测试）。
  *
  * standalone 分支是引擎作为独立进程启动时走的那一段（DESKMINIS_STANDALONE=1：装崩溃钩子、写局域网提示、起引擎、
- * 接主进程的 shutdown 消息、挂属主轮询、交出握手行、启动失败时写致命行）。以前这一段只能靠读 src/minisd/index.ts 的文本
+ * 接主进程的 shutdown 消息（没有主进程时接关停信号）、挂属主轮询、交出握手行、启动失败时写致命行）。以前这一段只能靠读 src/minisd/index.ts 的文本
  * 认调用形态；真起一个子进程的用例（crash-log-fork、proc-lifecycle-process）看得到结果，看不到「谁先谁后、各调了几次」。
  *
  * 这里的做法：清掉模块缓存，设好环境变量，把会动到测试进程本身的几样换成只记录的替身
@@ -34,6 +34,10 @@ export interface StandaloneRun {
   handshake(): { minisdPort: number; authToken: string } | undefined;
   /** 以主进程的身份发一条 parentPort 消息。没有 parentPort 的运行里调它会抛。 */
   post(message: unknown): void;
+  /** 分支给这几个信号挂了几个监听（只数这次运行新挂的）。 */
+  signalListeners(): Record<StopSignal, number>;
+  /** 模拟进程收到信号：只调这次运行新挂的那几个监听，不经过系统、也不惊动测试进程自己的监听。没挂监听就抛。 */
+  signal(sig: StopSignal): void;
   /** 等到握手行写出（或上报了启动失败）。 */
   settled(): Promise<void>;
   /** 等到分支调了 process.exit；返回退出码。 */
@@ -57,12 +61,19 @@ export interface StandaloneOpts {
   closeGate?: Promise<void>;
 }
 
+export type StopSignal = 'SIGTERM' | 'SIGINT' | 'SIGHUP';
+const STOP_SIGNALS: readonly StopSignal[] = ['SIGTERM', 'SIGINT', 'SIGHUP'];
+
 const ENV_KEYS = ['DESKMINIS_STANDALONE', 'DESKMINIS_TEST', 'DESKMINIS_E2E', 'DESKMINIS_DATA_DIR', 'DESKMINIS_LOG_DIR', 'MINISD_HOST'] as const;
 
 export async function runStandaloneBranch(o: StandaloneOpts = {}): Promise<StandaloneRun> {
   // 安装函数已换成替身；测试可观察分支自己多挂的监听，收尾时仅移除本次新增的那几条。
   const crashEvents = ['uncaughtException', 'unhandledRejection'] as const;
   const crashListeners = new Map(crashEvents.map(event => [event, process.listeners(event)]));
+  // 没有 parentPort 时分支会给关停信号挂监听；收尾时同样只摘这次新挂的
+  const signalBefore = new Map(STOP_SIGNALS.map(sig => [sig, process.listeners(sig)]));
+  const addedFor = (sig: StopSignal): ((...a: unknown[]) => void)[] =>
+    process.listeners(sig).filter(l => !signalBefore.get(sig)!.includes(l)) as ((...a: unknown[]) => void)[];
   const root = mkdtempSync(join(tmpdir(), 'dm-standalone-branch-'));
   const savedEnv = new Map<string, string | undefined>();
   const setEnv = (k: string, v: string | undefined): void => {
@@ -173,6 +184,12 @@ export async function runStandaloneBranch(o: StandaloneOpts = {}): Promise<Stand
       if (!port) throw new Error('这次运行没有 parentPort');
       port.emit('message', { data: message });
     },
+    signalListeners: () => Object.fromEntries(STOP_SIGNALS.map(sig => [sig, addedFor(sig).length])) as Record<StopSignal, number>,
+    signal: sig => {
+      const added = addedFor(sig);
+      if (added.length === 0) throw new Error(`这次运行没有给 ${sig} 挂监听`);
+      for (const l of added) l(sig);
+    },
     settled: () => settledP,
     exited: () => exitedP,
     dispose: async () => {
@@ -181,8 +198,10 @@ export async function runStandaloneBranch(o: StandaloneOpts = {}): Promise<Stand
       try {
         await Promise.race([settledP, new Promise<void>(r => setTimeout(r, 20_000))]);
         if (shake && spies.exit.mock.calls.length === 0) {
-          // 引擎还开着：有 parentPort 就照主进程的做法发 shutdown；没有的话直接借 closeThenExit 之外的路关不了，只能留给进程结束
-          if (port) { port.emit('message', { data: { type: 'shutdown' } }); await Promise.race([exitedP, new Promise<void>(r => setTimeout(r, 20_000))]); }
+          // 引擎还开着：有 parentPort 就照主进程的做法发 shutdown，没有就照宿主的做法发 SIGTERM
+          if (port) port.emit('message', { data: { type: 'shutdown' } });
+          else for (const l of addedFor('SIGTERM')) l('SIGTERM');
+          await Promise.race([exitedP, new Promise<void>(r => setTimeout(r, 20_000))]);
         }
       } finally {
         try { held?.release(); } catch { /* 已放 */ }
@@ -191,6 +210,7 @@ export async function runStandaloneBranch(o: StandaloneOpts = {}): Promise<Stand
             if (!crashListeners.get(event)!.includes(listener)) process.removeListener(event, listener);
           }
         }
+        for (const sig of STOP_SIGNALS) for (const l of addedFor(sig)) process.removeListener(sig, l);
         for (const r of restores.reverse()) { try { r(); } catch { /* 尽力 */ } }
         if (hadParentPort) Object.defineProperty(process, 'parentPort', hadParentPort); else delete (process as unknown as Record<string, unknown>).parentPort;
         for (const [k, v] of savedEnv) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }

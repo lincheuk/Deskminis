@@ -5,7 +5,8 @@
 //   npm run smoke:release                    先构建（electron-vite build），再跑下面五个用例；缺 key 的用例标「跳过（缺 XXX）」
 //   npm run smoke:release -- --mock          用例 1、2、3 改连脚本内起的假端点（Anthropic 与 OpenAI 兼容各一个），不要 key、不花钱
 //   npm run smoke:release -- --mock --only deepseek,mcp-spaces   几个选项都写在同一个 -- 后面（npm 只吃掉第一个 --）
-//   node scripts/smoke-release.mjs [--mock] [--memory-vault] [--only 用例,…] [--help]   （不先构建，用现有的 out/）
+//   npm run smoke:release -- --node --mock   引擎改用跑脚本的这个 Node 起，不用 Electron：Linux、WSL2 上验不开界面的引擎
+//   node scripts/smoke-release.mjs [--mock] [--memory-vault] [--node] [--only 用例,…] [--help]   （不先构建，用现有的 out/）
 //
 // 为什么要它：发版清单 §5 第 3 条的真 key 冒烟手工做一遍要十几步，还得小心别碰到自己真实的数据根与凭据；
 //   云端只有 Linux、没有 key，这几条又恰恰是 0.3.0 止血最怕在用户机器上静默失效的路径。做成一条命令，用户在 Windows 上跑，
@@ -24,7 +25,7 @@
 //   4. mcp-spaces：把最小 stdio MCP 服务器写进带空格的目录，参数里再带一个 C:\Program Files\… 形状的路径；
 //      用裸名 node（Windows 上经 cmd.exe 包裹）与 node 的绝对路径（Windows 上多在 C:\Program Files\nodejs\）各登记一台并试连，要列出工具。
 //   5. shell-stop：假端点让模型调用 shell_execute 跑长命令（Windows ping -t 127.0.0.1，其它平台 ping 127.0.0.1），进程表里看到
-//      引擎名下的 ping 之后 chat.cancel，断言 5 秒内这些 ping 都没了。非 Windows 上 shell_execute 也起 powershell.exe，本机没有就跳过。
+//      引擎名下的 ping 之后 chat.cancel，断言 5 秒内这些 ping 都没了。非 Windows 上 shell_execute 起的是 bash，本机没有 bash 或 ping 就跳过。
 //      Windows 上先确认命令隔离开着（见下）：用户默认是开着的，这一条要在它开着时测。
 //
 // 隔离：数据根、agent 根与日志目录是新建的临时目录（DESKMINIS_DATA_DIR / DESKMINIS_AGENT_DIR / DESKMINIS_LOG_DIR）。agent 根单独给：
@@ -41,7 +42,8 @@
 // 中途被 Ctrl+C、Ctrl+Break、关掉窗口或 SIGTERM 打断时不再开始新的工作（不开新用例、不再给引擎发新请求），照样清理
 //   （先清凭据库，再停引擎并结束它名下没跟着退的进程、删临时目录），再以 128+信号号退出（Ctrl+C 为 130）。
 // 零新依赖：只用 node 内置模块与已有的 ws、electron、@napi-rs/keyring。照 scripts/e2e-*.mjs 的写法用 electron 以 node 模式起
-//   out/main/minisd.js（DESKMINIS_STANDALONE=1），握手行与致命行的解析照 src/main/index.ts，经 ws 走 JSON-RPC。
+//   out/main/minisd.js（DESKMINIS_STANDALONE=1；--node 时用跑脚本的这个 Node，原生模块要先照它重建），握手行与致命行的解析照
+//   src/main/index.ts，经 ws 走 JSON-RPC。
 // 导出纯函数、假端点与和引擎、凭据库打交道的几段（connectRpc、runTurn、engineGone、engineCrashed、runToolSession、runCompactSession、caseShellStop、
 //   chooseVault、reapTree、cleanup，连同整条 runSmoke）供 tests/smoke-release.test.ts 直接调用或经小驱动调用。
 
@@ -76,10 +78,11 @@ const MIN_SECRET_LEN = 8;
 const MINISD_ENTRY = fileURLToPath(new URL('../out/main/minisd.js', import.meta.url));
 
 const USAGE = [
-  '用法：npm run smoke:release -- [--mock] [--memory-vault] [--only <用例,…>]',
+  '用法：npm run smoke:release -- [--mock] [--memory-vault] [--node] [--only <用例,…>]',
   '      node scripts/smoke-release.mjs [同样的参数]       （不先构建，用现有的 out/）',
   '  --mock          用例 anthropic、deepseek、compact 改连脚本内起的假端点（Anthropic 与 OpenAI 兼容各一个），不要 key，Linux 上也能自测',
   '  --memory-vault  不碰系统凭据库：引擎用内存凭据库（DESKMINIS_TEST=1），key 只在引擎进程内存里',
+  '  --node          引擎用跑脚本的这个 Node 起，不用 Electron（Linux、WSL2 上验不开界面的引擎）；先 npm rebuild better-sqlite3',
   `  --only          只跑列出的用例（逗号分隔）：${CASE_NAMES.join(', ')}`,
   '环境变量：',
   '  ANTHROPIC_API_KEY  用例 anthropic：官方端点，claude-fable-5-1 与 claude-opus-5-5 各一个三轮会话；缺了标跳过',
@@ -97,7 +100,7 @@ const USAGE = [
 export class UsageError extends Error {}
 
 export function parseArgs(argv) {
-  const opts = { mock: false, memoryVault: false, only: undefined, help: false };
+  const opts = { mock: false, memoryVault: false, node: false, only: undefined, help: false };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     // npm run 只吃掉第一个 --，后面再出现的原样转交（npm run smoke:release -- --mock -- --memory-vault 到这里是
@@ -105,6 +108,7 @@ export function parseArgs(argv) {
     if (arg === '--') continue;
     if (arg === '--mock') { opts.mock = true; continue; }
     if (arg === '--memory-vault') { opts.memoryVault = true; continue; }
+    if (arg === '--node') { opts.node = true; continue; }
     if (arg === '--help' || arg === '-h') { opts.help = true; continue; }
     if (arg === '--only' || arg.startsWith('--only=')) {
       let value = arg === '--only' ? argv[i + 1] : arg.slice('--only='.length);
@@ -132,8 +136,8 @@ export function skipReason(name, { mock, env, platform, which, only }) {
   if (name === 'deepseek' && !mock && !has('DEEPSEEK_API_KEY')) return '跳过（缺 DEEPSEEK_API_KEY）';
   if (name === 'compact' && !mock && !has('ANTHROPIC_API_KEY') && !has('DEEPSEEK_API_KEY')) return '跳过（缺 ANTHROPIC_API_KEY 与 DEEPSEEK_API_KEY，有一把就跑）';
   if (name === 'shell-stop' && platform !== 'win32') {
-    // Windows 上产品按 System32 下的绝对路径起 powershell.exe，ping.exe 也在 System32；别的平台 tools/shell.ts 起的是裸名 powershell.exe
-    if (!which('powershell.exe')) return '跳过（本机找不到 powershell.exe——shell_execute 在非 Windows 上也起 powershell.exe（src/minisd/tools/shell.ts），测不了）';
+    // Windows 上产品按 System32 下的绝对路径起 powershell.exe，ping.exe 也在 System32；别的平台 tools/shell.ts 起的是 PATH 里的 bash
+    if (!which('bash')) return '跳过（本机找不到 bash——shell_execute 在非 Windows 上起 bash（src/minisd/tools/shell.ts），测不了）';
     if (!which('ping')) return '跳过（本机找不到 ping）';
   }
   return undefined;
@@ -1072,11 +1076,10 @@ function tailBuffer(limit = 8192) {
   return { push(s) { text = (text + s).slice(-limit); }, get text() { return text; } };
 }
 
-/** 起引擎、等握手行。按完整行扫描，致命行先认（照 src/main/index.ts 的 startMinisdProcess）；握手之后的行照样收进末尾缓冲。
- *  cwd 缺省沿用脚本的 cwd（见 engineCwd）。 */
-function startMinisd(electronBin, entry, env, engine, cwd) {
+/** 起引擎、等握手行。按完整行扫描，致命行先认（照 src/main/index.ts 的 startMinisdProcess）；握手之后的行照样收进末尾缓冲。 */
+function startMinisd(electronBin, entry, env, engine) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(electronBin, [entry], { env, cwd, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(electronBin, [entry], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     engine.child = child;
     let settled = false;
     const settle = (fn) => { if (!settled) { settled = true; clearTimeout(timer); fn(); } };
@@ -1630,23 +1633,13 @@ function engineStarted(child) {
 }
 
 /**
- * 引擎的 cwd。非 Windows 上桥的命名管道 \\.\pipe\deskminis-<哈希>（src/minisd/bridge/server.ts 的 bridgePipePath）是相对路径，
- * 套接字文件落在引擎的 cwd，引擎被结束后留着：沿用脚本的 cwd（应用目录）时每跑一次 --mock 就在那里留一个。
- * 以临时根为 cwd，它就随临时根一起删。Windows 上命名管道不落盘，cwd 保持原样（沿用脚本的 cwd），不改真机上的行为。
- * 按本机平台判（不是 ctx.platform）：套接字落不落盘由真实的操作系统决定。
- */
-export function engineCwd(hostPlatform, tempRoot) {
-  return hostPlatform === 'win32' ? undefined : tempRoot;
-}
-
-/**
- * 停引擎，返回它是否已经退出（没起来过、早已退出的也算退出）。引擎只在 utilityProcess 下接 shutdown 消息，这里没有那条通道，
- * 只能直接结束：先 kill()（POSIX 上是 SIGTERM，引擎不接这个信号，当场退出；Windows 上是 TerminateProcess），10 秒还没退就强杀，
- * 再等 5 秒。
+ * 停引擎，返回它是否已经退出（没起来过、早已退出的也算退出）。shutdown 消息只在 utilityProcess 下有通道，这里用 kill()：
+ * POSIX 上是 SIGTERM，没有 parentPort 的引擎按它有序关停（了结 run、结束它亲手起的进程、关库、放锁，几秒内退出）；
+ * Windows 上是 TerminateProcess，当场结束。10 秒还没退就强杀，再等 5 秒。
  * 它名下的进程不会都跟着退：Windows 上 libuv 把引擎直接起的子进程放进「句柄关闭即杀」的作业对象，但作业带
  * JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK——libuv 的 src/win/process.c（uv__init_global_job_handle）注释写明只有它亲手放进作业的进程
  * 受影响，这些进程再起的子进程不受影响——所以 shell 驱动会跟着退，驱动里起的 ping -t 照样活着（产品的 tools/shell.ts 为此才用
- * taskkill /T）；Linux 上连直接子进程也不跟着退。
+ * taskkill /T）；Linux 上有序关停按进程组结束 shell 驱动连同命令里起的进程，自己另开会话的进程（setsid 起的守护进程之类）照样活着。
  * 用例被打断时会话来不及删，这些进程就会留下：cleanup 在停引擎之前先记下整棵子树，停完再核对、结束（reapTree）。
  */
 async function stopEngine(engine, platform) {
@@ -1838,7 +1831,7 @@ export async function runSmoke({ mock, memoryVault, only, deepseekModel = DEEPSE
   if (plan.some((p) => !p.skip)) {
     try {
       const minisdEnv = buildMinisdEnv(env, { dataRoot, agentRoot, homeDir, logDir, keyringService: vault.kind === 'keyring' ? vault.service : undefined });
-      const hs = await startMinisd(electronBin, minisdEntry, minisdEnv, ctx.engine, engineCwd(process.platform, tempRoot));
+      const hs = await startMinisd(electronBin, minisdEntry, minisdEnv, ctx.engine);
       ctx.engine.booted = true;
       ctx.client = await connectRpc(hs.port, hs.token);
       say(`引擎：pid ${ctx.engine.child.pid}，端口 ${hs.port}`);
@@ -1908,8 +1901,9 @@ async function main() {
     process.exitCode = 2;
     return;
   }
-  let electronBin;
-  try { electronBin = require('electron'); } catch { electronBin = undefined; }
+  // --node：引擎用跑脚本的这个 Node 起；缺省用 Electron，发版冒烟验的是随包的运行时
+  let electronBin = process.execPath;
+  if (!args.node) { try { electronBin = require('electron'); } catch { electronBin = undefined; } }
   if (typeof electronBin !== 'string' || !existsSync(electronBin)) {
     console.error('找不到 electron 可执行文件——先 npm ci');
     process.exitCode = 2;
