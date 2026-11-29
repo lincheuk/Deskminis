@@ -224,7 +224,7 @@ onScopeDispose(() => {
   <div class="shell field" :data-tier="tier">
     <TopBar
       :title="title" :rail-open="railOpen" :aside-open="wsOpen" :term-open="termOpen"
-      :rail-col="railCol" :aside-col="asideCol" :aside-toggle="view === 'chat'"
+      :rail-col="railCol" :aside-col="asideCol" :aside-toggle="view === 'chat'" :nav-title="view === 'settings'"
       @toggle-rail="toggleRail"
       @toggle-aside="toggleAside"
       @toggle-term="termOpen = !termOpen"
@@ -254,14 +254,14 @@ onScopeDispose(() => {
           </template>
           <StageWelcome v-else @view="v => (view = v)" />
         </template>
-        <!-- 管理页：一块居中的玻璃面板，只包住内容，内容多了在面板里滚 -->
+        <!-- 设置自带两栏（小节列落在光场上，内容在玻璃里）；其余管理页共用一块居中的玻璃面板，只包住内容，内容多了在面板里滚 -->
+        <StageSettings v-else-if="view === 'settings'" />
         <div v-else class="page glass">
           <StageSearch v-if="view === 'search'" @view="v => (view = v)" />
           <StageCron v-else-if="view === 'cron'" />
           <StageAssistants v-else-if="view === 'assistants'" />
           <StageMarket v-else-if="view === 'market'" />
-          <StageDevices v-else-if="view === 'devices'" />
-          <StageSettings v-else />
+          <StageDevices v-else />
         </div>
         <TerminalPane v-if="termOpen" @close="termOpen = false" />
       </main>

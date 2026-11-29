@@ -1,9 +1,9 @@
 <script setup lang="ts">
-/** T5：设置页。T 波换壳时这里是一句「这个视图在下一步接入」的占位——
- *  **没有设置页就配不了 provider，装好的应用等于不能用**。这是补齐的第一站。
+/** 设置页。没有设置页就配不了 provider，装好的应用等于不能用。
  *
- *  形态：左侧一列小节 + 右侧定宽内容（不是弹窗）。弹窗放不下七节，
- *  且设置是「进去待一会儿」的地方，不是「点一下就走」的地方。 */
+ *  形态：左边一列小节直接落在光场上（与左栏同一种行），右边内容放在一块玻璃里，两者合起来在舞台里居中。
+ *  不做弹窗：弹窗放不下八节，设置是「进去待一会儿」的地方，不是「点一下就走」的地方。
+ *  舞台窄到放不下两栏时（手机、分屏）改成先列表后详情：点一节进去，左上角「设置」返回列表。 */
 import { ref } from 'vue';
 import UiIcon from './UiIcon.vue';
 import SecModels from './settings/SecModels.vue';
@@ -18,64 +18,82 @@ import SecAbout from './settings/SecAbout.vue';
 
 type Sec = 'models' | 'perm' | 'skills' | 'mcp' | 'search' | 'look' | 'diagnostics' | 'about';
 const SECS: { k: Sec; icon: string; label: string }[] = [
-  { k: 'models', icon: 'robot', label: '模型' },
+  { k: 'models', icon: 'cube', label: '模型' },
   { k: 'perm', icon: 'shield', label: '权限' },
   { k: 'skills', icon: 'book', label: '技能' },
-  { k: 'mcp', icon: 'puzzle', label: 'MCP' },
-  { k: 'search', icon: 'search', label: '网络搜索' },
+  { k: 'mcp', icon: 'plug', label: 'MCP' },
+  { k: 'search', icon: 'globe', label: '网络搜索' },
   { k: 'look', icon: 'sun', label: '外观' },
-  { k: 'diagnostics', icon: 'check', label: '诊断' },
-  { k: 'about', icon: 'alert', label: '关于' },
+  { k: 'diagnostics', icon: 'pulse', label: '诊断' },
+  { k: 'about', icon: 'info', label: '关于' },
 ];
 const sec = ref<Sec>('models');
+/** 单栏时是否已经点进某一节；两栏时用不上。 */
+const picked = ref(false);
 </script>
 
 <template>
   <div class="settings">
-    <nav class="secnav">
-      <button
-        v-for="s in SECS" :key="s.k" type="button"
-        class="secit" :class="{ on: sec === s.k }" :aria-pressed="sec === s.k" @click="sec = s.k"
-      >
-        <UiIcon :name="s.icon" :size="16" /><span>{{ s.label }}</span>
-      </button>
-    </nav>
-    <div class="secbody">
-      <div class="secol">
-        <!-- Z4：模型组挂在 provider 列表之后——组的成员就是上面这些 provider，放在一页里才看得出关系 -->
-        <div v-if="sec === 'models'" class="secstack"><SecModels /><SecModelGroups /></div>
-        <SecPermission v-else-if="sec === 'perm'" />
-        <SecSkills v-else-if="sec === 'skills'" />
-        <SecMcp v-else-if="sec === 'mcp'" />
-        <SecSearch v-else-if="sec === 'search'" />
-        <SecLook v-else-if="sec === 'look'" />
-        <SecDiagnostics v-else-if="sec === 'diagnostics'" />
-        <SecAbout v-else />
+    <div class="cols" :class="{ picked }">
+      <nav class="secnav" aria-label="设置小节">
+        <button
+          v-for="s in SECS" :key="s.k" type="button"
+          class="secit" :class="{ on: sec === s.k }" :aria-pressed="sec === s.k" @click="sec = s.k; picked = true"
+        >
+          <UiIcon :name="s.icon" :size="16" /><span>{{ s.label }}</span>
+        </button>
+      </nav>
+      <div class="secbody glass">
+        <div class="secol">
+          <button class="back" type="button" @click="picked = false"><UiIcon name="chevronLeft" :size="16" /><span>设置</span></button>
+          <!-- Z4：模型组挂在 provider 列表之后——组的成员就是上面这些 provider，放在一页里才看得出关系 -->
+          <div v-if="sec === 'models'" class="secstack"><SecModels /><SecModelGroups /></div>
+          <SecPermission v-else-if="sec === 'perm'" />
+          <SecSkills v-else-if="sec === 'skills'" />
+          <SecMcp v-else-if="sec === 'mcp'" />
+          <SecSearch v-else-if="sec === 'search'" />
+          <SecLook v-else-if="sec === 'look'" />
+          <SecDiagnostics v-else-if="sec === 'diagnostics'" />
+          <SecAbout v-else />
+        </div>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.settings { flex: 1; min-height: 0; display: flex; }
-.secnav {
-  flex: 0 0 176px; display: flex; flex-direction: column; gap: 2px;
-  padding: var(--sp-6) var(--sp-3); border-right: 1px solid var(--c-line);
-  background: var(--c-bg-1); overflow-y: auto;
+.settings { flex: 1; min-height: 0; display: flex; container: settings / inline-size; }
+/* 小节列和内容合起来在舞台里居中 */
+.cols {
+  width: min(100%, var(--w-settings)); margin: 0 auto; min-height: 0;
+  display: flex; align-items: flex-start; gap: var(--gap);
 }
+.secnav { flex: 0 0 176px; padding-top: var(--sp-4); display: flex; flex-direction: column; }
 .secit {
-  display: flex; align-items: center; gap: var(--sp-3); width: 100%;
-  height: var(--h-row); padding: 0 var(--sp-4); border-radius: var(--r-s);
-  background: none; color: var(--c-ink-2); cursor: pointer; text-align: left;
-  font-size: var(--t-item-size); font-family: inherit;
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  height: var(--h-row); padding: 0 var(--sp-3); border-radius: var(--r-s);
+  color: var(--c-ink); text-align: left; font-size: var(--t-body-size); font-weight: var(--w-md);
 }
-.secit :deep(svg) { color: var(--c-ink-3); flex: 0 0 auto; }
-.secit:hover { background: var(--c-bg-2); color: var(--c-ink); }
-.secit.on { background: var(--c-sel); color: var(--c-ink); font-weight: var(--w-md); }
-.secit.on :deep(svg) { color: var(--c-brand); }
+.secit :deep(svg) { flex: 0 0 auto; }
+.secit:hover { background: var(--c-bg-1); }
+.secit.on { background: var(--c-sel); box-shadow: var(--sh-sel); font-weight: var(--w-bd); }
 
-.secbody { flex: 1; min-width: 0; overflow-y: auto; background: var(--c-bg); }
-/* 定宽居中：设置项撑满宽屏后，标签和输入框会拉开到看不出配对关系 */
-.secol { width: min(var(--w-stage), 100% - var(--sp-8) * 2); margin: 0 auto; padding: var(--sp-8) 0; }
+/* 玻璃只包住内容，内容长了在里面滚（玻璃宿主本身不能滚，滚动放在 .secol） */
+.secbody { flex: 1; min-width: 0; max-height: 100%; display: flex; flex-direction: column; }
+/* 内容只有 800 宽，左右留白比对话面板收一点，最宽 60 */
+.secol { min-height: 0; overflow-y: auto; padding: 21px min(var(--pad-pane), 60px) var(--sp-6); }
 .secstack { display: flex; flex-direction: column; gap: var(--sp-8); }
+.back {
+  display: none; align-items: center; gap: var(--sp-1); height: var(--h-ctl); margin: 0 0 var(--sp-3) -6px; padding: 0 6px;
+  border-radius: var(--r-s); color: var(--c-ink-2); font-size: var(--t-body-size);
+}
+.back:hover { background: var(--c-bg-1); color: var(--c-ink); }
+
+/* 放不下两栏：先列表后详情 */
+@container settings (max-width: 600px) {
+  .cols { flex-direction: column; align-items: stretch; }
+  .secnav { flex: 0 0 auto; }
+  .cols:not(.picked) .secbody, .cols.picked .secnav { display: none; }
+  .back { display: inline-flex; }
+}
 </style>

@@ -18,6 +18,8 @@ const props = defineProps<{
   asideCol: boolean;
   /** 右栏开关只在会话视图有意义。 */
   asideToggle: boolean;
+  /** 设置页比对话面板宽，标题改对齐左边小节列表的图标。 */
+  navTitle: boolean;
 }>();
 const emit = defineEmits<{ (e: 'toggle-rail'): void; (e: 'toggle-aside'): void; (e: 'toggle-term'): void }>();
 const chat = useChat();
@@ -34,7 +36,7 @@ const syncDot = computed(() => {
 </script>
 
 <template>
-  <header class="bar" :class="{ 'no-rail': !props.railCol, 'no-aside': !props.asideCol }">
+  <header class="bar" :class="{ 'no-rail': !props.railCol, 'no-aside': !props.asideCol, nav: props.navTitle }">
     <div class="cols">
       <div v-if="props.railCol" class="c-rail" :class="props.railCol"></div>
       <div class="c-stage">
@@ -94,6 +96,7 @@ const syncDot = computed(() => {
   display: flex; align-items: center; gap: 10px; padding-left: var(--pad-pane);
 }
 /* 左栏不占列时，标题要让开固定在左上角的开关；右栏不占列时，让开右上角的按钮和系统按钮 */
+.bar.nav .mid { width: min(100%, var(--w-settings)); padding-left: var(--sp-3); }
 .bar.no-rail .mid { padding-left: max(var(--pad-pane), 52px); }
 .bar.no-aside .mid { padding-right: calc(76px + var(--inset-wco)); }
 .ttl {

@@ -26,6 +26,13 @@ const P: Record<string, string> = {
   gear: '<circle cx="12" cy="12" r="3.2"/><path d="M12 3.5v2M12 18.5v2M20.5 12h-2M5.5 12h-2M18 6l-1.5 1.5M7.5 16.5L6 18M18 18l-1.5-1.5M7.5 7.5L6 6"/>',
   device: '<rect x="3.5" y="5" width="17" height="11.5" rx="2"/><path d="M9 20h6M12 16.5V20"/>',
   book: '<path d="M5 5.5A2 2 0 017 3.5h12v14H7a2 2 0 00-2 2z"/><path d="M5 19.5a2 2 0 012-2h12"/>',
+  // 设置小节
+  cube: '<path d="M12 3.5l7.5 4.25v8.5L12 20.5l-7.5-4.25v-8.5z"/><path d="M4.5 7.75L12 12l7.5-4.25M12 12v8.5"/>',
+  plug: '<path d="M9 3.5v4M15 3.5v4M6.5 7.5h11v4a5.5 5.5 0 01-11 0zM12 17v3.5"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.3 3.8 5.1 3.8 8.5s-1.3 6.2-3.8 8.5c-2.5-2.3-3.8-5.1-3.8-8.5S9.5 5.8 12 3.5z"/>',
+  pulse: '<path d="M3.5 12.5h4l2.5-6.5 4 12 2.5-5.5h4"/>',
+  info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.7v.1"/>',
+  chevronLeft: '<path d="M15 6l-6 6 6 6"/>',
   // 动作
   send: '<path d="M12 19V6M6 12l6-6 6 6"/>',
   stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor" stroke="none"/>',

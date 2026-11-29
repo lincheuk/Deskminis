@@ -165,6 +165,7 @@
   --w-aside: 288px;
   --w-chatcol: 372px;    /* 分栏态下对话列固定宽 */
   --w-stage: 880px;      /* 对话与管理页内容的最大宽度 */
+  --w-settings: 988px;   /* 设置页：小节列 176 + 列距 + 内容 800 */
   --h-topbar: 48px;      /* 与 main 的 titleBarOverlay 高度一致，系统在右上角画 最小化/最大化/关闭 */
   --gap: 12px;           /* 栏与栏、面板与窗口边的间距 */
   --pad-pane: 72px;      /* 面板内文字到面板边的留白；顶栏标题对齐这条边 */
@@ -393,8 +394,10 @@ svg { stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; fill: no
 /* ---- 表单原语（全局） ----
    设置/助手/定时三页有大量同形控件。scoped 样式无法共享，各页各抄一份的结果
    必然是「同一个输入框在三页三个样子」。控件外观在这里统一定义，页面只写布局。 */
-.f-sec { display: flex; flex-direction: column; gap: var(--sp-6); }
+.f-sec { display: flex; flex-direction: column; gap: var(--sp-4); }
 .f-sec > h2 { margin: 0; font-size: var(--t-h1-size); line-height: var(--t-h1-lh); font-weight: var(--t-h1-w); color: var(--c-ink); }
+/* 标题和紧跟的说明是一组，只隔 4px */
+.f-sec > h2 + .f-note { margin-top: calc(var(--sp-1) - var(--sp-4)); }
 .f-note { margin: 0; font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-ink-2); }
 
 .f-card { display: flex; flex-direction: column; gap: var(--sp-4); }
