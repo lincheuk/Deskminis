@@ -21,13 +21,19 @@ afterEach(() => {
 const root = join(__dirname, '../src/renderer/src');
 
 describe('M3c UI 源文本守卫', () => {
-  it('StageDevices：加入配对两输入（host:port + 配对码，免手抄公钥）+ 在线点', () => {
+  it('StageDevices：加入配对两输入（host:port + 配对码，免手抄公钥）+ 在线状态', () => {
     const src = readFileSync(join(root, 'ui/StageDevices.vue'), 'utf8').replace(/\r\n/g, '\n');
     expect(src).toContain('joinAddr');    // host:port 输入
     expect(src).toContain('joinCode');    // 配对码输入
     expect(src).toContain('joinPairing'); // 调 store action
     expect(src).not.toContain('joinPubKey'); // 无公钥输入（免手抄）
-    expect(src).toMatch(/class="dot[^"]*"/); // 在线点
+    // 改锚（申报，阶段 2 新界面）：旧设备行行首有一个靠颜色分在线 / 离线的圆点（class="dot"，在线是 --c-ok 绿），行尾另有一段文字；
+    // 新设计状态不靠颜色，圆点去掉，只留设备名后面那段文字（.rstate）。意图不变：每台已配对设备都看得出在不在线，离线的写明最后在线时间。
+    expect(src).toMatch(/<span class="rname">\{\{ d\.peerName \|\| '未命名设备' \}\}<\/span><span class="rstate">\{\{ d\.online \? '在线' : `最后在线 \$\{relTime\(d\.lastSeenAt\)\}` \}\}<\/span>/);
+    // 在线 / 离线只写成字：状态词的样式不拿语义色上色
+    const rstate = /\n\.rstate\s*\{([^}]*)\}/.exec(src)?.[1] ?? '';
+    expect(rstate, '找不到 .rstate 的样式').not.toBe('');
+    expect(rstate).not.toMatch(/--c-(?:ok|warn|err|brand|signal)/);
   });
 
   it('TopBar：同步状态点三态（syncing / idle / 未连接）+ 人话 title', () => {

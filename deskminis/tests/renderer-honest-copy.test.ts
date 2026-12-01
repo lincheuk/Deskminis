@@ -59,7 +59,10 @@ describe('设备页：同步什么、不同步什么、跨机器要什么，照�
 
   it('同步开关的状态句不再说「会话与记忆」在同步（记忆文件不在线格式里，只带每个会话的记忆开关）', () => {
     expect(d.template).not.toMatch(/会话与记忆/);
-    expect(d.template).toMatch(/已暂停：不再与其它设备收发会话/);
-    expect(d.template).toMatch(/进行中：会话在已配对设备之间自动同步/);
+    // 改锚（申报，阶段 2 新界面）：旧状态句是开关旁的一句话，状态词与说明连写（「已暂停：不再与其它设备收发会话。」/「进行中：会话在已配对设备之间自动同步。」）；
+    // 新设计拆成两处：行名「设备间同步」后面的状态词（.rstate），和下一行说明句（.desc）的开头，两处都按 chat.syncPaused 取值。
+    // 意图不变：两种状态各有一句照实的话，同步的只说「会话」；状态词与说明句不许配反。
+    expect(d.template).toMatch(/<span class="rname">设备间同步<\/span><span class="rstate">\{\{ chat\.syncPaused \? '已暂停' : '进行中' \}\}<\/span>/);
+    expect(d.template).toMatch(/<p class="desc">\{\{ chat\.syncPaused \? '不再与其它设备收发会话。' : '会话在已配对设备之间自动同步。' \}\}/);
   });
 });

@@ -35,6 +35,8 @@ import type { RetainedSession } from '../src/shared/types';
 // eslint-disable-next-line import/first
 import { renderSfc, runSetup, visibleText } from './sfc-setup';
 // eslint-disable-next-line import/first
+import { renderToString } from 'vue/server-renderer';
+// eslint-disable-next-line import/first
 import { sfcBlocks } from './sfc-blocks';
 // eslint-disable-next-line import/first
 import { stripComments } from './strip-comments';
@@ -405,13 +407,21 @@ describe('U4 store：恢复与彻底删除接对了方法', () => {
 
 describe('U5 / U7 设备页', () => {
   const { template, script } = sfcBlocks(readFileSync(DEVICES_FILE, 'utf8'), DEVICES_FILE);
+  /** 渲出来的保留副本一节里的按钮，按出现顺序，每个是 [读屏名字, 按钮上的字]；页面上没有这一节时是 null。
+   *  这一节按读屏名字认（它的小标题那几个字在「设备间同步」一行的说明里也有，认不准）。 */
+  const retainedButtons = (html: string): Array<[string, string]> | null => {
+    const sec = /<section[^>]*aria-label="已在其他设备删除的会话"[^>]*>([\s\S]*?)<\/section>/.exec(html.replace(/<!--[\s\S]*?-->/g, ''))?.[1];
+    if (sec === undefined) return null;
+    return [...sec.matchAll(/<button\b([^>]*)>([^<]*)<\/button>/g)].map(m => [/aria-label="([^"]*)"/.exec(m[1])?.[1] ?? '', m[2]]);
+  };
 
   it('真渲染：有保留副本时出现「已在其他设备删除」一节，每行有删除方、条数、两个按钮；没有时整节不出现', async () => {
     const chat = useChat();
     chat.devices = [device('aabbccddeeff')];
     chat.retainedSessions = [kept(), kept({ id: 'R2', title: '读书笔记', deletedBy: '112233445566', unseenCount: null, annotationCount: 3, messageCount: 8 })];
-    const text = visibleText(await renderSfc(DEVICES_FILE, {}));
-    expect(text).toContain('已在其他设备删除');
+    const html = await renderSfc(DEVICES_FILE, {});
+    const text = visibleText(html);
+    expect(text.match(/已在其他设备删除/g) ?? []).toHaveLength(2); // 这一节的小标题，加「设备间同步」一行说明里常显的那一处
     expect(text).toContain('周报草稿');
     expect(text).toContain('由 书房的电脑 删除');
     expect(text).toContain('5 条消息，其中 2 条对方没见过');
@@ -419,26 +429,68 @@ describe('U5 / U7 设备页', () => {
     // 删除方已不在配对表里：退回指纹
     expect(text).toContain('由 11 22 33 44 55 66 删除');
     expect(text).toContain('8 条消息，无法确认对方是否全部见过，3 条本机标注');
-    expect(text.match(/恢复/g)!.length).toBeGreaterThanOrEqual(2);
-    expect(text.match(/彻底删除/g)!.length).toBeGreaterThanOrEqual(2);
-    expect(text).toContain('恢复会让它重新出现在所有已配对设备上；彻底删除后无法恢复。');
+    // 改锚（申报，阶段 2 新界面）：旧断言在页面文字里数「恢复」「彻底删除」各至少两处。新设计每行小字各写一遍
+    //「恢复会让它…；彻底删除后无法恢复」，「设备间同步」一行的说明里也有这两个词，按钮全没了也数得够（审查实测：
+    // 把放按钮的那个 v-else 改成永不成立，旧写法整文件全绿）。改成数按钮本身：每行恰好两个，按读屏名字逐行钉、字也钉。
+    // 意图不变：每行有「恢复」「彻底删除」两个按钮；没进确认态时不出现「确认删除」。
+    expect(retainedButtons(html)).toEqual([
+      ['恢复 周报草稿', '恢复'], ['彻底删除 周报草稿', '彻底删除'],
+      ['恢复 读书笔记', '恢复'], ['彻底删除 读书笔记', '彻底删除'],
+    ]);
+    // 这一节每行各一处、别处没有的两段字（下面用它们认「整节不出现」）
+    expect(text.match(/等你决定/g) ?? []).toHaveLength(2);
+    expect(text.match(/已不再同步。恢复会让它重新出现在所有已配对设备上；彻底删除后无法恢复。/g) ?? []).toHaveLength(2);
 
     chat.retainedSessions = [];
-    const none = visibleText(await renderSfc(DEVICES_FILE, {}));
-    expect(none).not.toContain('这些会话已在另一台设备上删除');
-    expect(none.match(/已在其他设备删除/g) ?? []).toHaveLength(1); // 只剩「同步」卡片说明里提到的那一处
+    const noneHtml = await renderSfc(DEVICES_FILE, {});
+    const none = visibleText(noneHtml);
+    // 改锚（申报，阶段 2 新界面）：旧断言钉这一节的说明「这些会话已在另一台设备上删除」不出现；新设计没有这段节说明
+    //（它的意思拆进了每行的状态词与小字），那句话有没有保留副本都不在页面上，断言成了恒真。
+    // 换成新一节里实际渲出来的东西：这一节本身（按读屏名字认）、每行的「等你决定」「已不再同步。」。上面有保留副本时它们都在。
+    // 意图不变：没有保留副本时整节不出现。
+    expect(retainedButtons(noneHtml)).toBeNull();
+    expect(none).not.toContain('等你决定');
+    expect(none).not.toContain('已不再同步。');
+    // 整节不出现时，页面上仍有一处告诉用户：留下的内容列在哪、由谁处理。旧页面这句在「同步」卡片的说明里；
+    // 阶段 2 新界面第一版把它丢了（判为回归，补回源码），现在在「设备间同步」一行的小字里，不论有没有保留副本都写着
+    expect(none).toContain('这台设备上如果有对方没见过的内容会留下，列在本页的「已在其他设备删除」里，由你决定恢复还是彻底删除。');
+    expect(none.match(/已在其他设备删除/g) ?? []).toHaveLength(1); // 只剩「设备间同步」一行说明里提到的那一处
   });
 
-  it('真渲染：两个配对入口旁各有一句配对后删除会补传的说明；「同步」卡片讲清暂停与解绑；被钉住的句子都在', async () => {
-    useChat();
+  // 改锚（申报，阶段 2 新界面）：旧页面「发起配对」「加入配对」各是一节，每节标题下各写一遍这句说明（所以数出两处）；
+  // 新设计两个入口收在「配对新设备」一组里，这句话在组标题下、两个入口之前只写一遍，其中「也会被删除」加粗
+  //（加粗与换行把一句话切成几段文字，visibleText 在每个标签边界记一个空白，所以去掉空白再比整句）。
+  // 意图不变：这句话一字不差地在页面上，并且排在「发起配对」「加入配对」两个入口之前，按下按钮之前就看得到。
+  it('真渲染：两个配对入口之前有一句配对后删除会补传的说明；「设备间同步」一行讲清暂停与解绑；被钉住的句子都在', async () => {
+    const chat = useChat();
     const text = visibleText(await renderSfc(DEVICES_FILE, {}));
-    expect(text.split(PAIRING_DELETE_NOTE)).toHaveLength(3);
+    const flat = text.replace(/\s/g, '');
+    expect(flat.split(PAIRING_DELETE_NOTE)).toHaveLength(2);
+    const note = flat.indexOf(PAIRING_DELETE_NOTE);
+    expect(flat).toContain('配对新设备');
+    expect(note).toBeGreaterThan(flat.indexOf('配对新设备'));
+    for (const entry of ['发起配对', '加入配对']) expect(flat.indexOf(entry), entry).toBeGreaterThan(note);
+    // 这句话前后紧挨着组标题与第一个入口：整句是页面文字的子串还不够，那只说明它在，不说明它后面没有多出来的字。
+    // 模板里「也会被删除；」这几个字是照常量另抄的（为了加粗），两头才取自常量；常量那一处的标点一改，脚本里的 split 切不开，
+    // 整句进了前半段，后面又跟一遍抄的那几个字（审查实测：分号改成句号，句尾多出「也会被删除；」，只比子串的写法全绿）。
+    expect(flat).toContain(`配对新设备${PAIRING_DELETE_NOTE}发起配对`);
     expect(text).toContain('以后再把它配回来');
     expect(text).toContain('暂停期间删除既不发出也不生效，恢复同步后补齐');
-    expect(text).toContain('删除也会同步');
+    // 旧「同步」卡片说明的首句是「在一台设备上删掉的会话，其它已配对设备也会删除，不会被旧副本带回来。」。阶段 2 新界面把细则拆到各处之后，
+    //「不会被旧副本带回来」这句承诺页面上哪儿都没有了（只剩模板注释里一句），判为回归，补回页头「删除也会同步」后面。
+    expect(text).toContain('删除也会同步（删掉的会话不会被旧副本带回来）');
     expect(text).toMatch(/设置、记忆文件[^。]*不同步/);
     expect(text).toContain('MINISD_HOST');
-    expect(text).toContain('进行中：会话在已配对设备之间自动同步。');
+    // 改锚（申报，阶段 2 新界面）：旧状态句连写成「进行中：会话在已配对设备之间自动同步。」；新设计拆成行名后面的状态词与下一行的说明句
+    //（两者分属两个标签，visibleText 在边界各记一个空白）。意图不变：没暂停时这一行照实写着「进行中」，同步的是会话。
+    expect(text).toContain('设备间同步 进行中 会话在已配对设备之间自动同步。');
+    // 「暂停的只是同步，不会中断正在执行的任务」那一整句在渲出来的页面上，开着、暂停着都在（用户曾以为点了能停下任务，所以按下开关之前就要看得到）。
+    // renderer-lost-entries 的 Y3 钉的是模板源码里有这几个词；看不看得见在这里钉。
+    const NOT_A_STOP = '暂停的只是同步，不会中断正在执行的任务；要停下当前回合，请用输入框旁的停止按钮。';
+    expect(text).toContain(`会话在已配对设备之间自动同步。${NOT_A_STOP} 暂停状态会保留到下次启动；`);
+    chat.syncPaused = true;
+    const paused = visibleText(await renderSfc(DEVICES_FILE, {}));
+    expect(paused).toContain(`设备间同步 已暂停 不再与其它设备收发会话。${NOT_A_STOP} 暂停状态会保留到下次启动；`);
   });
 
   it('彻底删除被拒、那一行又已经不在清单里（刚被别的设备恢复）：原因带着标题显示在这一节外面，确认态收起；行还在时原因留在行内', async () => {
@@ -478,16 +530,86 @@ describe('U5 / U7 设备页', () => {
     // 那句说明在保留副本一节的外面：清单空了整节不显示，它还得看得见
     expect(template).toMatch(/<p v-if="retainNotice"[^>]*>\{\{ retainNotice \}\}<\/p>/);
     expect(template.indexOf('v-if="retainNotice"')).toBeLessThan(template.indexOf('<section v-if="chat.retainedSessions.length"'));
-    expect(template.indexOf('v-if="retainNotice"')).toBeGreaterThan(template.indexOf('<h2>同步</h2>'));
+    // 改锚（申报，阶段 2 新界面）：旧页面这句说明夹在「同步」卡片与保留副本一节之间，这里拿 <h2>同步</h2> 当它前面的锚；
+    // 新设计没有「同步」卡片（同步那一行挪到了页尾），它前面是「已配对」一组。旧锚在新模板里找不到（indexOf 得 -1），
+    // 这条比较成了恒真，所以换锚并先确认锚在。意图不变：这句话在页面正文里、排在保留副本一节的前面，不在那一节里面。
+    const paired = template.indexOf('<h2 class="label">已配对</h2>');
+    expect(paired).toBeGreaterThan(-1);
+    expect(template.indexOf('v-if="retainNotice"')).toBeGreaterThan(paired);
+    // 光比先后拦不住它被挪进前面那一组里面：新版式「已配对」排到了保留副本一节的前面，把这句挪进已配对设备的那一行，
+    // 上面两条先后都还成立（审查实测全绿），可配对表一空它就不渲染了。所以再钉相邻：前面紧挨着一节的结束，后面紧挨着保留副本一节的开头，
+    // 它夹在两节之间，不在哪一节里面。渲出来到底看不看得见，由下一条真渲染钉。
+    expect(template).toMatch(/<\/section>\s*<p v-if="retainNotice"[^>]*>\{\{ retainNotice \}\}<\/p>\s*<section v-if="chat\.retainedSessions\.length"/);
+    expect(template.match(/v-if="retainNotice"/g)).toHaveLength(1);
+  });
+
+  it('真渲染：删除方已解绑（配对表为空）、彻底删除被拒后清单也空了：原因仍在页面上，直接挂在页面根下，不在哪一节、哪一行里', async () => {
+    type Render = (ctx: object, cache: unknown[]) => vue.VNode;
+    const all = (v: unknown): vue.VNode[] => (Array.isArray(v) ? v.flatMap(all) : vue.isVNode(v) ? [v, ...all(v.children)] : []);
+    // 注释节点（模板注释、v-if 不成立时的占位）的 children 也是字符串，不算页面上的字
+    const words = (v: unknown): string => (Array.isArray(v) ? v.map(words).join('')
+      : vue.isVNode(v) ? (v.type === vue.Comment ? '' : words(v.children)) : typeof v === 'string' ? v : '');
+
+    const chat = useChat();
+    chat.devices = [];
+    chat.retainedSessions = [kept({ id: 'R2', title: '读书笔记', deletedBy: '112233445566' })];
+    // setup 只跑一次（状态留在这一份里），渲染函数包一层交给 server-renderer 反复渲：在组件实例里跑（输入框的 v-model 要），
+    // 渲出来的字照 visibleText 看；同时把这一遍的 VNode 留下，好去按上面的按钮
+    const run = await runSetup<Render>(DEVICES_FILE, {}, scope, { inlineTemplate: true });
+    const cache: unknown[] = [];
+    let root!: vue.VNode;
+    const Page = { setup: () => () => (root = run.bindings({}, cache)) };
+    const draw = async (): Promise<string> => visibleText(await renderToString(vue.createSSRApp(Page)));
+    const press = async (pick: (n: vue.VNode) => boolean, what: string): Promise<string> => {
+      const btn = all(root).find(n => n.type === 'button' && pick(n));
+      expect(btn, `找不到按钮：${what}`).toBeDefined();
+      await (btn!.props!.onClick as () => unknown)();
+      await tick(); await tick();
+      return draw();
+    };
+    const status = (): vue.VNode[] => all(root).filter(n => n.type === 'p' && n.props?.role === 'status');
+
+    const refused = '这个会话已不是保留副本（它已被恢复，或并未被其他设备删除），没有删除任何内容';
+    expect(await draw()).toContain('等你决定');
+    expect(status()).toEqual([]);
+    purgeRetained = () => new Error(refused);
+    listRetained = () => [];
+    expect(await press(n => n.props?.['aria-label'] === '彻底删除 读书笔记', '彻底删除 读书笔记')).toContain('彻底删除？');
+    const text = await press(n => words(n) === '确认删除', '确认删除');
+    expect(callsOf('chat.sessions.purgeRetained')).toEqual([{ sessionId: 'R2', confirm: true }]);
+
+    // 两头都空了：没有已配对设备，保留副本一节整节不在
+    expect(text).toContain('还没有配对任何设备。');
+    expect(text).not.toContain('等你决定');
+    expect(all(root).some(n => n.type === 'section' && n.props?.['aria-label'] === '已在其他设备删除的会话')).toBe(false);
+    // 原因还看得见，只有一处，是页面根的直接子节点
+    expect(text.split(`「读书笔记」：${refused}`)).toHaveLength(2);
+    expect(status().map(words)).toEqual([`「读书笔记」：${refused}`]);
+    expect((root.children as unknown[]).includes(status()[0])).toBe(true);
   });
 
   it('源码守卫：一节的显示条件、两个按钮各接一个 store 动作、彻底删除有二次确认、挂载时拉保留副本', () => {
-    expect(template).toMatch(/<section v-if="chat\.retainedSessions\.length" class="f-sec">/);
+    // 改锚（申报，阶段 2 新界面）：旧一节是 <section class="f-sec">（设置页的小节原语）；新设计设备页的每一组是 .grp，并带读屏用的名字。
+    // 意图不变：这一节只在有保留副本时才渲染。
+    expect(template).toMatch(/<section v-if="chat\.retainedSessions\.length" class="grp" aria-label="已在其他设备删除的会话">/);
     expect(script).toMatch(/import \{ PAIRING_DELETE_NOTE, retainedSummary \} from '\.\.\/lib\/devices\/delete-scope'/);
-    expect(template.match(/\{\{ PAIRING_DELETE_NOTE \}\}/g)).toHaveLength(2);
-    expect(template.indexOf('{{ PAIRING_DELETE_NOTE }}')).toBeGreaterThan(template.indexOf('<h2>发起配对</h2>'));
-    expect(template.lastIndexOf('{{ PAIRING_DELETE_NOTE }}')).toBeGreaterThan(template.indexOf('<h2>加入配对</h2>'));
-    expect(template.indexOf('{{ PAIRING_DELETE_NOTE }}')).toBeLessThan(template.indexOf('<h2>加入配对</h2>'));
+    // 改锚（申报，阶段 2 新界面）：旧模板在 <h2>发起配对</h2>、<h2>加入配对</h2> 两节里各插一次 {{ PAIRING_DELETE_NOTE }}；
+    // 新设计两个入口收进「配对新设备」一组，这句话只写一遍，放在组标题之后、两个入口之前，并把「也会被删除」加粗：
+    // 脚本把常量在「也会被删除；」处拆成两半，模板里写成 {{ noteHead }}<strong>也会被删除</strong>；<br>{{ noteTail }}。
+    // 意图不变：说明的两头取自同一个常量，在「生成配对码」「加入」两个入口之前都看得到。
+    // 中间「也会被删除；」这几个字是模板里照常量另抄的一份，不取自常量：常量里得恰好有一处能照这几个字切开，下面钉住；
+    // 拼回来是不是原句、后面有没有多出来的字，由上面真渲染那条钉（整句前后紧挨着组标题与第一个入口）。
+    expect(script).toMatch(/const \[noteHead, noteTail\] = PAIRING_DELETE_NOTE\.split\('也会被删除；'\);/);
+    expect(PAIRING_DELETE_NOTE.split('也会被删除；')).toHaveLength(2);
+    const NOTE = '{{ noteHead }}<strong>也会被删除</strong>；<br>{{ noteTail }}';
+    expect(template.split(NOTE)).toHaveLength(2);
+    const note = template.indexOf(NOTE);
+    const group = template.indexOf('<h2 class="label">配对新设备</h2>');
+    expect(group).toBeGreaterThan(-1);
+    expect(note).toBeGreaterThan(group);
+    for (const entry of ['<h3 class="rname">发起配对</h3>', '@click="begin"', '<h3 class="rname">加入配对</h3>', '@submit.prevent="join"']) {
+      expect(template.indexOf(entry), entry).toBeGreaterThan(note);
+    }
     expect(script).toContain('chat.restoreSession(id)');
     expect(script).toContain('chat.purgeRetainedSession(id)');
     expect(template).toContain('@click="onRestore(r.id)"');

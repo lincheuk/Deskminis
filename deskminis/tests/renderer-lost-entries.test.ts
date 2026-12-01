@@ -10,12 +10,15 @@ import { describe, it, expect } from 'vitest';
 import { q11ComponentProbe } from './helpers/q11-probe-loader';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { sfcBlocks } from './sfc-blocks';
 
 const UI = join(__dirname, '../src/renderer/src/ui/');
 const read = (p: string): string => readFileSync(join(UI, p), 'utf8').replace(/\r\n/g, '\n');
 const rail = read('NavRail.vue');
 const composer = read('Composer.vue');
-const devices = read('StageDevices.vue');
+/** 设备页的模板与脚本，各自剥掉注释：这一页模板里的注释原样引着页面上的句子（「不会中断正在执行的任务」「停下当前回合用停止按钮」），
+ *  读原文的话，页面上那句删掉了也照样找得到（阶段 2 审查实测：删掉整句，提到这一页的 11 个测试文件全绿）。 */
+const devices = sfcBlocks(read('StageDevices.vue'), 'StageDevices.vue');
 const topbar = read('TopBar.vue');
 const assistants = read('StageAssistants.vue');
 const chatv = read('StageChat.vue');
@@ -81,16 +84,31 @@ describe('Y2 — 会话级禁用 MCP（Composer）', () => {
 });
 
 describe('Y3 — 同步暂停 / 恢复（StageDevices + TopBar）', () => {
-  it('设备页有开关，按当前态翻转，文案分暂停 / 恢复', () => {
-    expect(devices).toMatch(/@click="chat\.setSyncPaused\(!chat\.syncPaused\)"/);
-    expect(devices).toMatch(/\{\{ chat\.syncPaused \? '恢复同步' : '暂停同步' \}\}/);
-    expect(devices).toMatch(/onMounted\(\(\) => \{[^}]*chat\.refreshSyncPaused\(\)/);
+  // 改锚（申报，阶段 2 新界面）：旧入口是「同步」卡片里的一个按钮，按钮上的字随状态换（「暂停同步」/「恢复同步」）；
+  // 新设计照定稿换成「设备间同步」行右侧的开关（勾选框 role="switch"，开着 = 同步进行中），现在是哪一态写成行名后面的状态词（「进行中」/「已暂停」）。
+  // 意图不变：设备页上有这个入口，点一下按当前态翻转，现在是哪一态看得出来（读屏读得到开关的名字与开合）。
+  it('设备页有开关，按当前态翻转，状态词分进行中 / 已暂停', () => {
+    expect(devices.template).toMatch(/@click="chat\.setSyncPaused\(!chat\.syncPaused\)"/);
+    const sw = /<label class="f-switch"([^>]*)>\s*<input\s([^>]*?)\/>\s*<i><\/i>\s*<\/label>/.exec(devices.template);
+    expect(sw, '找不到同步开关').not.toBeNull();
+    const [, labelAttrs, inputAttrs] = sw!;
+    for (const attr of ['type="checkbox"', 'role="switch"', ':checked="!chat.syncPaused"', 'aria-label="设备间同步"', '@click="chat.setSyncPaused(!chat.syncPaused)"']) {
+      expect(inputAttrs, attr).toContain(attr);
+    }
+    // 开关的位置只跟 store 走：勾选框自己带 .prevent，点按不让它自己翻。
+    // 外层 label 不能拦点击：指针点到的是盖在勾选框上面的滑轨，要靠 label 把这一下转给勾选框；label 上一拦，开关就只剩键盘能用
+    //（新界面第一版把 .prevent 写在了 label 上，在构建出的界面里发真实鼠标事件点不动，按回归修了源码）。
+    expect(inputAttrs).toMatch(/@click\.prevent(?=\s)/);
+    expect(labelAttrs).not.toMatch(/@|v-on/);
+    expect(devices.template).toMatch(/<span class="rname">设备间同步<\/span><span class="rstate">\{\{ chat\.syncPaused \? '已暂停' : '进行中' \}\}<\/span>/);
+    expect(devices.script).toMatch(/onMounted\(\(\) => \{[^}]*chat\.refreshSyncPaused\(\)/);
   });
 
   it('那句「暂停的只是设备间同步，不会中断正在执行的任务」不能再丢', () => {
-    expect(devices).toContain('不会中断');
-    expect(devices).toContain('停止');
-    expect(devices).toContain('保留到下次启动');
+    // 在剥掉注释的模板上找（见文件头 devices 的说明）；整句渲出来看不看得见，由 renderer-delete-propagation 的设备页真渲染钉
+    expect(devices.template).toContain('不会中断');
+    expect(devices.template).toContain('停止');
+    expect(devices.template).toContain('保留到下次启动');
   });
 
   // 改锚（申报，阶段 2 新界面）：旧状态点靠颜色分四态（暂停 = 橙点 --c-warn，syncDot 返回 { c: 颜色, t }）；
