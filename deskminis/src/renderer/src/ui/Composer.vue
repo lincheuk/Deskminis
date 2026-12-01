@@ -1,9 +1,10 @@
 <script setup lang="ts">
-/** T 波：输入卡。两态同一组件——hero（欢迎页，24px 圆角、托盘+白卡双层）
- *  与 chat（会话页，20px 圆角、单层）。
- *
- *  形态取自 AionUi 实测（调研 §5）：**静止零阴影**，聚焦才上一层大扩散淡晕；
- *  卡与底的分离靠 1px 边 + 白底，不靠投影——常驻投影是「浮起」语言，静止态用它显廉价。
+/** T 波：输入区。两态同一组件——
+ *  chat（会话页）：一条色带、一行排开：输入框、模型、权限档、「…」、圆形按钮。它和上方的批准条叠在
+ *  StageChat 的同一块玻璃里，玻璃给模糊和落影，色带只铺自己的底色，没有外框、没有阴影。
+ *  hero（新会话页）：放在页面自己的玻璃卡里，根不铺底色；输入框至少三行高，控件排在底下靠右；
+ *  模型名是按钮，点开默认模型菜单（ModelBar）。
+ *  不常用的控件（添加图片、引用文件、MCP、思考档位、补充、排队）收进「…」，输入行只留常看的。
  *
  *  逻辑全部复用既有纯模块：rowsFor（自适应行数）、histStep（↑↓ 输入历史）、
  *  atToken/atMatch/applyAt/collectFiles（@ 文件引用）。本组件只管形与接线。 */
@@ -20,9 +21,12 @@ import type { ThinkingLevel } from '@shared/types';
 import { assistantToApply, applyStateOf, previewBinding } from '../lib/welcome/assistant';
 import UiIcon from './UiIcon.vue';
 import InputQueue from './InputQueue.vue';
+import ModelBar from './ModelBar.vue';
 import type {InputMode} from '@shared/inputs';
 
 const props = withDefaults(defineProps<{ variant?: 'hero' | 'chat' }>(), { variant: 'chat' });
+/** manage：默认模型菜单里的「添加模型」。去哪个页面由外面定，输入卡只往上传。 */
+const emit = defineEmits<{ (e: 'manage'): void }>();
 const chat = useChat();
 
 const text = ref('');
@@ -40,6 +44,17 @@ const sending = ref(false);
 const canSend = computed(() => (text.value.trim().length > 0 || atts.value.length > 0) && chat.connection !== 'reconnecting' && chat.connection !== 'lost' && !sending.value);
 const canSteer = computed(() => canSend.value && !atts.value.length && !!chat.runOf[chat.activeId]?.runId && !chat.runOf[chat.activeId]?.ended);
 const hasInbox = computed(() => (chat.inputsBySession[chat.activeId] ?? []).some(i => ['pending','starting','held'].includes(i.state)));
+/** 运行中框里有字（或有图）时多出发送键，按下即补充（同 Enter）；停止键仍在它右边，打着字也停得下来。 */
+const draftReady = computed(() => chat.inputsOn && (text.value.trim() !== '' || atts.value.length > 0));
+/** 运行中的发送键按下就是补充（带图片时是排队，见 send()）。补充要等这一轮报到（拿到 runId）、还没收尾才收得下：
+ *  这之前 send() 不收，键亮着却按不动比灰着更糟——置灰，原因写在 title 里。排队不受这个限制，仍在「…」里。 */
+const steerBlocked = computed(() => chat.running && canSend.value && !atts.value.length && !canSteer.value);
+/** 键上写的是按下去真会发生的事：运行中带图片的消息走排队（见 send()），占位字也是这么说的，不能还叫「补充指示」。 */
+const goLabel = computed(() => !chat.running ? '发送' : atts.value.length ? '排队' : '补充指示');
+/** 换行的按法只在这里交代：输入行放不下按键提示，输入框自己的 title 又会顶掉占位字成为读屏念的名字。 */
+const goTitle = computed(() => steerBlocked.value
+  ? '这一轮刚开始或正在收尾，暂时接不了补充指示；稍等，或在「…」里排队'
+  : goLabel.value + '（Enter；Shift+Enter 换行）');
 
 /** 欢迎页没有会话视图那条错误横幅：首条消息被同步拒绝（未配置模型、会话没建起来）只能在这张卡上说，
  *  不然就是「按了没反应」（drive-x1 noprov：文字清了、多出一个幽灵会话、零交代）。
@@ -55,6 +70,9 @@ const cardError = computed(() => (props.variant === 'hero' ? chat.lastError : ''
  *  （会话绑的助手、会话的绑定）谎就回来了，而 .vue 既不过 typecheck、守卫也只认得调用形态。 */
 const effectiveBinding = computed(() => previewBinding(applyStateOf(chat), chat.assistants));
 const modelView = computed(() => describeBinding(effectiveBinding.value, chat.providers, chat.modelGroups, chat.defaultProviderId));
+/** 新会话页的模型按钮只写模型名：跟随默认时 describeBinding 给的是「默认 · X」，这里去掉前缀。
+ *  「跟随默认」还是「已绑定」仍写在按钮的 title 里；会话页的胶囊照旧带前缀。 */
+const heroModelText = computed(() => (modelView.value.kind === 'default' ? modelView.value.label.replace(/^默认 · /, '') : modelView.value.label));
 /** 与模型胶囊使用同一绑定预览；模型组取首个仍存在的槽位，降级时由后台重新裁决。 */
 const thinkingProvider = computed(() => {
   const b = normalizeBinding(effectiveBinding.value);
@@ -135,7 +153,7 @@ onMounted(() => { if (typeof document !== 'undefined') document.addEventListener
 onBeforeUnmount(() => { if (typeof document !== 'undefined') document.removeEventListener('pointerdown', dismissFull); });
 
 const placeholder = computed(() => {
-  if (chat.running && chat.inputsOn) return atts.value.length ? '带图片的消息将排队，等当前运行结束后发送' : 'Enter 补充指示 · Ctrl+Enter 排队 · Shift+Enter 换行';
+  if (chat.running && chat.inputsOn) return atts.value.length ? '带图片的消息将排队，等当前运行结束后发送' : '补充指示…';
   const a = chat.assistants.find(x => x.id === chat.welcomeAssistantId);
   return a ? `让 ${a.name} 做点什么…` : '让 DeskMinis 做点什么…';
 });
@@ -281,6 +299,58 @@ async function toggleSessionMcp(name: string): Promise<void> {
   const next = cur.includes(name) ? cur.filter(n => n !== name) : [...cur, name];
   await chat.setSessionMcpDisabled(chat.activeId, next);
 }
+
+// ---- 「…」菜单、默认模型菜单与 MCP 面板：都是从输入行向上弹的浮层，点外面或按 Esc 收起 ----
+const moreOpen = ref(false);
+const moreBtn = ref<HTMLButtonElement | null>(null);
+const moreBox = ref<HTMLElement | null>(null);
+/** 默认模型菜单只在新会话页（hero）有：模型按钮点开，里面是 ModelBar。 */
+const modelOpen = ref(false);
+const modelBtn = ref<HTMLButtonElement | null>(null);
+const modelBox = ref<HTMLElement | null>(null);
+function dismissPops(event: Event): void {
+  const t = event.target as Element;
+  if (!modelBox.value?.contains(t)) modelOpen.value = false;
+  if (moreBox.value?.contains(t)) return;
+  moreOpen.value = false; mcpOpen.value = false;
+}
+/** 「…」菜单、MCP 面板、默认模型菜单、「完全访问」的确认都弹在输入行右上这一块，会互相盖住，同一时间只开一个。
+ *  「点外面收起」管不到键盘（从一个按钮 Tab 到另一个再按回车、在权限档下拉上按方向键，都没有 pointerdown），
+ *  也管不到「…」自己：MCP 面板开着时再点「…」，点的是 moreBox 里面。
+ *  面板没有自己的一条：它只能从「…」菜单里点开，那时另外两样已经让过位了。
+ *  「完全访问」的确认让位时按取消算，同点外面一样。 */
+watch(modelOpen, (open) => { if (open) { moreOpen.value = false; mcpOpen.value = false; if (fullConfirm.value) cancelFull(); } });
+watch(moreOpen, (open) => { if (open) { modelOpen.value = false; mcpOpen.value = false; if (fullConfirm.value) cancelFull(); } });
+watch(fullConfirm, (open) => { if (open) { modelOpen.value = false; moreOpen.value = false; mcpOpen.value = false; } });
+/** 面板是从菜单里点开的，点它的那个按钮随菜单一起藏了，焦点会掉到 body：接进面板第一个勾选框，Esc 才有地方按。 */
+watch(mcpOpen, (open) => { if (open) void nextTick(() => moreBox.value?.querySelector<HTMLInputElement>('.mcpanel input')?.focus()); });
+/** 点了菜单里的动作就收起；思考档位是下拉框，点它只是展开选项，菜单要留着。 */
+function onMoreClick(event: MouseEvent): void {
+  if (!(event.target as Element).closest('select')) moreOpen.value = false;
+}
+/** 收起时焦点回到「…」，并拦下这次 Esc：窄窗口里外层还有一层抽屉也认 Esc。
+ *  MCP 面板是从这个菜单里点开的，长在同一个 moreBox 里，也由这里收。 */
+function closeMore(event: KeyboardEvent): void {
+  if (!moreOpen.value && !mcpOpen.value) return;
+  event.stopPropagation();
+  moreOpen.value = false; mcpOpen.value = false;
+  moreBtn.value?.focus();
+}
+/** 点了菜单里的一行（设为默认、去添加模型）就收起，焦点回到模型按钮；点在「默认模型」那行说明上不算。 */
+function onModelClick(event: MouseEvent): void {
+  if (!(event.target as Element).closest('button')) return;
+  modelOpen.value = false;
+  modelBtn.value?.focus();
+}
+/** 同「…」：收起、焦点回到模型按钮、拦下这次 Esc。 */
+function closeModel(event: KeyboardEvent): void {
+  if (!modelOpen.value) return;
+  event.stopPropagation();
+  modelOpen.value = false;
+  modelBtn.value?.focus();
+}
+onMounted(() => { if (typeof window !== 'undefined') window.addEventListener('pointerdown', dismissPops); });
+onBeforeUnmount(() => { if (typeof window !== 'undefined') window.removeEventListener('pointerdown', dismissPops); });
 
 // ---- V6 附件：粘贴 / 拖拽 / ＋ 钮三条入口 ----
 const fileEl = ref<HTMLInputElement | null>(null);
@@ -437,40 +507,41 @@ defineExpose({
 <template>
   <div class="wrap" :class="props.variant">
     <InputQueue v-if="chat.inputsOn && chat.activeId" @restore="restoreInputDraft" />
-    <div class="card">
-      <!-- 菜单置于卡内顶部、向上弹：.ctools 裁浮层的老坑不再有（卡本身不设 overflow） -->
-      <div v-if="slashOpen" class="menu">
-        <button
-          v-for="(s, i) in slashItems" :key="s.id" type="button"
-          class="mitem" :class="{ on: i === menuIndex }"
-          @mousedown.prevent="pickSlash(s.name)" @mouseenter="menuIndex = i"
-        >
-          <UiIcon name="book" :size="15" />
-          <span class="mname">/{{ s.name }}</span>
-          <span class="mdesc">{{ s.description }}</span>
-        </button>
-      </div>
-      <div v-else-if="atOpen" class="menu">
-        <button
-          v-for="(p, i) in atItems" :key="p" type="button"
-          class="mitem" :class="{ on: i === menuIndex }"
-          @mousedown.prevent="pickAt(p)" @mouseenter="menuIndex = i"
-        >
-          <UiIcon name="file" :size="15" />
-          <span class="mpath">{{ p }}</span>
-        </button>
-        <div v-if="atTruncated" class="mtail">工作区文件过多，仅收录前 500 项</div>
-      </div>
+    <!-- 浮层都从输入区顶边向上弹：输入区与 StageChat 的 dockbox 都不设 overflow，浮层才出得去 -->
+    <div v-if="slashOpen" class="menu">
+      <button
+        v-for="(s, i) in slashItems" :key="s.id" type="button"
+        class="mitem" :class="{ on: i === menuIndex }"
+        @mousedown.prevent="pickSlash(s.name)" @mouseenter="menuIndex = i"
+      >
+        <UiIcon name="book" :size="15" />
+        <span class="mname">/{{ s.name }}</span>
+        <span class="mdesc">{{ s.description }}</span>
+      </button>
+    </div>
+    <div v-else-if="atOpen" class="menu">
+      <button
+        v-for="(p, i) in atItems" :key="p" type="button"
+        class="mitem" :class="{ on: i === menuIndex }"
+        @mousedown.prevent="pickAt(p)" @mouseenter="menuIndex = i"
+      >
+        <UiIcon name="file" :size="15" />
+        <span class="mpath">{{ p }}</span>
+      </button>
+      <div v-if="atTruncated" class="mtail">工作区文件过多，仅收录前 500 项</div>
+    </div>
 
-      <div v-if="atts.length" class="atts">
-        <span v-for="(a, i) in atts" :key="a.path" class="att">
-          <img :src="a.dataUrl" alt="" />
-          <button type="button" class="ax" title="去掉这张" @click="dropAtt(i)"><UiIcon name="x" :size="11" /></button>
-        </span>
-      </div>
-      <p v-if="attErr" class="cerr t-aux">{{ attErr }}</p>
-      <p v-if="cardError" class="cerr t-aux">{{ cardError }}</p>
+    <div v-if="atts.length" class="atts">
+      <span v-for="(a, i) in atts" :key="a.path" class="att">
+        <img :src="a.dataUrl" alt="" />
+        <button type="button" class="ax" title="去掉这张" @click="dropAtt(i)"><UiIcon name="x" :size="11" /></button>
+      </span>
+    </div>
+    <p v-if="attErr" class="cerr t-aux">{{ attErr }}</p>
+    <p v-if="cardError" class="cerr t-aux">{{ cardError }}</p>
+    <p v-if="permError" class="cerr t-aux" role="alert">{{ permError }}</p>
 
+    <div class="row">
       <textarea
         ref="field" v-model="text" class="field" :rows="rowsFor(text)" :placeholder="placeholder"
         @paste="onPaste" @drop="onDrop" @dragover.prevent
@@ -484,205 +555,273 @@ defineExpose({
       ></textarea>
 
       <div class="tools">
-        <button class="tb" type="button" title="添加图片（也可直接粘贴或拖进来）" @click="fileEl?.click()">
-          <UiIcon name="plus" :size="16" />
-        </button>
-        <input ref="fileEl" class="hidden" type="file" accept="image/*" multiple @change="onPick" />
-        <button class="tb" type="button" title="引用工作区文件：在输入框里打 @" @click="() => { text += (text && !text.endsWith(' ') ? ' @' : '@'); field?.focus(); syncAt(); }">
-          <UiIcon name="at" :size="16" />
-        </button>
-        <!-- Y2 MCP 胶囊：可点（模型胶囊只读，思考与权限胶囊可切换）——只在有会话且存在已启用 server 时出现 -->
-        <button
-          v-if="mcpPillVisible" class="mcpbtn" type="button" :class="{ on: mcpOpen, dis: mcpDisabledCount > 0 }"
-          :aria-expanded="mcpOpen" :title="mcpLabel + '；本会话可用的 MCP 服务器：点开可逐台禁用'" :aria-label="mcpLabel + '；本会话可用的 MCP 服务器：点开可逐台禁用'" @click="mcpOpen = !mcpOpen"
-        >
-          <UiIcon name="puzzle" :size="13" /><span class="pill-text">{{ mcpLabel }}</span><span v-if="mcpDisabledCount" class="mcp-count" aria-hidden="true">{{ mcpDisabledCount }}</span>
-        </button>
-        <span class="grow"></span>
-        <!-- 原图底行右侧是 模型 + 权限 两枚胶囊，再接圆形发送键 -->
-        <span class="cap" role="img" :class="{ bad: modelView.missing }" :title="modelView.label + '；' + modelView.title" :aria-label="modelView.label + '；' + modelView.title"><UiIcon :name="modelView.kind === 'group' ? 'link' : 'robot'" :size="13" /><span class="pill-text">{{ modelView.label }}</span></span>
-        <select class="cap thinking-select" :value="chat.thinkingLevel" :disabled="thinkingDisabled" :title="thinkingReason + (thinkingFallback ? '；' + thinkingFallback : '')" aria-label="思考档位" @change="changeThinking">
-          <option v-for="level in THINKING_LEVELS" :key="level.value" :value="level.value" :disabled="!!thinkingOptionReason(level.value)" :title="thinkingOptionReason(level.value)">{{ thinkingDisabled ? '思考：' + thinkingShort : '思考：' + level.label }}</option>
-        </select>
-        <span v-if="thinkingFallback" class="thinking-note t-aux" :title="thinkingReason">{{ thinkingFallback }}</span>
+        <!-- 模型与权限档常驻：用户随时看得见「谁在跑、能做多狠」。完整交代在 title 里。
+             新会话页上模型名是按钮，点开默认模型菜单；会话页上只读 -->
+        <span v-if="props.variant === 'hero'" ref="modelBox" class="model-pick" @keydown.esc="closeModel">
+          <button ref="modelBtn" class="cap model pick" type="button" :class="{ bad: modelView.missing }" aria-haspopup="true" :aria-expanded="modelOpen" :title="heroModelText + '；' + modelView.title" :aria-label="heroModelText + '；' + modelView.title" @click="modelOpen = !modelOpen"><span>{{ heroModelText }}</span></button>
+          <div v-if="modelOpen" class="model-menu" @click="onModelClick">
+            <!-- 按钮上写的是绑定的那个模型，菜单改的却是默认模型：不说明的话，用户会以为换了默认就换了这次用的。
+                 绑定可能是选中的助手带来的，也可能是这个空会话自己的（左栏会话菜单里绑的、接力时抄来的），两样都提：
+                 只说「选中的助手」的话，一个助手都没选时这句就是假的 -->
+            <p v-if="modelView.kind !== 'default'" class="mnote">这个会话或选中的助手绑定了自己的模型；下面改的是默认模型，对它不起作用。</p>
+            <ModelBar @manage="emit('manage')" />
+          </div>
+        </span>
+        <span v-else class="cap model" role="img" :class="{ bad: modelView.missing }" :title="modelView.label + '；' + modelView.title" :aria-label="modelView.label + '；' + modelView.title"><UiIcon class="cap-ic" :name="modelView.missing ? 'alert' : modelView.kind === 'group' ? 'link' : 'robot'" :size="16" /><span class="pill-text">{{ modelView.label }}</span></span>
+        <!-- 看得见的是一段文字（窄时是盾牌图标），下拉框透明地盖在上面：下拉框自己的宽度按最长的选项算，
+             直接露出来会在「每次确认」后面空出一截 -->
         <span ref="permControl" class="perm-control">
-          <UiIcon class="perm-icon" name="shield" :size="13" />
-          <select class="cap perm-select" :value="permChoice" :disabled="permBusy" :title="`权限档：${permLabel}`" aria-label="权限档" @change="changePerm" @keydown.esc="cancelFull">
+          <UiIcon class="perm-icon" name="shield" :size="16" />
+          <select class="perm-select" :value="permChoice" :disabled="permBusy" :title="`权限档：${permLabel}`" aria-label="权限档" @change="changePerm" @keydown.esc="cancelFull">
             <option v-for="(label, tier) in PERM_TEXT" :key="tier" :value="tier">{{ label }}</option>
           </select>
+          <span class="perm-label" aria-hidden="true">{{ permLabel }}</span>
         </span>
-        <button v-if="!chat.running" class="go" type="button" :disabled="!canSend" title="发送" @click="send()">
-          <UiIcon name="send" :size="17" />
+
+        <span ref="moreBox" class="more" @keydown.esc="closeMore">
+          <button ref="moreBtn" class="tb" type="button" :aria-expanded="moreOpen" aria-label="更多：添加图片、引用文件、思考档位等" title="更多" @click="moreOpen = !moreOpen">
+            <UiIcon name="dots" :size="16" />
+          </button>
+          <!-- 收起只是藏起来：里面的下拉框与按钮不随开合重建 -->
+          <div v-show="moreOpen" class="more-menu" @click="onMoreClick">
+            <button class="tb" type="button" title="添加图片（也可直接粘贴或拖进来）" @click="fileEl?.click()">
+              <UiIcon name="plus" :size="16" /><span>添加图片</span>
+            </button>
+            <button class="tb" type="button" title="引用工作区文件：在输入框里打 @" @click="() => { text += (text && !text.endsWith(' ') ? ' @' : '@'); field?.focus(); syncAt(); }">
+              <UiIcon name="at" :size="16" /><span>引用文件</span>
+            </button>
+            <!-- Y2 MCP：只在有会话且存在已启用 server 时出现，点开逐台禁用 -->
+            <button
+              v-if="mcpPillVisible" class="mcpbtn" type="button"
+              :aria-expanded="mcpOpen" :title="mcpLabel + '；本会话可用的 MCP 服务器：点开可逐台禁用'" :aria-label="mcpLabel + '；本会话可用的 MCP 服务器：点开可逐台禁用'" @click="mcpOpen = !mcpOpen"
+            >
+              <UiIcon name="puzzle" :size="16" /><span>{{ mcpLabel }}</span>
+            </button>
+            <span class="think">
+              <UiIcon name="sliders" :size="16" />
+              <select class="thinking-select" :value="chat.thinkingLevel" :disabled="thinkingDisabled" :title="thinkingReason + (thinkingFallback ? '；' + thinkingFallback : '')" aria-label="思考档位" @change="changeThinking">
+                <option v-for="level in THINKING_LEVELS" :key="level.value" :value="level.value" :disabled="!!thinkingOptionReason(level.value)" :title="thinkingOptionReason(level.value)">{{ thinkingDisabled ? '思考：' + thinkingShort : '思考：' + level.label }}</option>
+              </select>
+              <span v-if="thinkingFallback" class="thinking-note t-aux" :title="thinkingReason">{{ thinkingFallback }}</span>
+            </span>
+            <button v-if="chat.running && chat.inputsOn" class="tb" type="button" :disabled="!canSteer" title="补充指示：等下一次安全边界进入本轮" @click="send('steer')">
+              <UiIcon name="send" :size="16" /><span>补充指示</span>
+            </button>
+            <button v-if="chat.inputsOn" class="tb" type="button" :disabled="!canSend" title="排队：当前运行结束后启动新一轮（Ctrl+Enter）" @click="send('queue')">
+              <UiIcon name="clock" :size="16" /><span>排队</span>
+            </button>
+          </div>
+          <!-- Y2 MCP 面板：逐台勾「本会话禁用」。放在 moreBox 里：在里面按 Esc、点里面都按「…」这一组算。
+               tabindex：点到底下那句说明时焦点留在面板上，不掉到 body——掉出去 Esc 就按不到这一组了 -->
+          <div v-if="mcpOpen" class="mcpanel" tabindex="-1">
+            <label v-for="s in enabledMcpServers" :key="s.name" class="mrow">
+              <input type="checkbox" :checked="sessionMcpDisabled.includes(s.name)" @change="toggleSessionMcp(s.name)" />
+              <span class="mname">{{ s.name }}</span>
+              <span class="mstat">{{ mcpStatusText(s.name) }}</span>
+              <span>本会话禁用</span>
+            </label>
+            <p class="mnote">勾上的这台在本会话不再提供工具，下一回合生效；全局启停在 设置 → MCP。</p>
+          </div>
+        </span>
+        <input ref="fileEl" class="hidden" type="file" accept="image/*" multiple @change="onPick" />
+
+        <button v-if="!chat.running || draftReady" class="go" type="button" :disabled="!canSend || steerBlocked" :title="goTitle" :aria-label="goLabel" @click="send()">
+          <UiIcon name="send" :size="16" />
         </button>
-        <button v-if="chat.running && chat.inputsOn" class="tb input-action" type="button" :disabled="!canSteer" title="补充指示：等下一次安全边界进入本轮" @click="send('steer')">补充</button>
-        <button v-if="chat.inputsOn" class="tb input-action" type="button" :disabled="!canSend" title="排队：当前运行结束后启动新一轮（Ctrl+Enter）" @click="send('queue')">排队</button>
-        <button v-if="chat.running" class="go stop" type="button" title="停止" @click="chat.cancel()">
+        <button v-if="chat.running" class="go stop" type="button" title="停止" aria-label="停止" @click="chat.cancel()">
           <UiIcon name="stop" :size="16" />
         </button>
-      </div>
 
-      <div v-if="fullConfirm" ref="permConfirm" class="perm-confirm" @keydown.esc="cancelFull">
-        <p class="t-aux">完全访问下 agent 会直接改文件、跑命令，不再逐条问你。</p>
-        <button type="button" class="f-btn danger" @click="applyPerm('full')">开启完全访问</button>
-        <button type="button" class="f-btn" @click="cancelFull">取消</button>
-      </div>
-      <p v-if="permError" class="cerr t-aux" role="alert">{{ permError }}</p>
-      <!-- Y2 行内面板（不浮层）：逐台勾「本会话禁用」 -->
-      <div v-if="mcpOpen" class="mcpanel">
-        <label v-for="s in enabledMcpServers" :key="s.name" class="mrow">
-          <input type="checkbox" :checked="sessionMcpDisabled.includes(s.name)" @change="toggleSessionMcp(s.name)" />
-          <span class="mname">{{ s.name }}</span>
-          <span class="mstat t-aux">{{ mcpStatusText(s.name) }}</span>
-          <span class="t-aux">本会话禁用</span>
-        </label>
-        <p class="mnote t-aux">勾上的这台在本会话不再提供工具，下一回合生效；全局启停在 设置 → MCP。</p>
+        <div v-if="fullConfirm" ref="permConfirm" class="perm-confirm" @keydown.esc="cancelFull">
+          <p>完全访问下 agent 会直接改文件、跑命令，不再逐条问你。</p>
+          <button type="button" class="f-btn danger" @click="applyPerm('full')">开启完全访问</button>
+          <button type="button" class="f-btn" @click="cancelFull">取消</button>
+        </div>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
-/* hero 态：灰托盘裹白卡（AionUi 首页双层结构）——托盘让输入卡从大片留白里"坐实" */
-.wrap.hero {
-  width: 100%; padding: var(--sp-2);
-  border-radius: var(--r-hero); background: var(--c-bg-2);
-}
-.wrap.chat { width: 100%; }
+/* 根是浮层的定位框，也是按自身宽度收拢控件的容器 */
+.wrap { position: relative; container-type: inline-size; display: flex; flex-direction: column; width: 100%; }
+/* chat：一条色带，顶上一条发丝线和上面的批准条（或对话面板）分开 */
+.wrap.chat { background: var(--c-dock); box-shadow: inset 0 1px 0 var(--c-line); }
+/* 输入框掐掉了全局焦点环（文字框聚焦就画环太吵）：焦点在输入区里时顶线加深一档 */
+.wrap.chat:focus-within { box-shadow: inset 0 1px 0 var(--c-line-2); }
+/* hero：底色、圆角、落影都归页面那块玻璃卡；这里只管卡里的留白 */
+.wrap.hero { padding: 18px var(--sp-3) var(--sp-3) var(--sp-6); gap: var(--sp-2); }
+.wrap.hero > .input-inbox { padding: 0; }
 
-.card {
-  position: relative;
-  container-type: inline-size;
-  display: flex; flex-direction: column; gap: var(--sp-3);
-  padding: var(--sp-5);
-  background: var(--c-bg);
-  border: 1px solid var(--c-line);
-  border-radius: var(--r-input);
-  /* 静止零阴影——聚焦才出晕（见下） */
-  box-shadow: none;
-  transition: border-color .18s ease, box-shadow .18s ease;
-}
-.wrap.hero .card { border-radius: var(--r-hero); }
-.card:focus-within { border-color: var(--c-brand-line); box-shadow: var(--sh-focus); }
+.row { display: flex; align-items: flex-end; gap: 6px; padding: 0 var(--sp-3) 0 var(--pad-pane); }
+.hero .row { flex-direction: column; align-items: stretch; gap: var(--sp-2); padding: 0; }
 
+/* 单行时与右侧控件同高居中；多行时控件留在最后一行旁边。宽度先尽着右侧控件，模型名尽量不被截断 */
 .field {
-  width: 100%; resize: none; border: none; outline: none; background: none;
-  padding: 0; color: var(--c-ink); font-family: inherit;
+  flex: 1 1 0; min-width: 96px; resize: none; outline: none; background: none;
+  padding: calc((var(--h-round) + var(--sp-4) - var(--t-body-lh)) / 2) 0;
+  color: var(--c-ink); font-family: inherit;
   font-size: var(--t-body-size); line-height: var(--t-body-lh);
   max-height: 200px; overflow-y: auto;
 }
-.field::placeholder { color: var(--c-ink-3); }
+/* 占位字不折行：窄的时候输入框只有一百多宽，折下去的半行会从底边露出一截 */
+.field::placeholder { color: var(--c-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 新会话页的输入框照定稿：字和对话正文一样大（16），行高 26，空着时留三行 */
+.hero .field {
+  flex: 0 0 auto; padding: 0 var(--sp-3) 0 0; min-height: 78px; max-height: 240px;
+  font-size: var(--t-chat-size); line-height: 26px;
+}
 
-.input-action { width: auto !important; padding: 0 8px !important; white-space: nowrap; }
-.tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); }
-.grow { flex: 1; }
-.tools > .tb, .tools > .go { flex: 0 0 auto; white-space: nowrap; }
-.thinking-note { flex: 0 0 auto; white-space: nowrap; }
-.mcp-count { display: none; }
-.tb {
-  width: var(--h-ctl); height: var(--h-ctl); border-radius: var(--r-s);
-  display: inline-flex; align-items: center; justify-content: center;
-  background: none; color: var(--c-ink-3); cursor: pointer; padding: 0;
+.tools {
+  position: relative; flex: 0 1 auto; min-width: 0;
+  display: flex; align-items: center; gap: 6px;
+  min-height: calc(var(--h-round) + var(--sp-4));
 }
-.tb:hover { background: var(--c-bg-2); color: var(--c-ink); }
-/* 状态胶囊：只读展示，不是按钮——原图里它们也只是「看得见」，切换走各自的菜单 */
-.cap {
-  display: inline-flex; align-items: center; gap: var(--sp-2); flex: 0 0 auto;
-  height: var(--h-mini); padding: 0 var(--sp-4); border-radius: var(--r-pill);
-  background: var(--c-bg-2); color: var(--c-ink-2);
-  font-size: var(--t-aux-size); max-width: 190px;
+.hero .tools { justify-content: flex-end; min-height: var(--h-round); }
+
+/* 模型与权限档：安静的文字，模型名用等宽 */
+.cap, .perm-label {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 1 auto; min-width: 0; max-width: 220px;
+  height: var(--h-ctl); padding: 0 var(--sp-2); border-radius: var(--r-s);
+  color: var(--c-ink-2); font-size: var(--t-aux-size); white-space: nowrap;
 }
-.cap :deep(svg) { color: var(--c-ink-3); flex: 0 0 auto; }
 .cap > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Z5：绑定对象已删——发送会报错，胶囊必须变色，不能照常显示 */
-.perm-control { display: inline-flex; position: relative; }
-.perm-icon { display: none; }
-.perm-select { border: 0; font-family: inherit; cursor: pointer; }
-.perm-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding-top: var(--sp-3); border-top: 1px solid var(--c-line); }
-.perm-confirm p { flex-basis: 100%; margin: 0; color: var(--c-warn); }
-.thinking-select { border: 0; font-family: inherit; cursor: pointer; min-width: 78px; }
-.thinking-select:disabled { opacity: 0.55; cursor: default; }
-.cap.bad { background: var(--c-warn-soft); color: var(--c-warn); }
-.cap.bad :deep(svg) { color: var(--c-warn); }
-/* Y2 MCP 胶囊：形似 .cap，但它是入口 */
-.mcpbtn {
-  display: inline-flex; align-items: center; gap: var(--sp-2); flex: 0 0 auto;
-  height: var(--h-mini); padding: 0 var(--sp-4); border-radius: var(--r-pill);
-  background: var(--c-bg-2); color: var(--c-ink-2); cursor: pointer;
-  font-size: var(--t-aux-size); font-family: inherit;
+.model { font-family: var(--f-mono); }
+.cap-ic, .perm-icon { display: none; }
+/* 新会话页：模型名是按钮，默认模型菜单挂在这一格上。这一格和工具行等高，菜单才和「…」菜单弹在同一条线上 */
+.model-pick { position: relative; display: inline-flex; align-self: stretch; align-items: center; flex: 0 1 auto; min-width: 0; }
+.pick:hover, .pick[aria-expanded="true"] { background: var(--c-bg-1); color: var(--c-ink); }
+/* Z5：绑定对象已删——发送会报错，模型名必须变色，不能照常显示。写在按钮的悬停态之后：悬停时也不变回墨色。
+   会话页窄到只剩图标时光变色认不出来，图标本身换成警示形（模板里 modelView.missing 那一支） */
+.cap.bad { color: var(--c-warn); font-weight: var(--w-md); }
+.perm-control { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.perm-select {
+  position: absolute; inset: 0; width: 100%; border-radius: var(--r-s);
+  appearance: none; -webkit-appearance: none; background: none; color: transparent; cursor: pointer;
 }
-.mcpbtn:hover, .mcpbtn.on { background: var(--c-bg-3); color: var(--c-ink); }
-.mcpbtn.dis { color: var(--c-warn); }
-.mcpbtn :deep(svg) { color: var(--c-ink-3); flex: 0 0 auto; }
-.mcpbtn > span { white-space: nowrap; }
-.mcpanel {
-  display: flex; flex-direction: column; gap: var(--sp-1);
-  padding: var(--sp-3) var(--sp-2) 0; border-top: 1px solid var(--c-line);
-}
-.mrow {
-  display: flex; align-items: center; gap: var(--sp-3);
-  height: var(--h-ctl); padding: 0 var(--sp-2); border-radius: var(--r-s); cursor: pointer;
-  font-size: var(--t-item-size); color: var(--c-ink-2);
-}
-.mrow:hover { background: var(--c-bg-2); }
-.mname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-ink); }
-.mstat { color: var(--c-ink-3); }
-.mnote { margin: var(--sp-1) 0 0; padding: 0 var(--sp-2); color: var(--c-ink-3); }
-.go {
-  width: var(--h-round); height: var(--h-round); border-radius: 50%;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: var(--c-brand); color: var(--c-brand-ink); cursor: pointer; padding: 0;
-}
-.go:disabled { background: var(--c-bg-3); color: var(--c-ink-4); cursor: default; }
-.go.stop { background: var(--c-err); color: var(--c-err-ink); }
+.perm-select option { color: var(--c-ink); }
+.perm-select:disabled { cursor: default; }
+.perm-select:hover ~ .perm-label { background: var(--c-bg-1); color: var(--c-ink); }
+.perm-select:disabled ~ .perm-label { opacity: .45; background: none; }
 
-/* 菜单：卡内向上弹，宽度随卡 */
-.menu {
-  position: absolute; left: 0; right: 0; bottom: calc(100% + var(--sp-2)); z-index: 20;
-  display: flex; flex-direction: column; gap: 1px; padding: var(--sp-2);
-  max-height: 280px; overflow-y: auto;
-  background: var(--c-bg); border: 1px solid var(--c-line);
-  border-radius: var(--r-m); box-shadow: var(--sh-pop);
+/* 「…」与圆形按钮 */
+.more { display: inline-flex; flex: 0 0 auto; }
+.tb {
+  width: var(--h-ctl); height: var(--h-ctl); flex: 0 0 auto; padding: 0; border-radius: var(--r-s);
+  display: inline-flex; align-items: center; justify-content: center; color: var(--c-ink-2);
 }
+.tb:hover, .tb[aria-expanded="true"] { background: var(--c-bg-1); color: var(--c-ink); }
+.go {
+  width: var(--h-round); height: var(--h-round); flex: 0 0 auto; padding: 0; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--c-brand); color: var(--c-brand-ink);
+}
+.go:hover { filter: brightness(1.12); }
+.go:disabled { opacity: .45; cursor: default; filter: none; }
+.go.stop { background: var(--c-bg-2); color: var(--c-ink); }
+.go.stop:hover { background: var(--c-bg-3); filter: none; }
+
+/* ---- 浮层：一种样子，从输入行向上弹 ---- */
+.menu, .more-menu, .model-menu, .perm-confirm, .mcpanel {
+  position: absolute; bottom: calc(100% + var(--sp-2)); z-index: 20;
+  padding: var(--sp-1); border-radius: var(--r-m);
+  background: var(--c-bg); box-shadow: var(--sh-pop);
+}
+/* 斜杠与 @ 菜单和正文左缘对齐 */
+.menu {
+  left: calc(var(--pad-pane) - var(--sp-3)); width: min(560px, 100% - var(--pad-pane));
+  display: flex; flex-direction: column; gap: 1px; max-height: 280px; overflow-y: auto;
+}
+.hero .menu { left: var(--sp-3); width: min(560px, 100% - var(--sp-3) * 2); }
+/* 挂在控件那一侧，右缘对齐圆形按钮 */
+.more-menu, .perm-confirm, .mcpanel { right: 0; width: max-content; max-width: min(400px, 100cqw - var(--sp-3) * 2); }
+/* 默认模型菜单：右缘对齐模型按钮，向左展开；行的样子归 ModelBar。按钮右边还排着权限档、「…」和发送键
+   （触屏上最宽约 182px），宽度让出这一截，左缘才不会伸到卡片外面。模型配得多了在菜单里滚 */
+.model-menu {
+  right: 0; width: max-content; min-width: 200px; max-width: min(400px, 100cqw - 190px);
+  max-height: 280px; overflow-y: auto;
+}
+/* 说明不参与撑宽菜单：宽度跟着下面的模型名走，放不下就折行 */
+.model-menu .mnote { width: 0; min-width: 100%; }
+
 .mitem {
   display: flex; align-items: center; gap: var(--sp-3);
-  padding: var(--sp-2) var(--sp-4); border-radius: var(--r-s);
-  background: none; color: var(--c-ink); cursor: pointer; text-align: left;
-  font-size: var(--t-item-size); font-family: inherit;
+  padding: var(--sp-2) var(--sp-3); border-radius: var(--r-s);
+  color: var(--c-ink); text-align: left; font-size: var(--t-item-size);
 }
 .mitem.on { background: var(--c-bg-2); }
 .mitem :deep(svg) { color: var(--c-ink-3); flex: 0 0 auto; }
 .mname { font-weight: var(--w-md); flex: 0 0 auto; }
-.mdesc { color: var(--c-ink-3); font-size: var(--t-aux-size); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mpath { font-family: var(--f-mono); font-size: var(--t-aux-size); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.mtail { padding: var(--sp-1) var(--sp-4); font-size: var(--t-aux-size); color: var(--c-ink-3); }
+.mdesc { min-width: 0; color: var(--c-ink-3); font-size: var(--t-aux-size); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mpath { min-width: 0; font-family: var(--f-mono); font-size: var(--t-aux-size); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mtail { padding: var(--sp-1) var(--sp-3); font-size: var(--t-aux-size); color: var(--c-ink-3); }
 
-/* 按卡的内容宽度收缩；宽态保留原有文字、间距与内边距。 */
-@container (max-width: 560px) {
-  .cap > .pill-text, .mcpbtn > .pill-text {
-    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
-    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
-  }
-  .perm-select { width: 32px; min-width: 32px; padding: 0; color: transparent; appearance: none; }
-  .perm-icon { display: block; position: absolute; left: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--c-ink-3); }
-  .perm-select option { color: var(--c-ink); }
-  .thinking-note { display: none; }
-  .mcp-count { display: inline; }
+.more-menu { display: flex; flex-direction: column; min-width: 200px; }
+.more-menu .tb, .more-menu .mcpbtn {
+  display: flex; align-items: center; gap: 10px; justify-content: flex-start;
+  width: 100%; height: var(--h-row); padding: 0 var(--sp-3); border-radius: var(--r-s);
+  color: var(--c-ink); font-size: var(--t-body-size); text-align: left; white-space: nowrap;
 }
-@container (max-width: 300px) {
-  .tools { gap: var(--sp-1); }
-  .cap, .mcpbtn { padding-left: var(--sp-2); padding-right: var(--sp-2); }
+.more-menu .tb:hover, .more-menu .mcpbtn:hover { background: var(--c-bg-2); }
+.more-menu .tb:disabled { opacity: .45; cursor: default; background: none; }
+.more-menu :deep(svg) { flex: 0 0 auto; color: var(--c-ink-2); }
+/* 思考档位：整行就是下拉框，图标垫在它下面 */
+.think { position: relative; display: flex; align-items: center; height: var(--h-row); }
+.think > :deep(svg) { position: absolute; left: var(--sp-3); top: 50%; transform: translateY(-50%); pointer-events: none; }
+.thinking-select {
+  flex: 1; align-self: stretch; min-width: 0; padding: 0 var(--sp-3) 0 38px; border-radius: var(--r-s);
+  appearance: none; -webkit-appearance: none; background: none; cursor: pointer;
+  font-family: inherit; font-size: var(--t-body-size); color: var(--c-ink);
 }
+.thinking-select:hover { background: var(--c-bg-2); }
+.thinking-select:disabled { opacity: .45; cursor: default; background: none; }
+.thinking-note { flex: 0 0 auto; padding-right: var(--sp-3); white-space: nowrap; color: var(--c-ink-2); }
 
-/* ---- V6 附件缩略条 ---- */
-.atts { display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: 0 var(--sp-2) var(--sp-3); }
+.perm-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2); padding: var(--sp-3); }
+.perm-confirm p { flex-basis: 100%; font-size: var(--t-item-size); line-height: var(--t-item-lh); color: var(--c-ink); }
+
+.mcpanel { display: flex; flex-direction: column; gap: 1px; }
+.mrow {
+  display: flex; align-items: center; gap: var(--sp-3);
+  height: var(--h-row); padding: 0 var(--sp-3); border-radius: var(--r-s); cursor: pointer;
+  font-size: var(--t-item-size); color: var(--c-ink-2);
+}
+.mrow:hover { background: var(--c-bg-2); }
+.mrow .mname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-ink); }
+.mstat { color: var(--c-ink-3); font-size: var(--t-aux-size); }
+.mnote { padding: var(--sp-1) var(--sp-3) var(--sp-2); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-2); }
+
+/* ---- V6 附件缩略条与卡内错误行 ---- */
+.atts { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
 .att { position: relative; width: 56px; height: 56px; flex: 0 0 auto; }
 .att img { width: 100%; height: 100%; object-fit: cover; border-radius: var(--r-s); display: block; }
 .ax {
   position: absolute; top: -5px; right: -5px; width: 18px; height: 18px; border-radius: 50%;
-  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; padding: 0;
   background: var(--c-ink); color: var(--c-bg);
 }
-/* 卡内错误行：附件失败 / 首条消息被拒（hero 态）共用 */
-.cerr { margin: 0 0 var(--sp-3); padding: 0 var(--sp-2); color: var(--c-err); }
+/* 附件失败 / 首条消息被拒（hero 态）/ 权限档没切成 共用 */
+.cerr { color: var(--c-err); }
+.chat .atts, .chat .cerr { padding: var(--sp-3) var(--sp-3) 0 var(--pad-pane); }
 .hidden { display: none; }
+
+/* 窄（360 宽的窗口、分栏里的对话列）：会话页的输入框和控件挤在同一行，模型与权限档各收成一枚图标，
+   当前值写在 title 与读屏文字里。新会话页的控件自己占一行，写得下字就不收：模型名是默认模型菜单
+   唯一的入口，没配模型时「未配置模型」这几个字也只在这里；名字太长就省略 */
+@container (max-width: 460px) {
+  .chat .cap > .pill-text {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  .chat .cap-ic { display: block; flex: 0 0 auto; }
+  .chat .model { flex: 0 0 auto; width: var(--h-ctl); padding: 0; }
+  .chat .perm-control { width: var(--h-ctl); height: var(--h-ctl); }
+  .chat .perm-label { display: none; }
+  .chat .perm-icon { display: block; color: var(--c-ink-2); }
+  .chat .perm-select:hover { background: var(--c-bg-1); }
+  /* 新会话页窄到这一档，模型按钮左边留给菜单的不到 270，稍长的模型名就要截断：
+     菜单改挂在整行控件上，和「…」菜单同位、同样的宽度上限 */
+  .model-pick { position: static; }
+  .model-menu { max-width: calc(100cqw - var(--sp-3) * 2); }
+}
 </style>

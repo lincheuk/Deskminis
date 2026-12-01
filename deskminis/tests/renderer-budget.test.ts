@@ -396,7 +396,11 @@ describe('TaskPanel：真跑 setup', () => {
     const known = new Set([...table.matchAll(/^\s*([A-Za-z]\w*): '/gm)].map(m => m[1]));
     expect(known.has('dots')).toBe(true);
     expect(known.has('clock')).toBe(true);
-    expect(known.has('info')).toBe(false);
+    // 改锚（申报，阶段 2 新界面）：这里原先拿 'info' 当阴性对照（当时表里没有这个名字）；新界面给设置页「关于」小节
+    // 加了 info 图标，它进了表。意图不变：证明这份集合对表里没有的名字会说「没有」，下面逐个核对才有分量——
+    // 对照换成不会被哪次设计加进表里的名字，外加表外面的标识符（props 的字段名）不被误收。
+    expect(known.has('noSuchIcon')).toBe(false);
+    expect(known.has('size')).toBe(false);
     // 回退表达式还在：名字不在表里就是 dots
     expect(icons).toContain('P[props.name] ?? P.dots');
     const used = [...template.matchAll(/<UiIcon\b[^>]*?\sname="([^"]+)"/g)].map(m => m[1]);

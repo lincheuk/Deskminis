@@ -10,10 +10,13 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { renderSfc, visibleText } from './sfc-setup';
 
 const R = (p: string): string => readFileSync(resolve(__dirname, p), 'utf8').replace(/\r\n/g, '\n');
 const stage = R('../src/renderer/src/ui/StageChat.vue');
+const GROUP_FILE = resolve(__dirname, '../src/renderer/src/ui/StepGroup.vue');
 const steps = R('../src/renderer/src/ui/StepGroup.vue');
+const theme = R('../src/renderer/src/styles/theme.css');
 const term = R('../src/renderer/src/ui/TerminalPane.vue');
 
 /** 取某个选择器的规则块正文 */
@@ -23,21 +26,48 @@ function rule(src: string, sel: string): string {
 }
 
 describe('内容区形态（4 例）', () => {
-  it('用户消息右对齐成块，助手消息平铺满宽', () => {
-    // 这是对话的基本节奏：谁说的话看位置就知道，不靠标签行。
-    // ⚠️ 这条裁定被改过一次——MU2a 判定用户消息也不进气泡，T 波又改回了右对齐浅底块。
-    // 现在钉的是 T 波这一版；再要改是设计的自由，但别让它悄悄漂移。
-    expect(rule(stage, '.urow')).toMatch(/align-items:\s*flex-end/);
-    expect(stage).toMatch(/class="ubub/);
+  it('用户消息是左对齐的一行粗体，助手消息平铺满宽', () => {
+    // 这是对话的基本节奏：谁说的话一眼就知道，不靠标签行。
+    // ⚠️ 这条裁定被改过两次——MU2a 判定用户消息也不进气泡，T 波改回了右对齐浅底块，阶段 2 新界面又去掉了气泡。
+    // 改锚（申报，阶段 2 新界面）：旧设计用户消息右对齐成浅底块（.urow 的 align-items: flex-end），靠位置分辨谁说的；
+    // 新设计没有气泡，用户消息是左对齐的一行粗体、后面跟时间，靠字重分辨。
+    // 意图不变：不靠标签行也分得清谁说的；再要改是设计的自由，但别让它悄悄漂移。
+    expect(rule(stage, '.urow')).toMatch(/align-items:\s*flex-start/);
+    expect(rule(stage, '.uline')).toMatch(/font-weight:\s*var\(--w-bd\)/);
+    expect(stage).toMatch(/<p class="uline">\s*(?:<!--[\s\S]*?-->\s*)*<span v-if="textOf\(t\.user\)" class="ubub"/);
+    // 用户这一行不铺底：铺了底就又变回气泡
+    expect(rule(stage, '.uline')).not.toMatch(/background/);
+    expect(rule(stage, '.ubub')).not.toMatch(/background/);
     // 助手块不给卡片底：满宽文档式，加了底色就又变回聊天气泡了
     expect(rule(stage, '.ablock')).not.toMatch(/background/);
   });
 
-  it('进行中的工具组有活动指示——「过程可见」不退场', () => {
-    // 旧实现是工具行左缘一道 --accent 活动线；新实现是整组描边变品牌色。
+  it('进行中的工具组有活动指示——「过程可见」不退场', async () => {
+    // 更早的实现是工具行左缘一道 --accent 活动线，T 波是整组描边变品牌色。
     // 锚的是**跑着的时候看得出来**，不是某种画法。
-    expect(steps).toMatch(/\.grp\.live[^}]*var\(--c-brand/);
-    expect(steps).toMatch(/正在执行/);
+    // 改锚（申报，阶段 2 新界面）：旧设计进行中的组整圈描边变品牌色（.grp.live 的 --c-brand-line）；新设计步骤组没有外框，
+    // 状态不靠颜色：还没出结果的那一步后面是一个闪动的小点，步数多收成一行摘要时写「正在执行…」并带同一个小点。
+    // 意图不变。改为按默认（收起）状态真渲染，看那个带「进行中」标签的小点在不在。
+    const group = (live: boolean, n: number, last: string) => renderSfc(GROUP_FILE, {
+      live, steps: Array.from({ length: n }, (_, i) => ({ name: 'tool', title: `步骤 ${i + 1}`, status: i === n - 1 ? last : 'ok', output: null })),
+    });
+    const DOT = /<span\b[^>]*\bclass="dot"[^>]*\baria-label="进行中"[^>]*>/g;
+    // 步数少：逐步列出，只有还在跑的那一步带点
+    expect((await group(true, 3, 'pending')).match(DOT)).toHaveLength(1);
+    // 步数多：一行摘要「正在执行…」加一个点
+    const many = await group(true, 8, 'pending');
+    expect(visibleText(many)).toMatch(/正在执行/);
+    expect(many.match(DOT)).toHaveLength(1);
+    // 跑完的组没有这个点，也不说正在执行
+    for (const n of [3, 8]) {
+      const done = await group(false, n, 'ok');
+      expect(done.match(DOT)).toBeNull();
+      expect(visibleText(done)).not.toMatch(/正在执行/);
+    }
+    // 小点是闪动的，动画在 theme.css 里有定义；它不用只表示「等用户动手」的信号色
+    expect(rule(steps, '.dot')).toMatch(/animation:\s*dm-think-pulse\b/);
+    expect(theme).toMatch(/@keyframes dm-think-pulse\s*\{/);
+    expect(rule(steps, '.dot')).not.toMatch(/--c-signal/);
   });
 
   it('终端配色跟随主题令牌，硬编码只作读不到时的兜底', () => {

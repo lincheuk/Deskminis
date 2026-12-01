@@ -209,7 +209,10 @@ describe('Z5 — 绑定入口认组', () => {
     expect(cs).toMatch(/describeBinding\(effectiveBinding\.value, chat\.providers, chat\.modelGroups, chat\.defaultProviderId\)/);
     // W2b-4b 审查补：模板与样式此前读的是原文 c——`<span>{{ permLabel }}<!-- {{ modelView.label }} --></span>`
     // 让胶囊不再显示生效的模型，照样全绿。模板段剥 <!-- -->、样式段剥 /* */ 后再断言（ct、cy 见上）
-    expect(ct).toMatch(/:name="modelView\.kind === 'group' \? 'link' : 'robot'"/);
+    // 改锚（申报，阶段 2 新界面）：旧图标只分两种（模型组用 link、单个模型用 robot），绑定对象已删时图标不变、只靠 .bad 变色；
+    // 新设计窄到只剩图标时（文字收掉、胶囊没有底色）光变色认不出来，已删时图标换成警示形 alert。
+    // 意图不变：图标说的是这枚胶囊现在是什么——模型组、单个模型，或绑定已经没了。
+    expect(ct).toMatch(/:name="modelView\.missing \? 'alert' : modelView\.kind === 'group' \? 'link' : 'robot'"/);
     // 完整 title 与同枚胶囊的行为断言见下方。
     expect(ct).toMatch(/\{\{ modelView\.label \}\}/);
     // 绑定对象已删：胶囊要变色，不能照常显示
@@ -230,7 +233,10 @@ describe('Z5 — 绑定入口认组', () => {
     const run = await runSetup<any>(join(__dirname, '../src/renderer/src/ui/Composer.vue'), {}, effectScope(), { inlineTemplate: true });
     const flatten = (v: any): VNode[] => Array.isArray(v) ? v.flatMap(flatten) : isVNode(v) ? [v, ...flatten(v.children)] : [];
     try {
-      for (const [binding, label, icon, bad] of [['group:G1', '主备', 'link', false], ['provider:P2', 'model-b', 'robot', false], ['group:gone', '绑定的模型组已删除', 'link', true], ['', '默认 · model-a', 'robot', false]] as const) {
+      // 改锚（申报，阶段 2 新界面）：旧 group:gone 一行的图标是 link（已删的模型组照旧画模型组图标）；新设计已删的两种都画 alert，
+      // 另补 provider:gone 一行，并且胶囊里恰好一枚图标（多画一枚警示图标而不换掉原来那枚的话，窄档会多占一格）。
+      // 意图不变：title、图标、文字、错误态长在同一枚胶囊上，已删的绑定在只剩图标时也认得出。
+      for (const [binding, label, icon, bad] of [['group:G1', '主备', 'link', false], ['provider:P2', 'model-b', 'robot', false], ['group:gone', '绑定的模型组已删除', 'alert', true], ['provider:gone', '绑定的模型已删除', 'alert', true], ['', '默认 · model-a', 'robot', false]] as const) {
         chat.sessions[0].modelBinding = binding; await nextTick();
         const cap = flatten(run.bindings({}, [])).find(v => v.type === 'span' && String(v.props?.class).split(/\s+/).includes('cap'))!;
         expect(cap).toBeDefined();
@@ -239,7 +245,7 @@ describe('Z5 — 绑定入口认组', () => {
         expect(cap.props!['aria-label']).toContain(label);
         expect(String(cap.props!.class).split(/\s+/).includes('bad')).toBe(bad);
         const children = flatten(cap.children);
-        expect(children.find(v => (v.type as any)?.name?.endsWith('UiIcon.vue'))?.props?.name).toBe(icon);
+        expect(children.filter(v => (v.type as any)?.name?.endsWith('UiIcon.vue')).map(v => v.props?.name)).toEqual([icon]);
         expect(children.find(v => v.props?.class === 'pill-text')?.children).toBe(label);
       }
     } finally { run.unmount(); }

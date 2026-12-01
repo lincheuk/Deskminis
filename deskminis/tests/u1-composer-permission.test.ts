@@ -80,7 +80,9 @@ describe('U1 permission card accessibility and keyboard scope', () => {
       expect(root.props?.tabindex).toBe('-1');
       for (const attr of ['aria-labelledby', 'aria-describedby']) expect(render().some(n => n.props?.id === root.props![attr])).toBe(true);
       const buttons = render().filter(n => n.type === 'button');
-      expect(buttons.map(n => n.props?.['aria-label'])).toEqual(['允许：请求写入文件', '本会话允许：请求写入文件', '拒绝：请求写入文件']);
+      // 改锚（申报，阶段 2 新界面）：旧卡片三枚按钮的顺序是 允许、本会话允许、拒绝；新设计按定稿图排成 拒绝、本会话允许、允许——
+      // 批准条自己拿到焦点后，Tab 一下先落到的是不放行。意图不变：三枚按钮各有带请求标题的名字，并都指向同一段说明。
+      expect(buttons.map(n => n.props?.['aria-label'])).toEqual(['拒绝：请求写入文件', '本会话允许：请求写入文件', '允许：请求写入文件']);
       expect(buttons.every(n => n.props?.['aria-describedby'] === root.props?.['aria-describedby'])).toBe(true);
       expect(render().filter(n => n.props?.['aria-live'] === 'polite')).toHaveLength(2);
       const spoken = () => render().find(n => n.props?.role === 'timer')!.children;

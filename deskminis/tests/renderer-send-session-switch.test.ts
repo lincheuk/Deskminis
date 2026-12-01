@@ -220,6 +220,7 @@ const COMPOSER_DEPS: Record<string, unknown> = {
   '../lib/welcome/assistant': welcomeAssistantModule, // W2b-4 起 send() 按欢迎页选择套用助手
   './InputQueue.vue': { default: {} }, // This harness executes setup; child rendering is covered by the browser fixture.
   './UiIcon.vue': { default: {} }, // 只跑 setup、不渲染，子组件用空壳
+  './ModelBar.vue': { default: {} }, // 阶段 2 新界面：默认模型菜单从欢迎页挪进输入卡（hero 形态的模型按钮点开）。同上，只跑 setup，空壳即可
 };
 
 type ComposerBindings = {

@@ -48,6 +48,18 @@ function hasEscape(file: string): boolean {
   return /@keydown\.esc/.test(src) || (/addEventListener\(\s*'keydown'/.test(src) && /'Escape'/.test(src));
 }
 
+/** 这个带 @click 的元素是不是「由按钮开合的弹出菜单」的容器。
+ *  判据锚结构不锚类名：它的显隐表达式（v-if / v-show）逐字等于同一份模板里某个原生 <button> 的 :aria-expanded——
+ *  即它由一个键盘够得着、读屏报得出开合态的按钮开合；再加同文件有 Esc 通路（能不点任何一项就关掉）。
+ *  容器上的 @click 是「点了里面任何一项就收起」的委托：里面的项另由主循环逐个检查（原生 button 自带键盘通路，
+ *  按 Enter/Space 触发的 click 一样冒泡到容器），容器自己不是控件，给它 tabindex 只会多一个空焦点位。 */
+function isDisclosurePopup(file: string, tpl: string, attrs: string): boolean {
+  const shown = /\bv-(?:if|show)="([^"]+)"/.exec(attrs)?.[1];
+  if (!shown) return false;
+  const expanded = [...tpl.matchAll(/<button\b[^>]*?:aria-expanded="([^"]+)"/g)].map(m => m[1]);
+  return expanded.includes(shown) && hasEscape(file);
+}
+
 /** 带 @click 的 div/span/li 开标签。原生可聚焦元素（button/a/input/label）不在此列。 */
 const CLICKABLE = /<(div|span|li)\b([^>]*@click[^>]*)>/g;
 
@@ -67,7 +79,11 @@ describe('键盘可达：div 型控件必须能用 Tab + Enter/Space 操作', ()
         // 后豁免就失效了——这正是「锚了实现而非目的」的教训（MU5 §15）。
         // 真正的条件是「点空白关闭」必须有键盘等价物，即同文件里有 Esc 通路。
         const isBackdrop = /@click\.self=/.test(attrs) && hasEscape(f);
-        if (onlyStop || isBackdrop) continue;
+        // 改锚（申报，阶段 2 新界面）：旧界面里带 @click 的 div 只有「控件」「冒泡拦截层」「遮罩」三类；
+        // 新设计把一批入口收进弹出菜单（输入区 Composer 的「…」.more-menu 与新会话页的默认模型菜单 .model-menu、定时任务行的 .jmenu），菜单容器上挂了
+        // 「点了任何一项就收起」的委托 @click。它是第 ③ 类非控件，按 isDisclosurePopup 的结构判据豁免；
+        // 意图不变：凡是用户要点的东西都有键盘通路——菜单由原生按钮开合、项是原生按钮、Esc 能关。
+        if (onlyStop || isBackdrop || isDisclosurePopup(f, tpl, attrs)) continue;
         const hasTab = /tabindex=/.test(attrs);
         const hasKey = /@keydown\.enter/.test(attrs) && /@keydown\.space/.test(attrs);
         if (!hasTab || !hasKey) {

@@ -44,7 +44,10 @@ describe('T5b — 默认 provider 读回', () => {
   it('后端说默认是 P2，界面就该是 P2（不是列表第一个）', async () => {
     stub({ id: 'P2' });
     const chat = useChat();
+    // 新会话页「先添加一个模型」那句靠这个标记分清「还没读到」和「读到了、是空的」：读回来之前是 false，读回来才置真
+    expect(chat.providersLoaded).toBe(false);
     await chat.refreshProviders();
+    expect(chat.providersLoaded).toBe(true);
     expect(chat.defaultProviderId).toBe('P2');
   });
 

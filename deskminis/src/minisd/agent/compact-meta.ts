@@ -16,6 +16,7 @@ import {
 } from '../../shared/compaction';
 import { anchorIndexOf, carriedUserTurns, isUselessSummary, isUserTurn } from './compact-turns';
 import { sanitizeLiteral } from './sanitize';
+import { PLAN_TOOL_NAME, readPlanSteps, type PlanStep } from '../../shared/plan';
 
 // ───────────────────────── 提示词 ─────────────────────────
 
@@ -145,7 +146,7 @@ export function parseSummaryReply(raw: string): ParsedReply {
 export type ToolKindOf = (toolName: string) => 'write' | 'effect' | 'read';
 
 const WRITE_TOOLS = new Set(['file_write', 'file_edit', 'office_write']);
-const READ_TOOLS = new Set(['file_read', 'file_list', 'file_glob', 'file_grep', 'office_read', 'memory_get', 'web_fetch', 'web_search']);
+const READ_TOOLS = new Set(['file_read', 'file_list', 'file_glob', 'file_grep', 'office_read', 'memory_get', 'web_fetch', 'web_search', PLAN_TOOL_NAME]);
 /** 内置名单：循环按注册表的 scheduling 给分类，没有注册表的调用方（单测、旧调用方）用它。说不清的一律按有副作用。 */
 export function defaultToolKindOf(name: string): 'write' | 'effect' | 'read' {
   return WRITE_TOOLS.has(name) ? 'write' : READ_TOOLS.has(name) ? 'read' : 'effect';
@@ -189,6 +190,27 @@ const stateOf = (r: ResultValue | undefined): EffectRun['state'] =>
   !r ? 'unknown' : r.status === 'cancelled' ? 'cancelled' : r.status === 'unknown' ? 'unknown'
     : r.status === 'success' ? 'ok' : r.status === 'failed' ? 'failed' : (r.success ? 'ok' : 'failed');
 const pathKey = (p: string): string => p.replace(/\\/g, '/').toLowerCase();
+
+/**
+ * history[0..toIdx] 里最后一次成功的 plan_update 写下的计划（右栏「计划」认的也是最后一次成功的调用，shared/plan.ts）；没有返回 null。
+ * 每轮合成有效历史都要算一次，所以从后往前找、只解析 plan_update 自己的入参，不走 callsIn（它把区间里每个调用的入参都解析一遍）。
+ * 调用与结果的配法同 callsIn：结果只在紧邻的下一条消息里找，同批同 id 的按出现次序配。
+ */
+export function latestPlan(history: RawMessage[], toIdx: number): PlanStep[] | null {
+  for (let i = toIdx - 1; i >= 0; i--) {
+    const m = history[i]; const next = history[i + 1];
+    if (m.role !== 'assistant') continue;
+    const uses = m.parts.filter(p => p.type === 'toolUse').map(p => p.value as UseValue);
+    const results = next.parts.filter(p => p.type === 'toolResult').map(p => p.value as ResultValue);
+    for (let k = uses.length - 1; k >= 0; k--) {
+      const use = uses[k];
+      if (use.name !== PLAN_TOOL_NAME) continue;
+      const nth = uses.slice(0, k).filter(u => u.toolUseId === use.toolUseId).length;
+      if (settledOk(results.filter(r => r.toolUseId === use.toolUseId)[nth])) return readPlanSteps((JSON.parse(use.input) as { steps?: unknown }).steps);
+    }
+  }
+  return null;
+}
 
 /** 一条用户回合的文字：各 text 段以换行相连；纯图片消息写「[图片 文件名]」。 */
 export function userTurnText(m: RawMessage): string {

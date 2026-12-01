@@ -1,13 +1,16 @@
 <script setup lang="ts">
-/** T 波：右侧工作区面板（用户参考图的 Workspace 栏）。两个 tab：
- *  **文件**——会话工作区文件树（懒加载）；**改动**——本会话 agent 写过的文件清单。
- *  「改动」这一 tab 是参考图里的 Changes：agent 干了什么，一眼可查、可点开对照。 */
+/** 右侧会话面板：从上到下几个可折叠分组，底部是这一轮的状态与用量。
+ *  **计划**——模型给这个任务列的步骤，做到哪一步了；**文件**——会话工作区文件树（懒加载），第一行是工作目录绑定；
+ *  **改动**——本会话 agent 写过的文件清单；再往下是 TaskPanel（用量明细、回合状态、上下文用量）。
+ *  「改动」就是 agent 干了什么：一眼可查、可点开对照。 */
 import { computed, ref, watch } from 'vue';
 import { rpc } from '../rpc';
 import { useChat } from '../stores/chat';
 import { collectArtifacts } from '../lib/artifacts/collect';
-import { useLastTurnLive } from '../lib/steps/live';
+import { collectPlan } from '../lib/plan/collect';
 import { permsOf } from '../lib/perm/scope';
+import { useLastTurnLive } from '../lib/steps/live';
+import type { PlanStepStatus } from '@shared/plan';
 import UiFileTree from './UiFileTree.vue';
 import TaskPanel from './TaskPanel.vue';
 import ChangeList from './ChangeList.vue';
@@ -25,7 +28,7 @@ const wsPath = ref('');
 const wsErr = ref('');
 const wsBusy = ref(false);
 
-/** 折叠态只显示目录名，全路径挂 title——244px 的右栏塞不下绝对路径。 */
+/** 折叠态只显示目录名，全路径挂 title——两百多像素的右栏塞不下绝对路径。 */
 const wsLabel = computed(() => {
   if (!chat.activeId) return '未选会话';
   if (chat.workspaceIsDefault) return '会话沙箱（默认）';
@@ -63,7 +66,6 @@ async function resetWs(): Promise<void> {
 }
 
 interface Node { name: string; path: string; kind: 'dir' | 'file'; size: number; mtime: number }
-const tab = ref<'files' | 'changes' | 'tasks'>('files');
 const roots = ref<Node[] | null>(null);
 const loading = ref(false);
 const failed = ref('');
@@ -95,44 +97,77 @@ watch(() => chat.workspaceRoot, (now, prev) => { if (now !== prev) refresh(); })
  *  本面板常驻（AppShell 用 v-show），这份 watch 从应用启动起每一拍都看得到。 */
 const lastTurnLive = useLastTurnLive(chat);
 const changes = computed(() => collectArtifacts(chat.messages, chat.toolCards, lastTurnLive.value));
-/** W2b-2：任务 tab 的警示点只看当前会话的卡——点开任务面板，那一节数的也是当前会话的（同一个判据） */
-const permsHere = computed(() => permsOf(chat.pendingPerms, chat.activeId));
+
+/** 计划不单独存：模型每次用 plan_update 把整份清单写出来，这里从对话记录里最后一次算数的那次还原（lib/plan/collect）。
+ *  算不算数与改动清单同一套判据，「最后一个回合还在不在跑」也用上面同一份 lastTurnLive。 */
+const plan = computed(() => collectPlan(chat.messages, chat.toolCards, lastTurnLive.value));
+/** 步骤状态的读法。行首的对勾、实心点、空心圈只是图形，读屏要靠这几个词。 */
+const STEP_STATE: Record<PlanStepStatus, string> = { completed: '已完成', in_progress: '进行中', pending: '待做' };
+/** 当前会话有批准请求在等：回合卡在进行中的那一步上，那一行要说「等你批准」。只看当前会话的卡，取法同 TaskPanel。 */
+const awaitingYou = computed(() => permsOf(chat.pendingPerms, chat.activeId).length > 0);
+
+/** 分组的折叠只是本地状态，不持久化。「计划」「改动」在用户动手之前跟着有没有内容走：
+ *  历史是异步取回来的，挂载那一刻的数作不了准。 */
+const planPicked = ref<boolean | null>(null);
+const planOpen = computed(() => planPicked.value ?? plan.value.length > 0);
+const filesOpen = ref(true);
+const changesPicked = ref<boolean | null>(null);
+const changesOpen = computed(() => changesPicked.value ?? changes.value.length > 0);
 </script>
 
 <template>
-  <aside class="ws">
-    <div class="tabs">
-      <button type="button" :class="{ on: tab === 'files' }" @click="tab = 'files'">文件</button>
-      <button type="button" :class="{ on: tab === 'changes' }" @click="tab = 'changes'">
-        改动<span v-if="changes.length" class="n tnum">{{ changes.length }}</span>
+  <div class="ws">
+    <div class="gh">
+      <button class="gt" type="button" :aria-expanded="planOpen" @click="planPicked = !planOpen">
+        <UiIcon :name="planOpen ? 'chevronDown' : 'chevronRight'" :size="14" />
+        <span class="gname">计划</span>
+        <span class="gn tnum">{{ plan.length }}</span>
       </button>
-      <button type="button" :class="{ on: tab === 'tasks' }" @click="tab = 'tasks'">
-        任务<span v-if="permsHere.length" class="n dot">·</span>
+    </div>
+    <template v-if="planOpen">
+      <ol v-if="plan.length" class="gb" aria-label="计划步骤">
+        <li v-for="(s, i) in plan" :key="i" class="step" :class="{ now: s.status === 'in_progress' }">
+          <!-- 状态靠形状：对勾、实心点、空心圈。等批准时也是墨色的点（定稿图如此）：信号点在批准条和面板底部那一行上，这里只添一句字 -->
+          <span class="ic" role="img" :aria-label="STEP_STATE[s.status]">
+            <UiIcon v-if="s.status === 'completed'" name="check" :size="12" />
+            <span v-else-if="s.status === 'pending'" class="ring"></span>
+            <span v-else class="dot"></span>
+          </span>
+          <span class="stitle" :title="s.title">{{ s.title }}</span>
+          <span v-if="s.status === 'in_progress' && awaitingYou" class="swait">等你批准</span>
+        </li>
+      </ol>
+      <div v-else class="hint t-aux">还没有计划<br />步骤多的任务，模型会把计划列在这里</div>
+    </template>
+
+    <div class="gh">
+      <button class="gt" type="button" :aria-expanded="filesOpen" @click="filesOpen = !filesOpen">
+        <UiIcon :name="filesOpen ? 'chevronDown' : 'chevronRight'" :size="14" />
+        <span class="gname">文件</span>
+        <span v-if="roots" class="gn tnum">{{ roots.length }}</span>
       </button>
-      <span class="grow"></span>
-      <button class="ib" type="button" title="刷新" @click="refresh"><UiIcon name="refresh" :size="14" /></button>
+      <button class="ib" type="button" title="刷新" aria-label="刷新文件" @click="refresh"><UiIcon name="refresh" :size="14" /></button>
     </div>
 
-    <!-- 绑定行只在「文件」tab 显示：文件树展示的就是这个目录的内容，
-         说明「这是哪个目录」正该在树的正上方。tabs 那一行在 244px 里已经挤满，塞不下第四个元素。 -->
-    <div v-if="tab === 'files'" class="wsbar">
+    <div v-if="filesOpen" class="gb">
+      <!-- 绑定行是「文件」分组的第一行：文件树展示的就是这个目录的内容，说明「这是哪个目录」正该在树的正上方 -->
       <button
-        class="wstoggle" type="button" :aria-expanded="wsOpen"
+        class="row" type="button" :aria-expanded="wsOpen"
         :title="chat.workspaceRoot || '未绑定目录'" @click="wsOpen = !wsOpen"
       >
-        <UiIcon name="folder" :size="14" />
+        <span class="ic"><UiIcon name="folder" :size="14" /></span>
         <span class="wsname">{{ wsLabel }}</span>
-        <UiIcon :name="wsOpen ? 'chevronUp' : 'chevronDown'" :size="12" />
+        <span class="tail"><UiIcon :name="wsOpen ? 'chevronUp' : 'chevronDown'" :size="12" /></span>
       </button>
 
       <div v-if="wsOpen" class="wspanel">
         <div class="wsnow t-aux">
-          <span v-if="!chat.activeId" class="wsnone">尚未选择会话——工作区是每个会话各自的</span>
+          <span v-if="!chat.activeId">尚未选择会话——工作区是每个会话各自的</span>
           <span v-else class="wspath" :title="chat.workspaceRoot">{{ chat.workspaceRoot }}</span>
         </div>
 
         <!-- 主操作独占一行：文案有地方把「会先建会话」这个副作用说全。
-             三个控件挤一行时输入框会被压到只剩两个字（旧实现在 336px 上就已经栽过，这里只有 244px）。 -->
+             三个控件挤一行时输入框会被压到只剩两个字（旧实现在 336px 上就已经栽过，这里只有两百多像素）。 -->
         <button class="f-btn primary wsmain" type="button" :disabled="wsBusy" @click="pickWs">
           {{ chat.activeId ? '选择目录…' : '新建会话并选目录…' }}
         </button>
@@ -152,87 +187,104 @@ const permsHere = computed(() => permsOf(chat.pendingPerms, chat.activeId));
         </button>
         <p v-if="wsErr" class="wserr t-aux">{{ wsErr }}</p>
       </div>
-    </div>
 
-    <div class="body">
-      <template v-if="tab === 'files'">
-        <div v-if="!chat.activeId" class="hint">先开一个会话</div>
-        <div v-else-if="loading && !roots" class="hint">加载中…</div>
-        <div v-else-if="failed" class="hint err">{{ failed }}</div>
-        <div v-else-if="roots && !roots.length" class="hint">工作区为空<br />agent 创建的文件会出现在这里</div>
-        <UiFileTree
-          v-for="n in roots ?? []" :key="n.path"
-          :node="n" :session-id="chat.activeId" :depth="0" :refresh-key="refreshKey" :selected="props.selected"
-          @open="p => emit('open', p)"
-        />
-      </template>
-
-      <!-- F08：改动清单来自引擎里的检查点记录（按运行分组、可审阅、可恢复）；没有检查点的旧改动在它里面单列一节 -->
-      <ChangeList
-        v-else-if="tab === 'changes'" :selected="props.reviewing ?? props.selected"
-        @open="p => emit('open', p)" @review="id => emit('review', id)"
+      <div v-if="!chat.activeId" class="hint t-aux">先开一个会话</div>
+      <div v-else-if="loading && !roots" class="hint t-aux">加载中…</div>
+      <div v-else-if="failed" class="hint t-aux err">{{ failed }}</div>
+      <div v-else-if="roots && !roots.length" class="hint t-aux">工作区为空<br />agent 创建的文件会出现在这里</div>
+      <UiFileTree
+        v-for="n in roots ?? []" :key="n.path"
+        :node="n" :session-id="chat.activeId" :depth="0" :refresh-key="refreshKey" :selected="props.selected"
+        @open="p => emit('open', p)"
       />
-
-      <TaskPanel v-else />
     </div>
-  </aside>
+
+    <div class="gh">
+      <button class="gt" type="button" :aria-expanded="changesOpen" @click="changesPicked = !changesOpen">
+        <UiIcon :name="changesOpen ? 'chevronDown' : 'chevronRight'" :size="14" />
+        <span class="gname">改动</span>
+        <span class="gn tnum">{{ changes.length }}</span>
+      </button>
+    </div>
+    <!-- F08：改动清单来自引擎里的检查点记录（按运行分组、可审阅、可恢复）；没有检查点的旧改动在它里面单列一节 -->
+    <ChangeList
+      v-if="changesOpen" :selected="props.reviewing ?? props.selected"
+      @open="p => emit('open', p)" @review="id => emit('review', id)"
+    />
+
+    <TaskPanel />
+  </div>
 </template>
 
 <style scoped>
+/* 外层 <aside> 给玻璃或纸、圆角和最大高度；这里只管内容：少了就只有内容那么高，多了在里面滚 */
 .ws {
-  width: var(--w-aside); flex: 0 0 var(--w-aside);
-  display: flex; flex-direction: column; min-height: 0;
-  background: var(--c-bg-1); border-left: 1px solid var(--c-line);
+  flex: 0 1 auto; min-height: 0; width: 100%; overflow-y: auto;
+  display: flex; flex-direction: column;
+  padding: 14px var(--sp-5) 18px;
 }
-.tabs {
-  flex: 0 0 auto; display: flex; align-items: center; gap: 2px;
-  height: var(--h-field); padding: 0 var(--sp-2);
-  border-bottom: 1px solid var(--c-line);
-}
-.tabs button {
-  /* 三个 tab + 刷新钮要挤进 244px：nowrap 是硬要求——不加的话
-     「文件」会被折成两行「文 / 件」（V4 实拍逮到），内边距也得收窄 */
-  height: var(--h-mini); padding: 0 var(--sp-3); border-radius: var(--r-s);
-  background: none; color: var(--c-ink-3); cursor: pointer; white-space: nowrap;
-  font-size: var(--t-aux-size); font-family: inherit;
-  display: inline-flex; align-items: center; gap: var(--sp-1); flex: 0 0 auto;
-}
-.tabs button:hover { color: var(--c-ink); }
-.tabs button.on { background: var(--c-bg-2); color: var(--c-ink); font-weight: var(--w-md); }
-.n { color: var(--c-ink-3); }
-/* 有待批准请求时 tab 上点一个警示圆点：回合正卡在那儿，值得一眼看见 */
-.n.dot { color: var(--c-warn); font-weight: var(--w-bd); }
-.grow { flex: 1; }
-.ib { width: 24px; height: 24px; justify-content: center; padding: 0 !important; }
+/* 手机上是底部面板：左右留白跟窗口的 16px 边距对齐 */
+[data-tier="narrow"] .ws { padding-left: var(--pad-pane); padding-right: var(--pad-pane); }
 
-.body { flex: 1; min-height: 0; overflow-y: auto; padding: var(--sp-2) var(--sp-3) var(--sp-4); }
-/* 任务面板自带内边距，外层再叠一层会把水位条挤窄 */
-.body:has(.tp) { padding: 0; }
-.hint { padding: var(--sp-7) var(--sp-4); text-align: center; font-size: var(--t-aux-size); line-height: 1.7; color: var(--c-ink-3); }
+/* ---- 分组标题：折叠箭头 + 标题 + 计数；刷新钮在「文件」标题行的右端，悬停标题行才出现 ---- */
+.gh { display: flex; align-items: center; gap: var(--sp-2); }
+.gh:not(:first-child) { margin-top: var(--sp-2); }
+.gt {
+  flex: 1; min-width: 0; height: var(--h-round);
+  display: flex; align-items: center; gap: 10px;
+  color: var(--c-ink); text-align: left;
+}
+.gt :deep(svg) { flex: 0 0 auto; color: var(--c-ink-2); }
+.gname { font-size: var(--t-body-size); font-weight: var(--w-bd); }
+.gn { font-size: var(--t-aux-size); color: var(--c-ink-2); }
+.ib {
+  flex: 0 0 auto; width: var(--h-ctl); height: var(--h-ctl);
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--r-s); color: var(--c-ink-2); opacity: 0;
+}
+.gh:hover .ib, .gh:focus-within .ib { opacity: 1; }
+.ib:hover { background: var(--c-bg-2); color: var(--c-ink); }
+@media (hover: none) { .ib { opacity: 1; } }
+
+.gb { display: flex; flex-direction: column; min-width: 0; }
+
+/* ---- 行：与文件树、改动清单同一套（高 30、缩进 24、14px 图标位） ---- */
+.row {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0;
+  height: 30px; padding: 0 var(--sp-2) 0 var(--sp-6); border-radius: var(--r-xs);
+  color: var(--c-ink); text-align: left; font-size: var(--t-body-size);
+}
+.row:hover { background: var(--c-bg-1); }
+.ic { flex: 0 0 14px; display: flex; align-items: center; justify-content: center; color: var(--c-ink-2); }
+.tail { flex: 0 0 auto; display: flex; color: var(--c-ink-2); }
+.wsname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (pointer: coarse) { .row { height: var(--h-row); } }
+
+.hint { padding: 6px var(--sp-2) 6px var(--sp-6); color: var(--c-ink-2); word-break: break-word; }
 .hint.err { color: var(--c-err); }
 
-/* F08：改动清单的行样式搬进了 ChangeListView.vue（scoped 样式管不到子组件里面） */
+/* ---- 计划的一步：与上面的行同高、同缩进、同图标位，但不是按钮，没有悬停底。
+        三种状态靠行首的形状和标题的字重分，不靠颜色 ---- */
+.step { display: flex; align-items: center; gap: 10px; height: 30px; padding-left: var(--sp-6); }
+.step :deep(svg) { stroke-width: 2.2; }
+.dot, .ring { width: 7px; height: 7px; border-radius: 50%; }
+.dot { background: var(--c-ink); }
+.ring { border: 1.5px solid var(--c-ink-2); }
+.stitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-ink-2); }
+.step.now .stitle { color: var(--c-ink); font-weight: var(--w-bd); }
+.swait { flex: 0 0 auto; font-size: var(--t-aux-size); color: var(--c-ink-2); }
 
-/* ---- T6b 工作区绑定行 ---- */
-.wsbar { flex: 0 0 auto; border-bottom: 1px solid var(--c-line); background: var(--c-bg-1); }
-.wstoggle {
-  display: flex; align-items: center; gap: var(--sp-2); width: 100%;
-  height: var(--h-row); padding: 0 var(--sp-4); cursor: pointer;
-  background: none; color: var(--c-ink-2); font-family: inherit; font-size: var(--t-aux-size);
-}
-.wstoggle:hover { background: var(--c-bg-2); color: var(--c-ink); }
-.wstoggle :deep(svg) { color: var(--c-ink-3); flex: 0 0 auto; }
-.wsname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+/* F08：改动清单的行样式在 ChangeListView.vue 里（scoped 样式管不到子组件里面） */
 
-.wspanel { display: flex; flex-direction: column; gap: var(--sp-3); padding: 0 var(--sp-4) var(--sp-4); }
+/* ---- T6b 工作区绑定面板：在绑定行下面展开，与行文字对齐 ---- */
+.wspanel { display: flex; flex-direction: column; gap: var(--sp-3); padding: var(--sp-2) 0 var(--sp-3) var(--sp-6); }
 .wsnow { color: var(--c-ink-2); }
 /* 路径按**尾部优先**截断：D:\…\myapp 比 D:\projects\very\lo… 有用 */
 .wspath { display: block; direction: rtl; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--f-mono); }
-.wsnone { color: var(--c-ink-3); }
 .wsmain { width: 100%; }
 .wsrow { display: flex; gap: var(--sp-2); }
-.wsinput { min-width: 0; height: var(--h-ctl); font-size: var(--t-aux-size); }
-.wshint { margin: 0; color: var(--c-ink-3); line-height: 1.6; }
+.wsinput { height: var(--h-row); }
+.wshint { color: var(--c-ink-2); }
 .wsreset { align-self: flex-start; }
-.wserr { margin: 0; color: var(--c-err); word-break: break-word; }
+.wserr { color: var(--c-err); word-break: break-word; }
 </style>

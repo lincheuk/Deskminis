@@ -51,7 +51,11 @@ beforeEach(() => {
   setActivePinia(createPinia());
   scope = vue.effectScope();
   bridge = fakeBridge();
-  (globalThis as { window?: unknown }).window = { deskminis: bridge };
+  // 桩：外壳现在按窗口大小分档（lib/tier 在模块顶层读 window.innerWidth / innerHeight 并订 resize），浮层开着时还订 keydown 收 Esc。
+  // 给一个桌面大小的窗口：超宽档下右栏在三栏里占一列，「切换右栏」切的就是这一列的开合。
+  (globalThis as { window?: unknown }).window = {
+    deskminis: bridge, innerWidth: 1440, innerHeight: 900, addEventListener: () => {}, removeEventListener: () => {},
+  };
 });
 afterEach(() => {
   scope.stop();

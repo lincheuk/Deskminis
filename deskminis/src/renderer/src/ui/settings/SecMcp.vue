@@ -90,7 +90,7 @@ async function test(): Promise<void> {
 </script>
 
 <template>
-  <section class="f-sec">
+  <section class="f-sec mcp">
     <h2>MCP 服务器</h2>
     <p class="f-note">MCP 服务器给 agent 提供额外工具。改动即时生效，不用重启。</p>
 
@@ -102,7 +102,7 @@ async function test(): Promise<void> {
          read 类（权限 / 占用）不是语法问题，不能叫人去查语法。
          W1a-5：后端写前与 list 前都对比磁盘重读，修好文件不用重启了——末句改成「修好后回到这页即可」。
          切到别的设置节再切回来（重新挂载），或者从编辑器切回窗口（onWindowFocus），都会重拉列表。 -->
-    <p v-if="chat.mcpServers.configError" class="cfgerr t-body">
+    <p v-if="chat.mcpServers.configError" class="cfgerr">
       <template v-if="chat.mcpServers.configErrorKind === 'read'">
         servers.json 读不出来——可能没有读取权限、正被其它程序占用，或者同名的是个文件夹。你配置的服务器这次都没有加载。
       </template>
@@ -114,43 +114,49 @@ async function test(): Promise<void> {
       为免覆盖原文件，这里暂时不能添加、修改、启停或删除 MCP 服务器；修好后回到这页即可。
     </p>
     <p v-if="!list.length && !chat.mcpServers.configError" class="f-note">还没有配置 MCP 服务器。</p>
-    <div v-for="s in list" :key="s.name" class="mrow">
-      <label class="f-switch" :title="s.enabled ? '停用' : '启用'">
-        <input type="checkbox" :checked="s.enabled" @change="onToggle(s, $event)" />
-        <i></i>
-      </label>
-      <span class="minfo">
-        <span class="mname">{{ s.name }}</span>
-        <span class="mmeta t-aux">{{ s.transport === 'stdio' ? (s.command || '（未填命令）') : (s.url || '（未填地址）') }}</span>
-      </span>
-      <span
-        v-if="statusOf(s.name)" class="f-tag"
-        :class="{ ok: statusOf(s.name)!.status === 'connected', err: statusOf(s.name)!.status === 'error', 'has-skips': statusOf(s.name)!.status === 'connected' && (statusOf(s.name)!.limitSkipped?.length || statusOf(s.name)!.collisionSkipped?.length) }"
-        :title="statusOf(s.name)!.lastError || ''"
-      >
-        {{ statusOf(s.name)!.status === 'connected' ? `${statusOf(s.name)!.toolCount} 个工具`
-           : statusOf(s.name)!.status === 'error' ? '连不上' : '空闲' }}
-        <template v-if="statusOf(s.name)!.status === 'connected'">
-          <span v-if="statusOf(s.name)!.limitSkipped?.length" class="mcp-skipped" :title="statusOf(s.name)!.limitSkipped!.join('、')">另有 {{ statusOf(s.name)!.limitSkipped!.length }} 个没加载（超过每台 40 / 全局 120 的上限）</span>
-          <span v-if="statusOf(s.name)!.collisionSkipped?.length" class="mcp-skipped" :title="statusOf(s.name)!.collisionSkipped!.join('、')">{{ statusOf(s.name)!.collisionSkipped!.length }} 个与已有工具重名、没加载</span>
-        </template>
-      </span>
-      <button class="f-btn ghost" type="button" @click="startEdit(s)">编辑</button>
-      <template v-if="confirming === s.name">
-        <span class="f-confirm">删掉？</span>
-        <button class="f-btn danger" type="button" @click="remove(s.name)">确认删除</button>
-        <button class="f-btn ghost" type="button" @click="confirming = ''">取消</button>
-      </template>
-      <button v-else class="f-btn danger" type="button" @click="confirming = s.name"><UiIcon name="trash" :size="14" /></button>
+    <div v-if="list.length" class="mlist">
+      <!-- 一台一行：左边名字和命令（或地址），右边状态字、编辑删除、启停开关。状态只用字说，连不上才用错误色 -->
+      <div v-for="s in list" :key="s.name" class="mrow">
+        <span class="minfo">
+          <span class="mname">{{ s.name }}</span>
+          <span class="mmeta">{{ s.transport === 'stdio' ? (s.command || '（未填命令）') : (s.url || '（未填地址）') }}</span>
+          <template v-if="statusOf(s.name)?.status === 'connected'">
+            <span v-if="statusOf(s.name)!.limitSkipped?.length" class="mcp-skipped" :title="statusOf(s.name)!.limitSkipped!.join('、')">另有 {{ statusOf(s.name)!.limitSkipped!.length }} 个没加载（超过每台 40 / 全局 120 的上限）</span>
+            <span v-if="statusOf(s.name)!.collisionSkipped?.length" class="mcp-skipped" :title="statusOf(s.name)!.collisionSkipped!.join('、')">{{ statusOf(s.name)!.collisionSkipped!.length }} 个与已有工具重名、没加载</span>
+          </template>
+        </span>
+        <span class="mact">
+          <span
+            v-if="statusOf(s.name)" class="mstate" :class="{ bad: statusOf(s.name)!.status === 'error' }"
+            :title="statusOf(s.name)!.lastError || ''"
+          >
+            {{ statusOf(s.name)!.status === 'connected' ? `${statusOf(s.name)!.toolCount} 个工具`
+               : statusOf(s.name)!.status === 'error' ? '连不上' : '空闲' }}
+          </span>
+          <button class="f-btn ghost" type="button" @click="startEdit(s)">编辑</button>
+          <template v-if="confirming === s.name">
+            <span class="f-confirm">删掉？</span>
+            <button class="f-btn danger" type="button" @click="remove(s.name)">确认删除</button>
+            <button class="f-btn ghost" type="button" @click="confirming = ''">取消</button>
+          </template>
+          <button v-else class="f-btn ghost" type="button" @click="confirming = s.name">删除</button>
+          <label class="f-switch" :title="s.enabled ? '停用' : '启用'">
+            <input type="checkbox" :checked="s.enabled" :aria-label="`启用 ${s.name}`" @change="onToggle(s, $event)" />
+            <i></i>
+          </label>
+        </span>
+      </div>
     </div>
 
     <!-- 行内操作（开关 / 删除）的错误：表单关着时表单里那条 err 行不渲染，失败就成了「点了没反应」 -->
     <p v-if="err && !open" class="errline">{{ err }}</p>
 
     <!-- 配置读坏时后端拒绝写入，添加按钮留着只会让人填完一整张表才被拒 -->
-    <button v-if="!open && !chat.mcpServers.configError" class="f-btn" type="button" @click="startNew"><UiIcon name="plus" :size="14" />添加服务器</button>
+    <button v-if="!open && !chat.mcpServers.configError" class="f-btn add" type="button" @click="startNew"><UiIcon name="plus" :size="14" />添加服务器</button>
 
-    <form v-if="open" class="f-card" @submit.prevent="submit">
+    <!-- 编辑也在列表下面展开：标题写明在改哪一台，免得和上面的行对不上 -->
+    <form v-if="open" class="f-card mform" @submit.prevent="submit">
+      <h3>{{ orig ? `编辑 ${orig.name}` : '添加服务器' }}</h3>
       <div class="f-grid">
         <label class="f-label">
           <span>名称</span>
@@ -187,7 +193,7 @@ async function test(): Promise<void> {
       </label>
 
       <p v-if="err" class="errline">{{ err }}</p>
-      <p v-if="testResult[form.name.trim() || '__new__']" class="testline t-aux">
+      <p v-if="testResult[form.name.trim() || '__new__']" class="testline">
         {{ testResult[form.name.trim() || '__new__'] }}
       </p>
       <div class="f-row">
@@ -200,20 +206,47 @@ async function test(): Promise<void> {
 </template>
 
 <style scoped>
-.f-tag.has-skips { height: auto; min-width: 0; flex-shrink: 1; display: flex; flex-direction: column; align-items: flex-start; max-width: 300px; white-space: normal; }
-.mcp-skipped { color: var(--c-warn); }
+/* 行的排布随本节宽度走（见文件末尾的容器查询） */
+.mcp { container: mcp / inline-size; }
+.mlist { display: flex; flex-direction: column; }
 .mrow {
-  display: flex; align-items: center; gap: var(--sp-4);
-  padding: var(--sp-3) var(--sp-4); background: var(--c-bg);
-  border: 1px solid var(--c-line); border-radius: var(--r-s);
+  display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--sp-4); row-gap: var(--sp-1);
+  min-height: var(--h-field); padding: var(--sp-2) 0;
 }
-.minfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.mname { font-size: var(--t-item-size); font-weight: var(--w-md); color: var(--c-ink); }
-.mmeta { color: var(--c-ink-3); font-family: var(--f-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.errline { margin: 0; font-size: var(--t-body-size); color: var(--c-err); }
-.testline { margin: 0; color: var(--c-ink-2); }
-.cfgerr {
-  margin: 0; padding: var(--sp-4) var(--sp-5); border-radius: var(--r-s);
-  background: var(--c-err-soft); color: var(--c-err);
+/* 名字这一格从 0 起分剩下的宽度：点了「删除」右边多出确认那几个字时，行不会突然折成两行 */
+.minfo { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; }
+.mname { font-size: var(--t-body-size); line-height: var(--t-body-lh); font-weight: var(--w-md); color: var(--c-ink); overflow-wrap: anywhere; }
+.mmeta {
+  font-family: var(--f-mono); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-2);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.mcp-skipped { font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-warn); }
+.mact { flex: 0 0 auto; margin-left: auto; display: flex; align-items: center; gap: var(--sp-1); }
+/* 行内的文字按钮收窄内距，和状态字、开关排成一组 */
+.mact .f-btn { padding: 0 10px; }
+.mstate { margin-right: var(--sp-2); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-2); white-space: nowrap; }
+.mstate.bad { color: var(--c-err); }
+.mact .f-confirm { margin-left: var(--sp-1); }
+.mact .f-switch { margin-left: var(--sp-3); }
+
+.add { align-self: flex-start; }
+.cfgerr { max-width: 560px; font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-err); }
+
+.mform { max-width: 560px; margin-top: var(--sp-2); }
+.mform h3 { font-size: var(--t-body-size); line-height: var(--t-body-lh); font-weight: var(--t-h1-w); color: var(--c-ink); }
+.errline { font-size: var(--t-body-size); color: var(--c-err); }
+.testline { font-size: var(--t-body-size); color: var(--c-ink-2); }
+
+/* 窄到一行放不下：开关留在名字那一行的右边，状态字和编辑、删除排到下一行靠右。
+   .mact 自己不占格子，里面的东西直接参加这一行的换行；名字加开关正好占满第一行，其余的自然落到第二行。
+   52 = 开关宽 36 + 名字右边的间距 12 + 列距 4 */
+@container mcp (max-width: 440px) {
+  .mrow { justify-content: flex-end; column-gap: var(--sp-1); }
+  .mact { display: contents; }
+  .minfo { flex-basis: calc(100% - 52px); margin-right: var(--sp-3); }
+  .mact .f-switch { order: 1; margin-left: 0; }
+  .mstate, .mact .f-btn, .mact .f-confirm { order: 2; }
+  /* 第二行最右的文字按钮把内距让出去，字和上面的开关右对齐 */
+  .mact .f-btn:last-of-type { margin-right: -10px; }
 }
 </style>

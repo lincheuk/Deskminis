@@ -97,7 +97,7 @@ async function steer(i:InputView){const current=runId.value;if(current)await ope
           <div class="input-controls"><button type="button" :disabled="!!busy || (!editing.text.trim()&&!editing.attachments)" @click="saveEdit">保存</button><button type="button" :disabled="!!busy" @click="cancelEdit">取消</button></div>
         </template>
         <p v-else class="input-text">{{input.text || '图片消息'}}<span v-if="input.attachments.length"> · {{input.attachments.length}} 张图片</span></p>
-        <p v-if="input.reason" class="input-reason">{{input.reason}}</p>
+        <p v-if="input.reason">{{input.reason}}</p>
         <p v-if="errors[input.messageId]" class="input-error" role="alert">{{errors[input.messageId]}}</p>
         <div v-if="(input.state==='pending' || input.state==='held') && editing?.messageId!==input.messageId" class="input-controls">
           <template v-if="movable(input)">
@@ -116,8 +116,23 @@ async function steer(i:InputView){const current=runId.value;if(current)await ope
   </div>
 </template>
 <style scoped>
-.input-inbox{width:100%;margin-bottom:10px;padding:12px;border:1px solid var(--c-line);border-radius:12px;max-height:220px;overflow:auto;background:var(--c-bg-2);font-size:12px;color:var(--c-ink-2)}
-summary{cursor:pointer;font-weight:600}.input-row{padding:9px 0;border-top:1px solid var(--c-line);margin-top:8px}.input-head{display:flex;gap:12px;justify-content:space-between}.input-head time{white-space:nowrap;color:var(--c-ink-3)}
-.input-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0;max-height:72px;overflow:auto}.input-reason{color:var(--c-ink-3);margin:4px 0}.input-error{color:var(--c-err);margin:4px 0}.input-controls{display:flex;flex-wrap:wrap;gap:4px 12px}.input-inbox button{cursor:pointer;color:var(--c-brand);background:none;padding:3px 0;font-size:12px}.input-inbox button:disabled,.input-inbox button[aria-disabled="true"]{opacity:.45;cursor:default}.stop-facts{line-height:1.7;margin:0 0 8px}
-textarea{display:block;width:100%;resize:vertical;min-height:60px;max-height:140px;margin:6px 0;padding:6px;border:1px solid var(--c-line);border-radius:6px;background:var(--c-bg);color:var(--c-ink)}.drop-before{border-top:2px solid var(--c-brand)}.drop-after{border-bottom:2px solid var(--c-brand)}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+/* 输入行上方安静的几行：没有底色、没有分隔线，行与行靠间距分开；左缘对齐输入框里的字 */
+.input-inbox{display:flex;flex-direction:column;gap:var(--sp-2);max-height:220px;overflow-y:auto;padding:var(--sp-3) var(--sp-3) var(--sp-1) var(--pad-pane);font-size:var(--t-aux-size);line-height:var(--t-aux-lh);color:var(--c-ink-2)}
+summary{width:fit-content;cursor:pointer;font-weight:var(--w-md)}
+.input-row{display:flex;flex-direction:column;gap:2px;padding:var(--sp-1) 0}
+details>.input-row{margin-top:var(--sp-1)}
+/* 行里直接放的按钮只有草稿的「取回输入框」：贴着它那条草稿的左缘，不被纵向排布拉成一整行宽 */
+.input-row>button{align-self:flex-start}
+.input-head{display:flex;gap:var(--sp-3);justify-content:space-between}.input-head time{white-space:nowrap}
+.input-text{font-size:var(--t-body-size);line-height:var(--t-body-lh);color:var(--c-ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(var(--t-body-lh) * 3);overflow:auto}
+.input-error{color:var(--c-err)}
+.input-controls{display:flex;flex-wrap:wrap;gap:0 var(--sp-4)}
+.input-inbox button{height:var(--h-mini);padding:0;font-size:var(--t-aux-size);font-weight:var(--w-md);color:var(--c-ink-2)}
+.input-inbox button:hover{color:var(--c-ink)}
+.input-inbox button:disabled,.input-inbox button[aria-disabled="true"]{opacity:.45;cursor:default}
+.stop-facts{line-height:var(--t-item-lh)}
+textarea{display:block;width:100%;resize:vertical;min-height:60px;max-height:140px;margin:var(--sp-1) 0;padding:var(--sp-2) var(--sp-3);border-radius:var(--r-s);background:var(--c-sel);box-shadow:inset 0 0 0 1px var(--c-line-2);color:var(--c-ink);font-size:var(--t-body-size);line-height:var(--t-body-lh)}
+/* 拖动排序时的落点 */
+.drop-before{box-shadow:inset 0 2px 0 var(--c-ink)}.drop-after{box-shadow:inset 0 -2px 0 var(--c-ink)}
 </style>

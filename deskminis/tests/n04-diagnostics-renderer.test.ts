@@ -179,11 +179,17 @@ describe('N04 诊断组件的实际 setup', () => {
 
 describe('N04 设置页的实际导航与选中分节', () => {
 
-  it('诊断登记在外观与关于之间，点击后仅渲染诊断页并使用 check 图标', async () => {
+  // 改锚（申报，阶段 2 新界面）：旧设置页小节「诊断」用 check 图标；新设计按定稿图给每节换了图标，诊断是 pulse（一条心电线）。
+  // 意图不变：诊断这一节有自己的图标、登记在外观与关于之间、点了只渲染诊断页。
+  it('诊断登记在外观与关于之间，点击后仅渲染诊断页并使用 pulse 图标', async () => {
     // 编译真实设置页的 setup 和模板；子组件保持辅助原有的空壳，用 VNode 类型识别选中了谁。
-    const stage = await runSetup<() => VNode>(
+    const stage = await runSetup<(ctx: object, cache: unknown[]) => VNode>(
       join(__dirname, '../src/renderer/src/ui/StageSettings.vue'), {}, effectScope(), { inlineTemplate: true }
     );
+    // 桩：新模板多了一个不在 v-for 里的按钮（单栏时返回小节列表的「设置」），它的内联处理器由编译器存进渲染缓存，
+    // 渲染函数因此要带着缓存数组调（同 n24-pane 的 s.bindings({}, [])）；同一个数组跨两次渲染复用，与真实组件实例一致。
+    const cache: unknown[] = [];
+    const render = (): VNode => stage.bindings({}, cache);
     const nodes = (node: unknown): VNode[] => {
       if (Array.isArray(node)) return node.flatMap(nodes);
       if (!isVNode(node)) return [];
@@ -195,7 +201,7 @@ describe('N04 设置页的实际导航与选中分节', () => {
       .map(node => typeof node.type === 'object' && 'name' in node.type ? String(node.type.name) : '')
       .filter(name => name.startsWith('./settings/'));
     try {
-      const before = stage.bindings();
+      const before = render();
       const buttons = nodes(before).filter(node => node.type === 'button');
       const labels = buttons.map(text);
       const index = labels.indexOf('诊断');
@@ -205,13 +211,13 @@ describe('N04 设置页的实际导航与选中分节', () => {
       expect(sections(before)).not.toContain('./settings/SecDiagnostics.vue');
       const icon = nodes(buttons[index]).find(node =>
         typeof node.type === 'object' && 'name' in node.type && node.type.name === './UiIcon.vue');
-      expect(icon?.props?.name).toBe('check');
+      expect(icon?.props?.name).toBe('pulse');
 
       // 调实际按钮上的处理器，再执行同一渲染闭包，不能只把 sec 手工改成诊断。
       const click = buttons[index].props?.onClick;
       expect(click).toBeTypeOf('function');
       click();
-      const after = stage.bindings();
+      const after = render();
       expect(sections(after)).toEqual(['./settings/SecDiagnostics.vue']);
       const selected = nodes(after).filter(node => node.type === 'button' && node.props?.['aria-pressed'] === true);
       expect(selected.map(text)).toEqual(['诊断']);

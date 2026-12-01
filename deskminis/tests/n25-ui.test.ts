@@ -99,11 +99,18 @@ describe('N25 split rows and review preference', () => {
 });
 
 describe('N25 step states and thought lifecycle', () => {
-  it('four labeled states and matching live heading pending dot', async () => {
+  // 改锚（申报，阶段 2 新界面）：旧设计四种状态都是带 aria-label 的圆点（dot pending / dot / dot bad / dot intr），收起时只有组头一个进行中的点；
+  // 新设计步数不多时收起也逐步列出，成功是带「成功」标签的对勾、进行中是带「进行中」标签的闪动小点，失败与中断直接写成看得见的字。
+  // 意图不变：四种状态各有读得出来的名字，展开后实时组头上的进行中记号与步骤行上的是同一种。
+  it('four named states (labeled check and pulsing dot, failed and interrupted written out) and matching live heading pending dot', async () => {
     const v = await view('StepGroup', { live: true, steps: ['pending', 'ok', 'failed', 'interrupted'].map(status => ({ status, name: 'tool', title: status })) });
-    expect(v.render().filter(n => n.props?.role === 'img').map(n => [n.props!.class, n.props!['aria-label']])).toEqual([['dot pending', '进行中']]);
+    const marks = () => v.render().filter(n => n.props?.role === 'img').map(n => [n.props!.class, n.props!['aria-label']]);
+    const words = () => v.render().filter(n => cls(n, 'st') && typeof n.children === 'string').map(n => [n.props!.class, n.children]);
+    expect(marks()).toEqual([['dot', '进行中'], ['st', '成功']]);
+    expect(words()).toEqual([['st bad', '失败'], ['st intr', '已中断 · 结果未知']]);
     v.render().find(n => n.type === 'button')!.props!.onClick();
-    expect(v.render().filter(n => n.props?.role === 'img').map(n => [n.props!.class, n.props!['aria-label']])).toEqual([['dot pending', '进行中'], ['dot pending', '进行中'], ['dot', '成功'], ['dot bad', '失败'], ['dot intr', '已中断 · 结果未知']]);
+    expect(marks()).toEqual([['dot', '进行中'], ['dot', '进行中'], ['st', '成功']]);
+    expect(words()).toEqual([['st bad', '失败'], ['st intr', '已中断 · 结果未知']]);
   });
   it('live thought stays open and aria disabled, history freely opens with original body then cleans without events', async () => {
     const live = await view('ThinkBlock', { text: 'live body', live: true });

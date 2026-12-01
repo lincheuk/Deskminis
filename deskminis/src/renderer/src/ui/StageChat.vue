@@ -1,6 +1,6 @@
 <script setup lang="ts">
-/** T 波：会话视图（设计稿 §3）。内容定宽居中 760，回合之间靠间距分隔而非分隔线。
- *  用户消息右对齐浅底块，助手输出**满宽文档式**（不进气泡），工具调用收进 StepGroup。 */
+/** T 波：会话视图（设计稿 §3）。回合之间靠间距分隔而非分隔线，没有气泡：
+ *  用户消息是左对齐的一行粗体加时间，助手输出**文档式**正文，工具调用收进 StepGroup。 */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useChat } from '../stores/chat';
 import type { MdNode } from '../lib/markdown/parse';
@@ -11,7 +11,7 @@ import { turnMarkdown } from '../lib/turn-text';
 import { formatDuration } from '../lib/time/duration';
 import { fmtHHMM } from '../lib/time/hhmm';
 import { permsOf, waitingElsewhere } from '../lib/perm/scope';
-import { isResultCarrier, lastTurnStart, stepStatus, toolResultsById, type StepStatus } from '../lib/steps/status';
+import { isResultCarrier, lastTurnStart, listedInFlow, stepStatus, toolResultsById, type StepStatus } from '../lib/steps/status';
 import { useLastTurnLive } from '../lib/steps/live';
 import { ATTACHMENT_GUEST_PREFIX, ATTACHMENT_MODEL_HINT } from '@shared/attachments';
 import { chipOf, CHIP_ACTION_TEXT, type AttachmentChip } from '../lib/attach/status';
@@ -134,12 +134,15 @@ const turns = computed<Turn[]>(() => {
         t.blocks.push({ kind: 'text', mid: m.id, text: p.value, nodes: historyMarkdown.nodes(m.id, p.value) });
       } else if (p?.type === 'toolUse' && isRec(p.value)) {
         const r = typeof p.value.toolUseId === 'string' ? results.get(p.value.toolUseId) : undefined;
+        // W2b-11a：以前是 `ok: r ? r.ok : true`——配不到结果的一律画成成功。回合不在跑还没有结果，就是被打断了
+        const status = stepStatus(r, i >= liveFrom);
+        // 不列的一步在建块之前就跳过：只有它的回合不会留下空的步骤组，它前后的步骤照旧并进同一组
+        if (!listedInFlow(p.value.name, status)) continue;
         const ti = toolInput(p.value.input);
         const step: Step = {
           name: String(p.value.name ?? ''),
           title: ti.title || String(p.value.name ?? ''),
-          // W2b-11a：以前是 `ok: r ? r.ok : true`——配不到结果的一律画成成功。回合不在跑还没有结果，就是被打断了
-          status: stepStatus(r, i >= liveFrom),
+          status,
           output: r?.output ?? null,
           // 载荷一并带下去：展开区靠它渲 file_edit 差分与参数区（T6e-2 补搬）
           input: ti.raw || undefined,
@@ -193,7 +196,7 @@ function jumpTurn(id: string): void {
  *  B 的回合卡在权限上，卡却出现在 A 的对话流里，在 A 里点「允许」放行的是 B 的操作。 */
 const permsHere = computed(() => permsOf(chat.pendingPerms, chat.activeId));
 /** 其余在等批准的会话（最早在等的排第一）。它们的卡不在这里渲染，得有句话告诉用户：
- *  NavRail 收起、或打开预览变成图标条时看不到行上的盾牌标，没人去批的话那张卡 90 秒后会被自动拒绝。 */
+ *  NavRail 收起、或打开预览变成图标条时看不到行上的「等你批准」，没人去批的话那张卡 90 秒后会被自动拒绝。 */
 const elsewhere = computed(() => waitingElsewhere(chat.pendingPerms, chat.activeId));
 /** 点提示切到最早在等的那个会话：它的卡离超时最近。 */
 function openWaiting(): void {
@@ -383,21 +386,26 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 </script>
 
 <template>
-  <div class="stage" :class="{ narrow: props.narrow }">
+  <!-- .col 同时裹住对话面板与输入区：两处共用一个宽度，才不会各走各的 -->
+  <div class="stage" :class="{ 'pad-tight': props.narrow }">
+   <div class="col">
     <!-- W2b-2：别的会话的回合正卡在权限卡上（卡只在它自己的会话里渲染）。钉在对话流顶部、放在滚动区外面——
          放进滚动区的话，贴底跟随时它在视野上方，用户看不见 -->
-    <div v-if="elsewhere.length" class="col waitrow">
+    <div v-if="elsewhere.length" class="waitrow">
       <button type="button" class="waitbar" @click="openWaiting">
-        <span class="waitic"><UiIcon name="shield" :size="14" /></span>
+        <span class="sig-dot" aria-hidden="true"></span>
         <span class="waitt">另有 {{ elsewhere.length }} 个会话在等你批准</span>
         <span class="waitgo">去批准<UiIcon name="chevronRight" :size="13" /></span>
       </button>
     </div>
+    <!-- 对话面板只包住内容、贴着输入区往上长；内容多到顶了才在面板里滚。面板上方露出光场。 -->
+    <div class="convo">
+    <div class="pane glass">
     <!-- keyup 与 mouseup 同接：键盘用户靠 Shift+方向键选中，只认 mouseup 等于对他们关门 -->
     <div ref="scroller" class="scroll" tabindex="0" @scroll="onScroll"
       @wheel.passive="onWheel" @keydown="onScrollKey" @pointerdown="onScrollPointer"
       @touchstart.passive="onTouchStart" @touchmove.passive="onTouchMove" @mouseup="anno?.onMouseUp($event)" @keyup="anno?.onMouseUp($event)">
-      <div class="col">
+      <div class="flow">
         <section v-for="t in turns" :key="t.id" class="turn" :data-turn-id="t.id">
           <div v-if="t.user" class="urow">
             <div v-if="attsOf(t.user).length" class="uatts">
@@ -414,12 +422,17 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
               </span>
             </div>
             <div v-if="attsMissing(t.user)" class="uatt-hint">{{ ATTACHMENT_MODEL_HINT }}</div>
-            <!-- 用户正文同样可标注：旧 ChatView 两处都挂了 data-anno-root，换壳只留了助手那处。
-                 「我这句里说的是这个意思」是引用追问的常见起点，机制与助手侧完全一样。 -->
-            <div v-if="textOf(t.user)" class="ubub t-chat" data-anno-root :data-mid="t.user.id">{{ textOf(t.user) }}</div>
-            <div class="umeta t-aux tnum">{{ typeof t.user.createdAt === 'number' ? fmtHHMM(t.user.createdAt) : '' }}</div>
+            <!-- 时间跟在正文后面、同一基线；它不在标注根里，标注的偏移才只数用户自己的字。
+                 所以时间不许被选中：从句首拖过行尾会把它带进选区，选区一端落在标注根外，「引用 / 注释」浮条就不出来 -->
+            <p class="uline">
+              <!-- 用户正文同样可标注：旧 ChatView 两处都挂了 data-anno-root，换壳只留了助手那处。
+                   「我这句里说的是这个意思」是引用追问的常见起点，机制与助手侧完全一样。
+                   类名 ubub 是 lib/scroll-anchor 认的锚点，不能改。 -->
+              <span v-if="textOf(t.user)" class="ubub" data-anno-root :data-mid="t.user.id">{{ textOf(t.user) }}</span>
+              <time class="umeta">{{ typeof t.user.createdAt === 'number' ? fmtHHMM(t.user.createdAt) : '' }}</time>
+            </p>
           </div>
-          <div v-for="(b, i) in t.blocks" :key="i" class="ablock">
+          <div v-for="(b, i) in t.blocks" :key="i" class="ablock" :class="`k-${b.kind}`">
             <MarkdownView
               v-if="b.kind === 'text'" class="t-chat"
               :nodes="b.nodes!" data-anno-root :data-mid="b.mid"
@@ -428,11 +441,8 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
             <StepGroup v-else :steps="b.steps!" />
           </div>
           <div v-if="(t.blocks.some(b => b.kind === 'text') || elapsed(t)) && !(lastTurnLive && t === turns[turns.length - 1])" class="turn-actions">
-            <button v-if="t.blocks.some(b => b.kind === 'text')" type="button" class="turn-copy" aria-label="复制这条回复" @click="copyTurn(t)">
-              <UiIcon :name="copiedTurn === t.id ? 'check' : 'copy'" :size="13" />
-              <span>{{ copiedTurn === t.id ? '已复制' : '复制' }}</span>
-            </button>
-            <span v-if="elapsed(t)" class="turn-elapsed t-aux tnum">用时 {{ elapsed(t) }}</span>
+            <button v-if="t.blocks.some(b => b.kind === 'text')" type="button" class="turn-copy" aria-label="复制这条回复" @click="copyTurn(t)">{{ copiedTurn === t.id ? '已复制' : '复制' }}</button>
+            <span v-if="elapsed(t)" class="turn-elapsed tnum">用时 {{ elapsed(t) }}</span>
           </div>
         </section>
 
@@ -442,23 +452,18 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
         <!-- V2：事件条（降级/压缩/卸载/修剪/重试/出错/同步）——出错这条带重试入口 -->
         <EventNotes />
 
-        <!-- V1：权限卡。**没有它，agent 一请求权限就无声卡死到超时**——
-             T 波换壳时这块被落在旧组件树里，是当时最严重的一处漏接。
-             W2b-2：只渲染当前会话自己的卡，别的会话在等由顶部提示行与 NavRail 的盾牌标交代 -->
-        <div v-for="p in permsHere" :key="p.requestId" class="ablock">
-          <PermCard :perm="p" />
-        </div>
-
         <div v-if="chat.lastError" class="err t-body">
-          <UiIcon name="alert" :size="16" /><span>{{ chat.lastError }}</span>
+          <UiIcon name="alert" :size="14" /><span>{{ chat.lastError }}</span>
         </div>
       </div>
       <div ref="bottomAnchor" class="bottom-anchor" aria-hidden="true"></div>
     </div>
+    </div>
+    </div>
 
     <AnnoLayer ref="anno" :host="scroller" @quote="onQuote" />
 
-    <!-- Y5 锚点导航轨：≥3 回合才显示；实时回合一个脉动点 -->
+    <!-- Y5 锚点导航轨：≥3 回合才显示；实时回合的点闪动 -->
     <nav v-if="railVisible" class="trail" aria-label="回合导航">
       <button
         v-for="t in turns" :key="t.id" type="button" class="tdot"
@@ -472,11 +477,24 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
     </nav>
 
     <div class="dock">
+      <!-- 回到底部浮在对话面板底边上，出现、消失都不推动下面的输入区 -->
       <div v-if="backVisible" class="backrow">
         <button type="button" class="back-bottom" aria-label="回到底部" @click="backToBottom">回到底部</button>
       </div>
-      <div class="col"><Composer ref="composer" variant="chat" /></div>
+      <!-- 输入区：批准条贴在输入行上方，两者同一块玻璃。批准条不进对话流、不盖对话：
+           用户要一边看上面的内容一边决定放不放行。
+           V1：没有批准条，agent 一请求权限就无声卡死到超时。
+           W2b-2：只渲染当前会话自己的，别的会话在等由顶部提示行与左栏的「等你批准」交代 -->
+      <div class="dockbox glass-dock">
+        <!-- 并行的工具调用会同时弹好几张批准条：它们收在自己这一段里滚，不把输入行和停止键顶出窗口。
+             这一层不挂条件：批准条的祖先链上不许有 v-if，没有批准条时它是空的、不占高度 -->
+        <div class="perms">
+          <PermCard v-for="p in permsHere" :key="p.requestId" :perm="p" />
+        </div>
+        <Composer ref="composer" variant="chat" />
+      </div>
     </div>
+   </div>
   </div>
 </template>
 
@@ -485,94 +503,111 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
   /* 注释层是 absolute inset:0，需要这个定位上下文 */
   position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column;
 }
-.scroll { flex: 1; min-height: 0; overflow-y: auto; }
-.col { width: min(var(--w-stage), 100% - var(--sp-8) * 2); margin: 0 auto; }
-/* 分栏态：对话退居左侧一条，不再定宽居中——420 列里再留 24 边距就没内容位置了 */
-.stage.narrow { border-right: 1px solid var(--c-line); }
-.stage.narrow .col { width: 100%; padding-left: var(--sp-5); padding-right: var(--sp-5); }
-.stage.narrow .ubub { max-width: 92%; }
-.scroll .col { padding: var(--sp-7) 0 var(--sp-8); display: flex; flex-direction: column; gap: var(--sp-8); }
-
-/* 回合之间靠间距分隔，不画线——线会把对话切成表格 */
-.turn { display: flex; flex-direction: column; gap: var(--sp-5); }
-
-.urow { display: flex; flex-direction: column; align-items: flex-end; gap: var(--sp-1); }
-.ubub {
-  max-width: 82%; padding: var(--sp-4) var(--sp-5);
-  /* 浅蓝紫底（AionUi --message-user-bg）：用户消息要一眼分得出来源，灰底混在界面里 */
-  background: var(--c-brand-soft); color: var(--c-ink);
-  /* 右上缺角：来源侧一目了然（AionUi 同形） */
-  border-radius: var(--r-m) 4px var(--r-m) var(--r-m);
-  white-space: pre-wrap; word-break: break-word;
+.col {
+  width: min(var(--w-stage), 100%); margin: 0 auto; flex: 1; min-height: 0;
+  display: flex; flex-direction: column; gap: var(--gap);
 }
-.umeta { color: var(--c-ink-3); }
+.convo { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+/* 玻璃画在不滚动的 .pane 上，里面的 .scroll 才滚：玻璃层是绝对定位的，放在滚动容器里会跟着内容跑掉 */
+.pane { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 26px var(--pad-pane) 24px; }
+.flow { display: flex; flex-direction: column; gap: var(--sp-8); }
+
+/* 回合之间靠间距分隔，不画线——线会把对话切成表格。
+   回合里的块之间 20px；思考与紧随的工具步骤是同一段「怎么做」，只隔 10px */
+.turn { display: flex; flex-direction: column; }
+.turn > * + * { margin-top: var(--sp-5); }
+.turn > .k-think + .k-steps { margin-top: 10px; }
+.turn > .turn-actions { margin-top: var(--sp-2); }
+
+.urow { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-2); }
+.uline { max-width: var(--w-measure); font-size: var(--t-h2-size); line-height: 26px; font-weight: var(--w-bd); color: var(--c-ink); }
+/* 与时间之间的空当挂在正文末尾：窄处时间折到下一行时贴着行首，不带一截缩进 */
+.ubub { margin-right: 14px; white-space: pre-wrap; word-break: break-word; }
+.umeta {
+  white-space: nowrap; -webkit-user-select: none; user-select: none;
+  font-family: var(--f-mono); font-size: var(--t-code-size); font-weight: 400; color: var(--c-ink-3);
+}
 
 .ablock { color: var(--c-ink); }
 .ablock :deep(.md) { font-size: var(--t-chat-size); line-height: var(--t-chat-lh); }
-.turn-actions { display: flex; align-items: center; gap: var(--sp-3); user-select: none; }
-.turn-elapsed { color: var(--c-ink-3); white-space: nowrap; }
+/* 回合末尾的「复制」「用时」只是两段小字 */
+.turn-actions {
+  display: flex; align-items: center; gap: var(--sp-3); -webkit-user-select: none; user-select: none;
+  font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-3);
+}
+.turn-elapsed { white-space: nowrap; }
 .turn-copy {
-  display: inline-flex; align-items: center; gap: var(--sp-2); padding: var(--sp-1) var(--sp-2);
-  border: 0; border-radius: var(--r-s); background: transparent; color: var(--c-ink-3); cursor: pointer;
-  font-family: inherit; font-size: var(--t-aux-size); line-height: var(--t-aux-lh);
+  height: var(--h-mini); margin-left: calc(-1 * var(--sp-2)); padding: 0 var(--sp-2);
+  border-radius: var(--r-xs); cursor: pointer; color: var(--c-ink-3);
 }
-.turn-copy:hover { background: var(--c-bg-2); color: var(--c-ink); }
-.waiting { color: var(--c-ink-3); }
+.turn-copy:hover { background: var(--c-bg-1); color: var(--c-ink); }
 
-.err {
-  display: flex; align-items: center; gap: var(--sp-3);
-  padding: var(--sp-4) var(--sp-5); border-radius: var(--r-m);
-  background: var(--c-err-soft); color: var(--c-err);
-}
+/* 出错只是一行错误色的字，不铺红底 */
+.err { display: flex; align-items: flex-start; gap: var(--sp-2); color: var(--c-err); }
 /* 图标不许被挤扁：绑定错误这类长报错折成好几行时，flex 默认的 shrink 会把图标压成一个点（W2a-6 实拍所见），
    与 EventNotes 的 .note 同一写法 */
 .err :deep(svg) { flex: 0 0 auto; }
+/* 折成多行时图标跟第一行走：下移 4px 与第一行文字居中 */
+.err :deep(svg) { margin-top: var(--sp-1); }
 
 .bottom-anchor { height: 0; }
-.backrow { display: flex; justify-content: center; padding: var(--sp-2) 0; }
+.backrow { position: relative; height: 0; }
 .back-bottom {
-  padding: var(--sp-2) var(--sp-4); border: 1px solid var(--c-line); border-radius: var(--r-pill);
-  background: var(--c-bg-2); color: var(--c-ink-2); cursor: pointer;
-  font-family: inherit; font-size: var(--t-aux-size); line-height: var(--t-aux-lh);
+  position: absolute; left: 50%; bottom: calc(var(--gap) + var(--sp-2)); transform: translateX(-50%);
+  height: var(--h-mini); padding: 0 var(--sp-3); border-radius: var(--r-pill); cursor: pointer; white-space: nowrap;
+  background: var(--c-bg); box-shadow: inset 0 0 0 1px var(--c-line-2);
+  color: var(--c-ink-2); font-size: var(--t-aux-size);
 }
-.back-bottom:hover { background: var(--c-bg-3); color: var(--c-ink); }
-.dock { flex: 0 0 auto; padding: 0 0 var(--sp-6); background: var(--c-bg); }
+.back-bottom:hover { color: var(--c-ink); }
+/* 输入区放不下时可以被压矮，压掉的只有批准条那一段：输入行不缩，输入框和停止键始终在窗口里 */
+.dock { min-height: 0; display: flex; flex-direction: column; }
+/* 不能用 overflow: hidden 裁圆角：输入行的菜单要从这里向上弹出去。圆角交给头尾两个子元素自己带：
+   头是批准条那一段，它空着的时候轮到输入行 */
+.dockbox { min-height: 0; display: flex; flex-direction: column; }
+.perms:empty + * { border-top-left-radius: var(--r-l); border-top-right-radius: var(--r-l); }
+.dockbox > :last-child { flex: 0 0 auto; border-bottom-left-radius: var(--r-l); border-bottom-right-radius: var(--r-l); }
+/* 批准条至多占窗口高的一半多一点（一张带差分预览的放得下），再多在这一段里滚：上面的对话留得住，用户才能对着上文决定放不放行。
+   这一段的上圆角用 clip-path 裁：border-radius 只裁得到内容，滚动条不跟着圆，方角会顶出玻璃的圆角 */
+.perms { max-height: 55dvh; overflow-y: auto; clip-path: inset(0 round var(--r-l) var(--r-l) 0 0); }
+/* 滚动条占的那一道也铺批准条的底色，不然右缘露出一条玻璃 */
+.perms::-webkit-scrollbar-track { background: var(--c-strip); }
 
-/* W2b-2 别的会话在等批准的提示行：与权限卡、任务面板的「等你批准」同一图标同一令牌（盾牌 + 警示色）。
-   正文用主文字色——橙字压在浅橙底上对比度不到 3:1（PermCard .note 同一取舍）；「去批准」是去处，走链接色 */
-.waitrow { flex: 0 0 auto; padding-top: var(--sp-3); }
+/* W2b-2 别的会话在等批准的提示行：与左栏会话行、任务面板的「等你批准」同一个标记（信号点 .sig-dot）。
+   橙色只在信号点上；整行是一条选中色的底，正文用主文字色，「去批准」是去处，淡一档 */
+.waitrow { flex: 0 0 auto; }
 .waitbar {
-  display: flex; align-items: center; gap: var(--sp-2); width: 100%;
-  padding: var(--sp-2) var(--sp-4); border-radius: var(--r-s); cursor: pointer; text-align: left;
-  background: var(--c-warn-soft); color: var(--c-ink);
-  font-family: inherit; font-size: var(--t-item-size); line-height: var(--t-item-lh); font-weight: var(--w-md);
+  display: flex; align-items: center; gap: 10px; width: 100%; height: var(--h-row);
+  padding: 0 var(--sp-3) 0 calc(var(--pad-pane) - 18px); border-radius: var(--r-s); text-align: left;
+  background: var(--c-sel); box-shadow: var(--sh-sel); color: var(--c-ink);
+  font-size: var(--t-body-size); font-weight: var(--w-md);
 }
-.waitbar:hover { filter: brightness(.97); }
-.waitic { display: inline-flex; flex: 0 0 auto; color: var(--c-warn); }
-.waitt { flex: 1; min-width: 0; }
-.waitgo { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; color: var(--c-link); }
+.waitbar:hover { filter: brightness(1.03); }
+.waitt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.waitgo { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; color: var(--c-ink-2); font-weight: 400; }
 
 /* Y5 锚点导航轨：右缘竖点（绝对定位吃 .stage 的 position:relative）。点多时轨内静默滚动；
-   z-index 15 < 50 槽位；焦点环走 theme.css 全局，不在这里另写一份。 */
+   z-index 15 < 50 槽位；焦点环走 theme.css 全局，不在这里另写一份。
+   按钮比点大一圈，小点也点得到，又窄到落在面板最窄的 16px 留白里、不压正文；墨色系，正在进行的回合闪动 */
 .trail {
-  position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 15;
-  display: flex; flex-direction: column; gap: 7px; align-items: center;
-  max-height: 55%; overflow-y: auto; scrollbar-width: none; padding: 4px 2px;
+  position: absolute; right: 0; top: 50%; transform: translateY(-50%); z-index: 15;
+  display: flex; flex-direction: column; align-items: center;
+  max-height: 55%; overflow-y: auto; scrollbar-width: none; padding: var(--sp-1);
 }
 .tdot {
-  width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; padding: 0;
-  background: var(--c-ink-4); cursor: pointer; opacity: .7;
+  width: 12px; height: 14px; flex: 0 0 auto; padding: 0; cursor: pointer;
+  display: flex; align-items: center; justify-content: center; color: var(--c-ink-4);
 }
-.tdot:hover { background: var(--c-brand); opacity: 1; }
-.tdot.live { background: var(--c-brand); opacity: 1; animation: railpulse 1.6s ease-in-out infinite; }
-@keyframes railpulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: .55; } }
+.tdot::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tdot:hover { color: var(--c-ink-2); }
+.tdot.live { color: var(--c-ink); animation: dm-think-pulse 1.6s ease-in-out infinite; }
 
-/* V6 附件 chip：历史里只显示文件名，点开走预览区（原图铺开会把对话挤没） */
-.uatts { display: flex; gap: var(--sp-2); flex-wrap: wrap; justify-content: flex-end; margin-bottom: var(--sp-2); }
+/* V6 附件 chip：历史里只显示文件名，点开走预览区（原图铺开会把对话挤没）。与正文同样左对齐，安静的小块 */
+.uatts { display: flex; gap: var(--sp-2); flex-wrap: wrap; }
 .uatt {
   display: inline-flex; align-items: center; gap: var(--sp-2); max-width: 220px;
   height: var(--h-mini); padding: 0 var(--sp-3); border-radius: var(--r-s); cursor: pointer;
-  background: var(--c-bg-2); color: var(--c-ink-2); font-family: inherit; font-size: var(--t-aux-size);
+  background: var(--c-bg-2); color: var(--c-ink-2); font-size: var(--t-aux-size);
 }
 .uatt:hover { background: var(--c-bg-3); color: var(--c-ink); }
 .uatt span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -582,12 +617,12 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 .uatt:disabled { cursor: default; }
 .uatt:disabled:hover { background: var(--c-bg-2); color: var(--c-ink-2); }
 .uatt-state { flex: none; font-style: normal; color: var(--c-ink-3); white-space: nowrap; }
-.uatt.is-warn .uatt-state { color: var(--c-warn, var(--c-ink-2)); }
-.uatt.is-err .uatt-state { color: var(--c-err, var(--c-ink-2)); }
+.uatt.is-warn .uatt-state { color: var(--c-warn); }
+.uatt.is-err .uatt-state { color: var(--c-err); }
 .uatt-act {
-  height: var(--h-mini); padding: 0 var(--sp-3); border: 0; border-radius: var(--r-s); cursor: pointer;
-  background: transparent; color: var(--c-brand, var(--c-ink)); font-family: inherit; font-size: var(--t-aux-size);
+  height: var(--h-mini); padding: 0 var(--sp-2); border-radius: var(--r-xs); cursor: pointer;
+  color: var(--c-ink-2); font-size: var(--t-aux-size);
 }
-.uatt-act:hover { background: var(--c-bg-2); }
-.uatt-hint { margin-bottom: var(--sp-2); text-align: right; color: var(--c-ink-3); font-size: var(--t-aux-size); }
+.uatt-act:hover { background: var(--c-bg-1); color: var(--c-ink); }
+.uatt-hint { color: var(--c-ink-3); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); }
 </style>

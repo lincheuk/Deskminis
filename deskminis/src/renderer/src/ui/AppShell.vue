@@ -1,17 +1,21 @@
 <script setup lang="ts">
-/** T 波：应用外壳（设计稿 §3）。三区栅格 TopBar / [NavRail | Stage | AsideDock]。
+/** 应用外壳：顶栏 + [左栏 | 舞台 | 右栏]，整窗铺一片光场。
  *
- *  与旧 App.vue 的实质差别：
- *  ① Stage 内容**定宽居中**（--w-stage 760），不再撑满列宽——长行难读是旧 UI 通病；
- *  ② Aside（右栏工作台）**默认展开**（wsOpen 初值 true），标题栏「工作台」钮与托盘「切换右栏」开合它。
- *     设计稿写的是默认收起；T6b 之后工作区绑定入口只在右栏「文件」tab 里，收起就把它藏进了二级界面，
- *     所以 0.3.0 保持展开，「默认收起、有产出物时自动展开」排在 W8a（W2b-11a 订正：这里原写「默认收起」，与实现相反）；
- *  ③ 欢迎态与会话态是 Stage 内两个**并列视图**，不再靠 v-if 在同一棵组件树上叠条件。 */
+ *  三栏按窗口分档收放（lib/tier）：先收右栏，再收左栏，对话和批准条在任何宽度下都在。
+ *  左栏与右栏各有两种形态：在三栏里占一列（开合由用户说了算，默认开），
+ *  或者盖在对话上的浮层（默认收着，换视图、换会话、换档位时自动收起）。
+ *    超宽：两栏都占列。
+ *    宽、中：左栏占列；右栏从右侧滑出。
+ *    窄：左栏是从左缘滑出的抽屉，右栏是底部面板（每次打开都从半屏起，可拉满），两者都带遮罩。
+ *  新会话页照定稿不带右栏那一列、内容落在窗口正中：右栏在这一页上任何档位都是浮层，默认收着。
+ *  这一页上点开文件，预览独占舞台（没有对话列可以并排），点标签栏的「会话」标签回来。
+ *  欢迎态与会话态是舞台内两个并列视图；管理页共用一块居中的玻璃面板。 */
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useChat } from '../stores/chat';
 import { subscribeTrayMenu } from '../lib/tray/menu';
 import TopBar from './TopBar.vue';
-import { toggleTheme } from '../lib/theme';
+import { tier } from '../lib/tier';
+import { permsOf } from '../lib/perm/scope';
 import NavRail from './NavRail.vue';
 import StageWelcome from './StageWelcome.vue';
 import StageChat from './StageChat.vue';
@@ -28,10 +32,50 @@ import StageMarket from './StageMarket.vue';
 import TerminalPane from './TerminalPane.vue';
 
 const chat = useChat();
-const railOpen = ref(true);
-const wsOpen = ref(true);
+/** 主视图：chat（欢迎/会话由 activeId 决定）| cron | assistants | settings | devices */
+const view = ref<'chat' | 'search' | 'cron' | 'assistants' | 'market' | 'settings' | 'devices'>('chat');
+/** 会话态 = 选中了会话且它已有消息；否则欢迎态。 */
+const inChat = computed(() => !!chat.activeId && chat.messages.length > 0);
+
+/** 占列形态下两栏开没开。 */
+const railPinned = ref(true);
+const asidePinned = ref(true);
+/** 浮层形态下此刻打开的是哪一个；同一时间只开一个。 */
+const overlay = ref<'rail' | 'aside' | null>(null);
+const railFloats = computed(() => tier.value === 'narrow');
+const asideFloats = computed(() => tier.value !== 'xwide' || !inChat.value);
+const railOpen = computed(() => (railFloats.value ? overlay.value === 'rail' : railPinned.value));
+const wsOpen = computed(() => (asideFloats.value ? overlay.value === 'aside' : asidePinned.value));
+function toggleRail(): void {
+  if (railFloats.value) overlay.value = overlay.value === 'rail' ? null : 'rail';
+  else railPinned.value = !railPinned.value;
+}
 /** 右栏开合。标题栏的「工作台」钮与托盘菜单的「切换右栏」走这同一个函数（W2b-11a）。 */
-function toggleAside(): void { wsOpen.value = !wsOpen.value; }
+function toggleAside(): void {
+  if (!asideFloats.value) asidePinned.value = !asidePinned.value;
+  // 右栏只在对话视图里有（托盘菜单在管理页也能点到这里）：没有右栏时不能只留一层遮罩
+  else if (asideHere.value) overlay.value = overlay.value === 'aside' ? null : 'aside';
+}
+/** 底部面板拉满了没有（只在窄档有意义）。 */
+const sheetFull = ref(false);
+function closeOverlay(): void { overlay.value = null; }
+/** 窄档的浮层带遮罩、盖着舞台：在里面选了去处（页面、会话、文件、一次改动）就收起，
+ *  不然结果开在遮罩后面，看着像没点上。中、宽档滑出的右栏不带遮罩，连着点几个文件不该每次都收。 */
+function closeScrimmed(): void { if (tier.value === 'narrow') closeOverlay(); }
+/** 浮层开着时 Esc 只收浮层：在捕获阶段接住，不再往下传。对话里聚焦着的批准条自己也认 Esc（拒绝），
+ *  窄档下它正被浮层和遮罩盖着，传下去就是替用户拒绝了一个他看不见的请求。 */
+function overlayKey(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return;
+  event.stopPropagation();
+  closeOverlay();
+}
+watch(overlay, (now) => {
+  // 不管从哪条路关掉或换成另一个浮层（顶栏开关、Esc、遮罩），底部面板下次打开都从半屏起
+  sheetFull.value = false;
+  if (now) window.addEventListener('keydown', overlayKey, true);
+  else window.removeEventListener('keydown', overlayKey, true);
+});
+onScopeDispose(() => window.removeEventListener('keydown', overlayKey, true));
 /** 终端抽屉。默认收起——它是「需要时拉出来」的东西，常驻会白占 260px 高度。
  *  组件只在打开时挂载（v-if 不是 v-show）：xterm 是重实例，不用时不该活着。 */
 const termOpen = ref(false);
@@ -46,6 +90,7 @@ function openDoc(p: string): void {
   if (!openDocs.value.includes(p)) openDocs.value.push(p);
   previewPath.value = p;
   reviewId.value = null;
+  closeScrimmed();
 }
 function closeDoc(p: string): void {
   const i = openDocs.value.indexOf(p);
@@ -60,11 +105,29 @@ function pickTab(p: string | null): void {
 }
 /** 标签栏把哪一个标成当前。审阅面板开着时舞台上既不是哪个文档也不是纯对话：一个都不标（undefined 对不上任何标签）。 */
 const activeTab = computed(() => (reviewId.value ? undefined : previewPath.value));
-/** 主视图：chat（欢迎/会话由 activeId 决定）| cron | assistants | settings | devices */
-const view = ref<'chat' | 'search' | 'cron' | 'assistants' | 'market' | 'settings' | 'devices'>('chat');
 
-/** 会话态 = 选中了会话且它已有消息；否则欢迎态。 */
-const inChat = computed(() => !!chat.activeId && chat.messages.length > 0);
+/** 顶栏标题：管理页显示页名，会话显示会话名，欢迎态显示「新会话」。 */
+const PAGE_TITLE = { search: '搜索会话', cron: '定时任务', assistants: '助手', market: '扩展市场', devices: '设备', settings: '设置' } as const;
+const title = computed(() => {
+  if (view.value !== 'chat') return PAGE_TITLE[view.value];
+  return (inChat.value && chat.sessions.find(x => x.id === chat.activeId)?.title) || '新会话';
+});
+/** 产出物预览打开时左栏收成图标条，把宽度让给并排的对话列和预览；抽屉形态不收。
+ *  新会话页上预览独占舞台，没有对话列要让，不收。 */
+const railMini = computed(() => !!previewPath.value && inChat.value && !railFloats.value);
+const railCol = computed(() => (railFloats.value || !railOpen.value ? null : railMini.value ? 'mini' : 'full'));
+/** 右栏只在对话视图里有（会话和新会话页），管理页没有。新会话页也要打得开：绑定工作目录、
+ *  粘贴路径、恢复默认沙箱的入口都在右栏里，发第一条消息之前就用得上。 */
+const asideHere = computed(() => view.value === 'chat');
+const asideCol = computed(() => !asideFloats.value && wsOpen.value && asideHere.value);
+// 换了视图、窗口换了档位、右栏换了形态（超宽档发出第一条消息后从浮层变成占列）：浮层收起
+watch([view, tier, asideFloats], closeOverlay);
+// 换了会话也收。从没有会话到刚建出来的那一个不算：新会话页的右栏里选目录、粘贴路径会先建会话，
+// 这时收起，路径无效的报错就跟着右栏一起不见了
+watch(() => chat.activeId, (_now, before) => { if (before) closeOverlay(); });
+// 当前会话又来了一个批准请求也收：抽屉、底部面板、滑出的右栏都盖着对话列，卡压在下面没人看见，90 秒后就被自动拒绝。
+// 只在请求变多的那一下收——卡已经等着时用户自己打开浮层（比如批之前先看一眼文件）不拦
+watch(() => permsOf(chat.pendingPerms, chat.activeId).length, (now, before) => { if (now > before) closeOverlay(); });
 
 onMounted(() => { void chat.init(); });
 
@@ -78,6 +141,8 @@ onScopeDispose(subscribeTrayMenu((window as any).deskminis, {
 
 // 会话切换：上一会话的预览路径在新会话里没有意义
 watch(() => chat.activeId, () => { previewPath.value = null; openDocs.value = []; reviewId.value = null; });
+// 审阅面板和预览一样要从遮罩后面露出来（模板里是内联赋值，接在这里）
+watch(reviewId, (id) => { if (id) closeScrimmed(); });
 // 产物卡/其它入口写入的待预览路径（store 既有字段）——消费即清空
 watch(() => chat.pendingFilePreview, (p) => {
   if (!p) return;
@@ -88,6 +153,12 @@ watch(() => chat.pendingFilePreview, (p) => {
 /** 本机分栏偏好。默认不写内联宽度，保留主题原有的逐像素布局。 */
 const split = ref<HTMLElement | null>(null);
 const paneOpen = computed(() => !!previewPath.value || !!reviewId.value);
+// 窄、中两档预览独占，对话列连同批准条不在画面里（样式见 .split.withPreview .chatcol）。当前会话有请求等着时
+// 回到对话：看不见就没人去批，那张卡 90 秒后被自动拒绝。文档的标签留着，批完点一下回去。
+watch(
+  () => paneOpen.value && (tier.value === 'narrow' || tier.value === 'medium') && permsOf(chat.pendingPerms, chat.activeId).length > 0,
+  (covered) => { if (covered) pickTab(null); },
+);
 const WIDTH_KEY = 'deskminis.chatColWidth';
 function readColumnWidth(): number | null {
   try {
@@ -104,7 +175,8 @@ const maxColumnWidth = computed(() => Math.max(320, splitWidth.value - 360));
 const clampColumnWidth = (width: number): number => Math.max(320, Math.min(width, maxColumnWidth.value));
 const columnWidth = computed(() => userWidth.value === null ? defaultWidth.value : clampColumnWidth(userWidth.value));
 const columnStyle = computed(() => !paneOpen.value || userWidth.value === null ? undefined : { flex: '0 0 ' + columnWidth.value + 'px' });
-const handleStyle = computed(() => userWidth.value === null ? undefined : { left: columnWidth.value - 4 + 'px' });
+/** 拖柄 8px 宽，落在对话列与预览之间那道 12px 列距的正中。 */
+const handleStyle = computed(() => userWidth.value === null ? undefined : { left: columnWidth.value + 2 + 'px' });
 const paneDragging = ref(false);
 let columnObserver: ResizeObserver | undefined;
 watch(split, el => {
@@ -182,74 +254,132 @@ onScopeDispose(() => {
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell field" :data-tier="tier">
     <TopBar
-      :rail-open="railOpen" :aside-open="wsOpen" :term-open="termOpen"
-      @toggle-rail="railOpen = !railOpen"
+      :title="title" :rail-open="railOpen" :aside-open="wsOpen" :term-open="termOpen"
+      :rail-col="railCol" :aside-col="asideCol" :aside-toggle="asideHere" :nav-title="view === 'settings'"
+      @toggle-rail="toggleRail"
       @toggle-aside="toggleAside"
       @toggle-term="termOpen = !termOpen"
-      @toggle-theme="toggleTheme"
     />
     <div class="body">
-      <NavRail v-show="railOpen" :view="view" :compact="!!previewPath" @view="v => (view = v)" />
+      <NavRail v-show="railOpen" class="rail" :class="{ floats: railFloats }" :view="view" :compact="railMini" @view="v => { view = v; closeScrimmed(); }" />
 
       <main class="stage">
         <template v-if="view === 'chat'">
-          <template v-if="inChat">
-            <TabBar
-              v-if="openDocs.length" :open="openDocs" :active="activeTab"
-              @pick="pickTab" @close="closeDoc"
-            />
-            <div ref="split" class="split" :class="{ withPreview: paneOpen }" :data-pane-dragging="paneDragging ? '' : undefined">
-              <StageChat class="chatcol" :narrow="!!previewPath || !!reviewId" :style="columnStyle" />
-              <div v-if="paneOpen" class="pane-handle" :style="handleStyle" role="separator" tabindex="0"
-                aria-orientation="vertical" aria-label="调整对话列宽度"
-                :aria-valuenow="columnWidth" :aria-valuemin="320" :aria-valuemax="maxColumnWidth"
-                @mousedown.prevent="clearMouseFocus" @pointerdown="startColumnDrag" @pointermove="moveColumnDrag" @pointerup="endColumnDrag"
-                @pointercancel="finishColumnDrag(false)" @lostpointercapture="finishColumnDrag(false)"
-                @keydown="columnKey" @dblclick="resetColumnWidth"
-              ></div>
-              <ChangeReview v-if="reviewId" :id="reviewId" @close="reviewId = null" @open="openDoc" />
-              <PreviewPane v-else-if="previewPath" :path="previewPath" @close="closeDoc(previewPath)" />
-            </div>
-          </template>
-          <StageWelcome v-else @view="v => (view = v)" />
+          <TabBar
+            v-if="openDocs.length" :open="openDocs" :active="activeTab"
+            @pick="pickTab" @close="closeDoc"
+          />
+          <!-- 新会话页（会话建了、还没发消息）也能从右栏的文件树点开文件：没有对话列，预览独占。
+               新会话页这时只是藏起来（v-show）：卸掉的话输入卡里打了一半的字就没了 -->
+          <div v-if="inChat || paneOpen" ref="split" class="split" :class="{ withPreview: paneOpen }" :data-pane-dragging="paneDragging ? '' : undefined">
+            <StageChat v-if="inChat" class="chatcol" :narrow="!!previewPath || !!reviewId" :style="columnStyle" />
+            <div v-if="inChat && paneOpen" class="pane-handle" :style="handleStyle" role="separator" tabindex="0"
+              aria-orientation="vertical" aria-label="调整对话列宽度"
+              :aria-valuenow="columnWidth" :aria-valuemin="320" :aria-valuemax="maxColumnWidth"
+              @mousedown.prevent="clearMouseFocus" @pointerdown="startColumnDrag" @pointermove="moveColumnDrag" @pointerup="endColumnDrag"
+              @pointercancel="finishColumnDrag(false)" @lostpointercapture="finishColumnDrag(false)"
+              @keydown="columnKey" @dblclick="resetColumnWidth"
+            ></div>
+            <ChangeReview v-if="reviewId" :id="reviewId" @close="reviewId = null" @open="openDoc" />
+            <PreviewPane v-else-if="previewPath" :path="previewPath" @close="closeDoc(previewPath)" />
+          </div>
+          <StageWelcome v-if="!inChat" v-show="!paneOpen" @view="v => (view = v)" />
         </template>
-        <StageSearch v-else-if="view === 'search'" @view="v => (view = v)" />
-        <StageCron v-else-if="view === 'cron'" />
-        <StageAssistants v-else-if="view === 'assistants'" />
-        <StageMarket v-else-if="view === 'market'" />
-        <StageDevices v-else-if="view === 'devices'" />
-        <StageSettings v-else />
+        <!-- 设置自带两栏（小节列落在光场上，内容在玻璃里）；其余管理页共用一块居中的玻璃面板，只包住内容，内容多了在面板里滚 -->
+        <StageSettings v-else-if="view === 'settings'" />
+        <div v-else class="page glass">
+          <StageSearch v-if="view === 'search'" @view="v => (view = v)" />
+          <StageCron v-else-if="view === 'cron'" @view="v => (view = v)" />
+          <StageAssistants v-else-if="view === 'assistants'" @view="v => (view = v)" />
+          <StageMarket v-else-if="view === 'market'" />
+          <StageDevices v-else-if="view === 'devices'" />
+        </div>
         <TerminalPane v-if="termOpen" @close="termOpen = false" />
       </main>
 
-      <WorkspacePanel
-        v-show="wsOpen && view === 'chat'"
-        :selected="previewPath" :reviewing="reviewId"
-        @open="openDoc" @review="id => (reviewId = id)"
-      />
+      <aside
+        v-show="wsOpen && asideHere" class="aside" aria-label="会话面板"
+        :class="asideFloats ? ['floats', { full: sheetFull }] : 'glass-2'"
+      >
+        <button
+          v-if="tier === 'narrow'" type="button" class="grab"
+          :aria-label="sheetFull ? '收成半屏' : '拉满'" @click="sheetFull = !sheetFull"
+        ></button>
+        <WorkspacePanel
+          :selected="previewPath" :reviewing="reviewId"
+          @open="openDoc" @review="id => (reviewId = id)"
+        />
+      </aside>
+      <!-- 遮罩「点空白处收起」的键盘等价物是 Esc（overlayKey）；写成 .self 表明它是遮罩而不是一个控件 -->
+      <div v-if="overlay && tier === 'narrow'" class="scrim" @click.self="closeOverlay"></div>
     </div>
   </div>
 </template>
 
 <style scoped>
-.shell { height: 100%; display: flex; flex-direction: column; overflow: hidden; }
-.body { flex: 1; min-height: 0; display: flex; }
-.stage { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--c-bg); overflow: hidden; }
-/* 舞台分栏：无预览时对话独占（内容自己定宽居中）；有预览时对话收成左边一条固定宽，
-   预览吃掉剩余——产出物是主角 */
-.split { position: relative; flex: 1; min-height: 0; display: flex; }
+.shell {
+  height: 100%; display: flex; flex-direction: column; overflow: hidden;
+  /* 刘海、圆角屏、底部横条：内容退到安全区里，光场仍铺满 */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+/* 定稿：三栏左右各留一个列距，底下留 16 */
+.body { position: relative; flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: 0 var(--gap) var(--sp-4); }
+.stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--gap); }
+
+/* 管理页的面板：宽度封顶后居中，高度跟着内容走，顶到头才在里面滚 */
+.page {
+  flex: 0 1 auto; min-height: 0; width: min(100%, var(--w-stage)); margin: 0 auto;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+/* 各页的根原本是「撑满舞台、自带不透明底」的写法；放进面板后改成跟着内容走、透出玻璃。
+   选择器多写一层是为了压过各页自己的根规则，各页逐个换新风格时把这条和它们的旧根规则一起拿掉。 */
+.stage > .page > * { flex: 0 1 auto; min-height: 0; overflow-y: auto; background: none; }
+
+/* 右栏占列时：只包住内容，从顶上往下长，长到底了里面滚 */
+.aside {
+  flex: 0 0 var(--w-aside); align-self: flex-start; max-height: 100%; min-height: 0;
+  display: flex; flex-direction: column; overflow: hidden;
+}
+
+/* 浮层形态：不透明的纸，盖在对话上（手机上玻璃不超过两层，这里就不再叠一层模糊） */
+.rail.floats, .aside.floats {
+  position: absolute; z-index: 30; background: var(--c-bg); box-shadow: var(--sh-pop);
+}
+.rail.floats { top: 0; bottom: 0; left: 0; width: min(300px, 86%); border-radius: 0 var(--r-l) var(--r-l) 0; }
+.aside.floats {
+  top: 0; right: var(--gap); bottom: var(--gap); width: min(320px, 100% - var(--gap) * 2);
+  /* 高度跟着内容走（.aside 的 align-self 对绝对定位的盒子也管用，top / bottom 撑不开它），
+     所以上限要自己写：到底边留一个列距，再多就在里面滚 */
+  max-height: calc(100% - var(--gap)); border-radius: var(--r-l);
+}
+[data-tier="narrow"] .aside.floats {
+  top: auto; left: 0; right: 0; bottom: 0; width: auto; height: 56%; max-height: none;
+  border-radius: var(--r-l) var(--r-l) 0 0;
+}
+[data-tier="narrow"] .aside.floats.full { height: 100%; }
+/* 底部面板顶上的把手：点一下在半屏与拉满之间切换 */
+.grab { flex: 0 0 auto; height: 28px; display: flex; align-items: center; justify-content: center; }
+.grab::before { content: ''; width: 36px; height: 4px; border-radius: var(--r-pill); background: var(--c-bg-3); }
+.scrim { position: absolute; inset: 0; z-index: 29; background: var(--c-scrim); }
+
+/* 舞台分栏：无预览时对话独占；有预览时对话收成左边一条固定宽，预览吃掉剩余 */
+.split { position: relative; flex: 1; min-height: 0; display: flex; gap: var(--gap); }
 .split .chatcol { flex: 1; min-width: 0; }
 .split.withPreview .chatcol { flex: 0 0 var(--w-chatcol); }
+.split.withPreview > :last-child { border-radius: var(--r-l); overflow: hidden; }
+/* 窄、中两档放不下两列：预览独占，回对话点标签栏的「会话」；当前会话有批准条等着时预览不开（脚本里的 watch） */
+[data-tier="narrow"] .split.withPreview .chatcol, [data-tier="medium"] .split.withPreview .chatcol,
+[data-tier="narrow"] .pane-handle, [data-tier="medium"] .pane-handle { display: none; }
 .pane-handle {
   position: absolute; z-index: 10; top: 0; bottom: 0;
-  left: calc(var(--w-chatcol) - 4px); width: 8px;
+  left: calc(var(--w-chatcol) + 2px); width: 8px;
   cursor: col-resize; touch-action: none;
 }
-.pane-handle::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; }
+.pane-handle::after { content: ''; position: absolute; top: var(--r-l); bottom: var(--r-l); left: 3px; width: 2px; border-radius: 1px; }
 .pane-handle:hover::after, .pane-handle:focus-visible::after,
-.split[data-pane-dragging] .pane-handle::after { background: var(--c-brand); }
+.split[data-pane-dragging] .pane-handle::after { background: var(--c-ink-3); }
 .split[data-pane-dragging] { user-select: none; }
 .split[data-pane-dragging] > :last-child { pointer-events: none; }
 </style>

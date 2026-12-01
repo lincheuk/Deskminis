@@ -10,12 +10,15 @@ import { describe, it, expect } from 'vitest';
 import { q11ComponentProbe } from './helpers/q11-probe-loader';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { sfcBlocks } from './sfc-blocks';
 
 const UI = join(__dirname, '../src/renderer/src/ui/');
 const read = (p: string): string => readFileSync(join(UI, p), 'utf8').replace(/\r\n/g, '\n');
 const rail = read('NavRail.vue');
 const composer = read('Composer.vue');
-const devices = read('StageDevices.vue');
+/** 设备页的模板与脚本，各自剥掉注释：这一页模板里的注释原样引着页面上的句子（「不会中断正在执行的任务」「停下当前回合用停止按钮」），
+ *  读原文的话，页面上那句删掉了也照样找得到（阶段 2 审查实测：删掉整句，提到这一页的 11 个测试文件全绿）。 */
+const devices = sfcBlocks(read('StageDevices.vue'), 'StageDevices.vue');
 const topbar = read('TopBar.vue');
 const assistants = read('StageAssistants.vue');
 const chatv = read('StageChat.vue');
@@ -69,7 +72,9 @@ describe('Y2 — 会话级禁用 MCP（Composer）', () => {
   });
 
   it('面板行内展开，逐台勾「本会话禁用」，整表覆写调 setSessionMcpDisabled，并交代下一回合生效', () => {
-    expect(composer).toMatch(/<div v-if="mcpOpen" class="mcpanel">/);
+    // 改锚（申报，阶段 2 新界面）：旧面板开标签只有 v-if 与 class；新设计面板收进「…」这一组、Esc 由这一组收，
+    // 面板带 tabindex="-1"（点到面板里那句说明时焦点留在面板上，Esc 才按得到）。意图不变：面板按 mcpOpen 展开。
+    expect(composer).toMatch(/<div v-if="mcpOpen" class="mcpanel" tabindex="-1">/);
     expect(composer).toMatch(/@change="toggleSessionMcp\(s\.name\)"/);
     expect(composer).toMatch(/await chat\.setSessionMcpDisabled\(chat\.activeId, next\)/);
     expect(composer).toContain('下一回合生效');
@@ -81,20 +86,48 @@ describe('Y2 — 会话级禁用 MCP（Composer）', () => {
 });
 
 describe('Y3 — 同步暂停 / 恢复（StageDevices + TopBar）', () => {
-  it('设备页有开关，按当前态翻转，文案分暂停 / 恢复', () => {
-    expect(devices).toMatch(/@click="chat\.setSyncPaused\(!chat\.syncPaused\)"/);
-    expect(devices).toMatch(/\{\{ chat\.syncPaused \? '恢复同步' : '暂停同步' \}\}/);
-    expect(devices).toMatch(/onMounted\(\(\) => \{[^}]*chat\.refreshSyncPaused\(\)/);
+  // 改锚（申报，阶段 2 新界面）：旧入口是「同步」卡片里的一个按钮，按钮上的字随状态换（「暂停同步」/「恢复同步」）；
+  // 新设计照定稿换成「设备间同步」行右侧的开关（勾选框 role="switch"，开着 = 同步进行中），现在是哪一态写成行名后面的状态词（「进行中」/「已暂停」）。
+  // 意图不变：设备页上有这个入口，点一下按当前态翻转，现在是哪一态看得出来（读屏读得到开关的名字与开合）。
+  it('设备页有开关，按当前态翻转，状态词分进行中 / 已暂停', () => {
+    expect(devices.template).toMatch(/@click="chat\.setSyncPaused\(!chat\.syncPaused\)"/);
+    const sw = /<label class="f-switch"([^>]*)>\s*<input\s([^>]*?)\/>\s*<i><\/i>\s*<\/label>/.exec(devices.template);
+    expect(sw, '找不到同步开关').not.toBeNull();
+    const [, labelAttrs, inputAttrs] = sw!;
+    for (const attr of ['type="checkbox"', 'role="switch"', ':checked="!chat.syncPaused"', 'aria-label="设备间同步"', '@click="chat.setSyncPaused(!chat.syncPaused)"']) {
+      expect(inputAttrs, attr).toContain(attr);
+    }
+    // 开关的位置只跟 store 走：勾选框自己带 .prevent，点按不让它自己翻。
+    // 外层 label 不能拦点击：指针点到的是盖在勾选框上面的滑轨，要靠 label 把这一下转给勾选框；label 上一拦，开关就只剩键盘能用
+    //（新界面第一版把 .prevent 写在了 label 上，在构建出的界面里发真实鼠标事件点不动，按回归修了源码）。
+    expect(inputAttrs).toMatch(/@click\.prevent(?=\s)/);
+    expect(labelAttrs).not.toMatch(/@|v-on/);
+    expect(devices.template).toMatch(/<span class="rname">设备间同步<\/span><span class="rstate">\{\{ chat\.syncPaused \? '已暂停' : '进行中' \}\}<\/span>/);
+    expect(devices.script).toMatch(/onMounted\(\(\) => \{[^}]*chat\.refreshSyncPaused\(\)/);
   });
 
   it('那句「暂停的只是设备间同步，不会中断正在执行的任务」不能再丢', () => {
-    expect(devices).toContain('不会中断');
-    expect(devices).toContain('停止');
-    expect(devices).toContain('保留到下次启动');
+    // 在剥掉注释的模板上找（见文件头 devices 的说明）；整句渲出来看不看得见，由 renderer-delete-propagation 的设备页真渲染钉
+    expect(devices.template).toContain('不会中断');
+    expect(devices.template).toContain('停止');
+    expect(devices.template).toContain('保留到下次启动');
   });
 
-  it('标题栏状态点认 paused：橙点 + title', () => {
-    expect(topbar).toMatch(/if \(chat\.syncPaused\) return \{ c: 'var\(--c-warn\)', t: '已暂停设备间同步' \};/);
+  // 改锚（申报，阶段 2 新界面）：旧状态点靠颜色分四态（暂停 = 橙点 --c-warn，syncDot 返回 { c: 颜色, t }）；
+  // 新设计状态靠形状不靠颜色：syncDot 返回 { k: 形态名, t }，暂停是空心点（.dot.paused 去掉填充、只留一圈墨色描边）。
+  // 意图不变：暂停被认出来、优先于连接三态（它是用户主动设的，别伪装成「未连接」），点上有 title 说明，读屏也读得到。
+  it('标题栏状态点认 paused：空心点 + title', () => {
+    expect(topbar).toMatch(/if \(chat\.syncPaused\) return \{ k: 'paused', t: '已暂停设备间同步' \};/);
+    // 暂停那一支排在连接三态之前
+    expect(topbar.indexOf('if (chat.syncPaused) return')).toBeLessThan(topbar.indexOf("if (chat.syncState === 'syncing') return"));
+    expect(topbar).toMatch(/<span class="dot" :class="syncDot\.k" role="img" :aria-label="syncDot\.t" :title="syncDot\.t"><\/span>/);
+    // 空心：不填充，只留内描边；用的是墨色，不是警示色
+    const paused = /\.dot\.paused\s*\{([^}]*)\}/.exec(topbar)?.[1] ?? '';
+    expect(paused).toMatch(/background:\s*none/);
+    expect(paused).toMatch(/box-shadow:\s*inset 0 0 0 1\.5px var\(--c-ink-2\)/);
+    // 四态都不靠语义色区分
+    const dotRules = [...topbar.matchAll(/\.dot(?:\.\w+)?\s*\{([^}]*)\}/g)].map(m => m[1]).join('\n');
+    expect(dotRules).not.toMatch(/--c-(?:warn|ok|err|brand|signal)/);
   });
 });
 

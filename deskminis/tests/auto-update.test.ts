@@ -194,7 +194,9 @@ describe('W2b-9 · 设置→关于的文案跟上新更新源', () => {
   });
 
   it('提示写明去哪查：GitHub 上的 lincheuk/Deskminis', () => {
-    expect(aboutTpl).toMatch(/<span class="f-hint">[^<]*lincheuk\/Deskminis[^<]*<\/span>/);
+    // 改锚（申报，阶段 2 新界面）：旧这句是开关旁的 <span class="f-hint">；新设计「自动检查更新」单独成块，
+    // 这句是块说明 <p class="f-note">；意图不变：界面上写明去 GitHub 的 lincheuk/Deskminis 查。
+    expect(aboutTpl).toMatch(/<p class="f-note">[^<]*lincheuk\/Deskminis[^<]*<\/p>/);
   });
 
   // 下面两例只在 STATUS_TEXT 对象字面量里找（W2b-9 第二轮审查变异 M-A）：整段脚本里 checkNow 的 catch

@@ -205,6 +205,9 @@ export const useChat = defineStore('chat', {
      *  createdId / note：接力会话已建出、但没能切过去时记下它和没跟过来的继承项——再点只切过去，不再新建。 */
     relaySource: null as null | { sessionId: string; text: string; createdId?: string; note?: string },
     providers: [] as UiProvider[],
+    /** 模型列表读回来过没有。新会话页「先添加一个模型」那句只在读回来、确实是空的时候才显示——
+     *  启动头几百毫秒列表还没到，不能把「还没读到」说成「没配置」。 */
+    providersLoaded: false,
     /** Z3 模型组（设置页编辑；会话菜单 / 助手编辑器的绑定下拉与输入卡模型胶囊都要读）。 */
     modelGroups: [] as UiModelGroup[],
     /** J2 助手目录（欢迎页卡区 + 设置管理页共用；变更经 assistants.changed 广播回流刷新）。 */
@@ -549,6 +552,7 @@ export const useChat = defineStore('chat', {
     },
     async refreshProviders() {
       this.providers = await rpc.call('provider.instances.list');
+      this.providersLoaded = true;
       // T5b：默认 provider 必须**从后端读回**。以前这里是「猜列表第一个」，
       // 设置页把这个猜测显示成「当前默认」高亮——用户看到 A、后端实际用 B。
       // getDefault 不可用（旧后端）时静默走下面的回落，刷新本身不能因此失败。

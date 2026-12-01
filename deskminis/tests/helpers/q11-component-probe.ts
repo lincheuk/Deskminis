@@ -42,7 +42,9 @@ async function main() {
   const root = node('root'), app = renderer.createApp(StageChat); app.use(pinia); app.mount(root); await settle();
   const live = () => all(root).find(n => n.props['data-turn-id'] === 'live');
   const body = () => textOf(live() && all(live()!).find(n => hasClass(n, 'md')));
-  const thinking = () => textOf(live() && all(live()!).find(n => hasClass(n, 'tbody')));
+  // 改锚（申报，阶段 2 新界面）：旧取 .tbody 的全部文字；新取 .tinner（思考全文那一个节点）。
+  // ThinkBlock 把全文挪到了按钮外面好让人拖选，.tbody 里现在还有按钮给读屏的名字「思考过程：」；意图不变：流式思考的正文不重不漏
+  const thinking = () => textOf(live() && all(live()!).find(n => hasClass(n, 'tinner')));
   const messageRoots = (id: string) => all(root).filter(n => n.props['data-mid'] === id && 'data-anno-root' in n.props);
   const initialParses = stats.historyParses;
   stats.historyParses = 0; stats.stageUpdates = 0;

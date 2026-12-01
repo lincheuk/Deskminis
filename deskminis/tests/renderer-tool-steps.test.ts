@@ -341,42 +341,76 @@ describe('W2b-11a StepGroup：「已中断」单独计数、单独画', () => {
     expect(g.interrupted()).toBe(2);
   });
 
-  const { template: gtpl, style: gcss } = sfcBlocks(group, 'StepGroup.vue');
+  const { style: gcss } = sfcBlocks(group, 'StepGroup.vue');
+  const seen = async (...st: string[]) => visibleText(await renderSfc(GROUP_FILE, { steps: steps(...st), live: false }));
 
-  it('组头：收起时（默认状态）就看得见「N 步已中断」，与「N 步失败」分开（真渲染，只看看得见的字）', async () => {
+  it('收起时（默认状态）就看得见哪几步中断了，与失败分开：步数少逐步标出，步数多给「N 步已中断」「N 步失败」两个计数（真渲染，只看看得见的字）', async () => {
     // 这条原先在整段模板上认写法、不看位置：审查实测，把计数挪进 v-if="open" 的展开区，收起时就看不见了，照样绿。
-    // 步骤组默认收起，那一刻组头只剩「已执行 N 步」（有失败的再加一句「N 步失败」），悬空的几步看上去与成功没有两样——
-    // 本步要去掉的假话又回来了。
+    // 步骤组默认收起，那一刻悬空的几步看上去与成功没有两样——本步要去掉的假话又回来了。
     // 改为按默认状态真渲染（tests/sfc-setup.ts 的 renderSfc），只看用户看得见的字：计数挪进展开区、展开区改 v-show 再挪进去，
-    // 这里都看不到它；组头以后怎么重排（W7c 要重画状态点），只要收起时还看得见，就不误报。
-    const seen = async (...st: string[]) => visibleText(await renderSfc(GROUP_FILE, { steps: steps(...st), live: false }));
+    // 这里都看不到它；组头以后怎么重排，只要收起时还看得见，就不误报。
+    // 改锚（申报，阶段 2 新界面）：旧组头收起时永远只有一行摘要，这里钉摘要里的两个计数，并以「步骤标题不出现」作前提；
+    // 新设计步数不超过 5 步时收起也逐步列出（标题后面跟状态），超过才收成一行摘要带计数。
+    // 意图不变：默认收起的那一刻，中断的几步不能看上去与成功没有两样，中断与失败各说各的。两种形态都看。
+    // 步数少：逐步列出。失败、中断的那几步后面照实写字；成功是对勾、进行中是小点，后面都没有这两种字
     const mixed = await seen('ok', 'failed', 'interrupted', 'interrupted', 'pending');
-    expect(mixed, '前提：步骤组默认收起，展开区里的步骤标题不该出现').not.toMatch(/第 \d 步/);
-    expect(mixed).toMatch(/(?<!\d)2\s*步已中断/);
-    expect(mixed).toMatch(/(?<!\d)1\s*步失败/);
+    expect(mixed).toMatch(/第 2 步\s*失败/);
+    expect(mixed).toMatch(/第 3 步\s*已中断/);
+    expect(mixed).toMatch(/第 4 步\s*已中断/);
+    expect(mixed).not.toMatch(/第 [15] 步\s*(失败|已中断)/);
+    expect(await seen('ok', 'failed')).not.toMatch(/已中断/);
+    expect(await seen('ok', 'interrupted')).not.toMatch(/失败/);
+    // 步数多：收成一行摘要，两个计数
+    const many = await seen('ok', 'failed', 'interrupted', 'interrupted', 'pending', 'ok');
+    expect(many, '前提：超过 5 步时默认收成一行摘要，步骤标题不该出现').not.toMatch(/第 \d 步/);
+    expect(many).toMatch(/(?<!\d)2\s*步已中断/);
+    expect(many).toMatch(/(?<!\d)1\s*步失败/);
     // 两个计数各管各的：没有中断就不说中断，只有中断也不冒出「0 步失败」
-    expect(await seen('ok', 'failed')).not.toMatch(/步已中断/);
-    const onlyIntr = await seen('ok', 'interrupted');
+    expect(await seen('ok', 'failed', 'ok', 'ok', 'ok', 'ok')).not.toMatch(/步已中断/);
+    const onlyIntr = await seen('ok', 'interrupted', 'ok', 'ok', 'ok', 'ok');
     expect(onlyIntr).toMatch(/(?<!\d)1\s*步已中断/);
     expect(onlyIntr).not.toMatch(/步失败/);
   });
 
-  it('步骤行：中断的那一步标「已中断 · 结果未知」', () => {
-    expect(gtpl).toMatch(/v-if="s\.status === 'interrupted'"[^>]*>\s*已中断 · 结果未知\s*</);
+  it('步骤行：中断的那一步标「已中断 · 结果未知」（收起时的步骤行与展开后的步骤行都真渲染）', async () => {
+    // 改锚（申报，阶段 2 新界面）：旧模板在展开区的步骤标题后面单写一段 v-if="s.status === 'interrupted'" 的小字，这里认的是那段模板写法；
+    // 新设计每一步的标题后面都有一个状态位——成功是对勾、进行中是小点，失败与中断直接写字（statusLabel[s.status]），单写的那段没有了。
+    // 意图不变：中断的那一步，行上照实写着「已中断 · 结果未知」。改为真渲染，不认模板写法。
+    expect(await seen('ok', 'interrupted')).toBe('第 1 步 第 2 步 已中断 · 结果未知');
+    // 展开后：点一下组头，每一步各一行（.shead），中断的那一行仍写着
+    const flat = (v: unknown): vue.VNode[] => Array.isArray(v) ? v.flatMap(flat) : vue.isVNode(v) ? [v, ...flat(v.children)] : [];
+    const text = (v: unknown): string =>
+      typeof v === 'string' ? v : Array.isArray(v) ? v.map(text).join(' ') : vue.isVNode(v) && v.type !== vue.Comment ? text(v.children) : '';
+    const { bindings: render } = await runSetup<(ctx: object, cache: unknown[]) => vue.VNode>(
+      GROUP_FILE, { steps: steps('ok', 'interrupted'), live: false }, scope, { inlineTemplate: true });
+    const rows = () => flat(render({}, [])).filter(n => String(n.props?.class ?? '').split(' ').includes('shead'))
+      .map(n => text(n).replace(/\s+/g, ' ').trim());
+    expect(rows(), '前提：没点开之前没有展开区').toEqual([]);
+    (flat(render({}, [])).find(n => n.type === 'button')!.props!.onClick as () => void)();
+    expect(rows()).toEqual(['第 1 步', '第 2 步 已中断 · 结果未知']);
   });
 
-  it('状态点：失败与中断各有自己的类，中断的画法既不是成功的绿、也不是失败的红', () => {
-    const dot = /<span class="dot" :class="\{([^}]*)\}"/.exec(gtpl)?.[1] ?? '';
-    expect(dot, '找不到状态点的 :class').not.toBe('');
-    const keyOf = (st: string): string => new RegExp(`(\\w+): s\\.status === '${st}'`).exec(dot)?.[1] ?? '';
-    const bad = keyOf('failed');
-    const intr = keyOf('interrupted');
-    expect(bad).not.toBe('');
-    expect(intr).not.toBe('');
-    expect(intr).not.toBe(bad);
-    const rule = (sel: string): string => new RegExp(`\\.dot\\.${sel}\\s*\\{([^}]*)\\}`).exec(gcss)?.[1] ?? '';
-    expect(rule(bad)).toMatch(/var\(--c-err\)/);
-    expect(rule(intr), `.dot.${intr} 没有样式`).not.toBe('');
-    expect(rule(intr)).not.toMatch(/var\(--c-(ok|err)\)/);
+  it('状态位：失败与中断各有自己的类与字，中断的画法既不是成功的对勾、也不是失败的红', async () => {
+    // 改锚（申报，阶段 2 新界面）：旧设计每一步前面一个圆点，靠 :class 的两个键换画法（成功实心绿、失败实心红、中断空心警示色圈），
+    // 这里认的是 .dot 的 :class 与 .dot.<键> 两条规则；新设计状态靠形状和字：成功是对勾、进行中是闪动的小点，
+    // 失败与中断直接写字，各自的类挂在写字的那个状态位上。
+    // 意图不变：失败与中断各有自己的画法，中断既不能画成成功，也不能画成失败。类名从真渲染出来的 HTML 里取，不认模板写法。
+    const html = await renderSfc(GROUP_FILE, { steps: steps('ok', 'failed', 'interrupted', 'pending'), live: false });
+    const classOf = (label: string): string[] =>
+      (new RegExp(`<span class="([^"]*)"[^>]*>${label}</span>`).exec(html)?.[1] ?? '').split(/\s+/).filter(Boolean);
+    const failedCls = classOf('失败');
+    const intrCls = classOf('已中断 · 结果未知');
+    expect(failedCls, '找不到写着「失败」的状态位').not.toEqual([]);
+    expect(intrCls, '找不到写着「已中断 · 结果未知」的状态位').not.toEqual([]);
+    const bad = failedCls.filter(c => !intrCls.includes(c));
+    const intr = intrCls.filter(c => !failedCls.includes(c));
+    expect(bad, '失败的状态位没有自己的类').toHaveLength(1);
+    expect(intr, '中断的状态位没有自己的类').toHaveLength(1);
+    const rule = (sel: string): string => new RegExp(`(?:^|\\})\\s*\\.${sel}\\s*\\{([^}]*)\\}`).exec(gcss)?.[1] ?? '';
+    expect(rule(bad[0])).toMatch(/var\(--c-err\)/);
+    expect(rule(intr[0]), `.${intr[0]} 没有样式`).not.toBe('');
+    expect(rule(intr[0])).not.toMatch(/var\(--c-(ok|err)\)/);
+    // 成功的记号（带「成功」标签的对勾）只落在成功的那一步上，四步里只有一步成功
+    expect(html.match(/aria-label="成功"/g)).toHaveLength(1);
   });
 });

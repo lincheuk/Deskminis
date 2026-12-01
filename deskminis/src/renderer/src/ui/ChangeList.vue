@@ -1,5 +1,5 @@
 <script setup lang="ts">
-/** F08：「改动」页的取数外壳。取 checkpoints.list、订阅变更提示、发预检与恢复、改容量，把状态原样喂给展示件。
+/** F08：「改动」分组的取数外壳。取 checkpoints.list、订阅变更提示、发预检与恢复、改容量，把状态原样喂给展示件。
  *  清单来自引擎里的检查点记录（磁盘事实）；没有检查点的旧改动仍按工具调用入参列在下面一节，只能看、没有恢复入口。
  *  直接 rpc.call（与 WorkspacePanel 取文件树同一做法），不往 store 里加状态。 */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';

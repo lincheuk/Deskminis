@@ -281,7 +281,10 @@ describe('F06 W 组：渲染端', () => {
     expect(vue('renderer/src/ui/TerminalPane.vue')).toMatch(/watch\(\(\) => chat\.linkGeneration, \(\) => \{ if \(chat\.activeId\) void attach\(chat\.activeId\); \}\);/);
     const top = vue('renderer/src/ui/TopBar.vue');
     const iLost = top.search(/<div v-if="chat\.connection === 'lost'"/);
-    const iReconn = top.search(/<div v-else-if="chat\.connection === 'reconnecting'" class="reconn" role="status">/);
+    // 改锚（申报，阶段 2 新界面）：旧重连行的类只有 reconn、底色是单一的 var(--c-warn-soft)；新设计断线与重连两条横幅共用 .banner 管版式
+    // （类名 "banner reconn"），横幅下面是光场，所以底色先垫一层不透明的纸（--c-bg）再叠警示浅色。
+    // 意图不变：重连行是断线横幅紧邻的 v-else-if 兄弟、role="status"，走正常流不设层级（连共用的 .banner 一起查）。
+    const iReconn = top.search(/<div v-else-if="chat\.connection === 'reconnecting'" class="banner reconn" role="status">/);
     expect(iLost).toBeGreaterThan(-1);
     expect(iReconn).toBeGreaterThan(iLost);
     // 两者之间只有横幅自己的内容与它的闭合标签：是紧邻的兄弟
@@ -289,8 +292,11 @@ describe('F06 W 组：渲染端', () => {
     expect(top).toMatch(/<button v-if="chat\.linkRetryable" class="f-btn" type="button" @click="chat\.retryConnection\(\)">重新连接<\/button>/);
     expect(top).toContain('正在重新连接（第 {{ chat.link?.attempt ?? 1 }} / {{ chat.link?.maxAttempts ?? 1 }} 次）');
     const reconn = /(^|\})\s*\.reconn\s*\{([^}]*)\}/.exec(top)?.[2] ?? '';
-    expect(reconn).toMatch(/background:\s*var\(--c-warn-soft\)/);
+    expect(reconn).toMatch(/background:\s*linear-gradient\(var\(--c-warn-soft\), var\(--c-warn-soft\)\), var\(--c-bg\)\s*;/);
     expect(reconn).not.toMatch(/z-index|position\s*:/);
+    const banner = /(^|\})\s*\.banner\s*\{([^}]*)\}/.exec(top)?.[2] ?? '';
+    expect(banner, '找不到 .banner 规则块').not.toBe('');
+    expect(banner).not.toMatch(/z-index|position\s*:/);
     expect(vue('renderer/src/ui/Composer.vue')).toMatch(/const canSend = computed\(\(\) =>[^;]*&& chat\.connection !== 'reconnecting' && chat\.connection !== 'lost' && !sending\.value\);/);
     const perm = vue('renderer/src/ui/PermCard.vue');
     expect(count(perm, /:disabled="chat\.connection !== 'ok'"/g)).toBe(3);

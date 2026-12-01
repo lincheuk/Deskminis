@@ -29,7 +29,9 @@ describe('D6 SettingsModal：mcp section 行级接入', () => {
     // T6e-3 重指：设置从模态（SettingsModal + section）换成舞台（StageSettings + sec），
     // 分节各自独立成 ui/settings/Sec*.vue。锚**这一节存在、接得进去、次序对**三件事。
     expect(modal).toMatch(/import SecMcp from '\.\/settings\/SecMcp\.vue'/);
-    expect(modal).toContain("{ k: 'mcp', icon: 'puzzle', label: 'MCP' }");
+    // 改锚（申报，阶段 2 新界面）：旧小节图标是 puzzle；新设计按定稿图给每节换了图标，MCP 是 plug（插头）。
+    // 意图不变：这一节登记在小节表里，键是 mcp、标题是「MCP」、有自己的图标。
+    expect(modal).toContain("{ k: 'mcp', icon: 'plug', label: 'MCP' }");
     expect(modal).toContain(`<SecMcp v-else-if="sec === 'mcp'" />`);
     expect(modal.indexOf("k: 'skills'")).toBeLessThan(modal.indexOf("k: 'mcp'"));
     // 助手不再是设置页的一节（换壳后独立成舞台视图），所以这里只钉 mcp 相对技能的次序。

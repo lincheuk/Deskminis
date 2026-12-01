@@ -34,10 +34,18 @@ describe('V4 — 终端', () => {
 
 describe('V5 — 任务面板', () => {
   const ws = read('WorkspacePanel.vue');
-  it('工作区面板多一个「任务」tab', () => {
-    expect(ws).toContain("'tasks'");
+  it('任务面板常显在工作区面板底部（不再藏在「任务」tab 后面）', () => {
+    // 改锚（申报，阶段 2 新界面）：旧面板是「文件 / 改动 / 任务」三个 tab，这里认 tab 的取值 'tasks'；
+    // 新设计去掉了 tab，面板从上到下是可折叠的「文件」「改动」两个分组，任务面板（回合状态与上下文用量）常显在最下面。
+    // 意图不变：任务面板在工作区面板里有去处，而且真的挂在模板里——T 波换壳时它整个不可达过。
     expect(existsSync(join(UI, 'TaskPanel.vue'))).toBe(true);
     expect(ws).toContain("import TaskPanel from './TaskPanel.vue'");
+    const tpl = sfcBlocks(ws, 'WorkspacePanel.vue').template;
+    // 恰好挂一次，不带 v-if / v-show：不随哪个分组的折叠一起消失
+    expect(tpl.match(/<TaskPanel\b[^>]*>/g)).toEqual(['<TaskPanel />']);
+    // 排在两个分组之后
+    expect(tpl.indexOf('<TaskPanel')).toBeGreaterThan(tpl.indexOf('<ChangeList'));
+    expect(tpl.indexOf('<ChangeList')).toBeGreaterThan(tpl.indexOf('<UiFileTree'));
   });
   it('上下文水位 + 四类回合状态都有去处', () => {
     const t = read('TaskPanel.vue');

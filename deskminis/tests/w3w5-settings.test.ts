@@ -9,7 +9,8 @@ beforeEach(()=>resetStoreRpc(probe));afterEach(()=>vi.restoreAllMocks());
 it('MCP renders distinct reasons and raw-name titles; empty remains the original tool tag',async()=>{
  const chat=useChat();chat.mcpServers={servers:[{name:'a',transport:'stdio',command:'fake',enabled:true},{name:'b',transport:'stdio',command:'fake',enabled:true}],statuses:[{name:'a',status:'connected',toolCount:40,limitSkipped:['raw.40','raw.41'],collisionSkipped:['dup&name']},{name:'b',status:'connected',toolCount:3,limitSkipped:[],collisionSkipped:[]}],configError:false};
  const html=await renderSfc(file('SecMcp'),{});expect(html).toContain('另有 2 个没加载（超过每台 40 / 全局 120 的上限）');expect(html).toContain('1 个与已有工具重名、没加载');expect(html).toContain('title="raw.40、raw.41"');expect(html).toContain('title="dup&amp;name"');
- expect(html).toMatch(/class="f-tag ok" title>\s*3 个工具/);expect((html.match(/mcp-skipped/g)||[])).toHaveLength(2);
+ // 改锚（申报，阶段 2 新界面）：旧状态是彩色标签 f-tag ok；新设计状态靠文字，是行尾的 .mstate；意图不变：没有漏加载的服务器只显示「N 个工具」、title 为空。
+ expect(html).toMatch(/class="mstate" title>\s*3 个工具/);expect((html.match(/mcp-skipped/g)||[])).toHaveLength(2);
 });
 it('missing descriptions warn; described skills retain their normal text',async()=>{
  const chat=useChat();chat.allSkills=[{id:'a',name:'Bare',description:'',isEnabled:true,useCount:0},{id:'b',name:'Documented',description:'Known description',isEnabled:true,useCount:0}] as any;

@@ -44,3 +44,22 @@ npm run e2e
 安装与卸载前会检查安装登记、运行进程及本次目录归属。失败时以输出的具体原因和保留目录为准；
 完整运行和收尾方法见 [发布检查单第 2 节](../../docs/RELEASE.md#2-打包验收与发版冒烟自动断言)。
 当前发布的统一留证入口为 `npm run verify:windows -- --evidence <新目录>`，详见该发布检查单。
+
+## 界面截图与功能入口清单
+
+换界面风格时用这两个入口核对：截图矩阵看长相，入口清单看功能一个没少。都不需要模型、不碰数据根。
+
+| npm 入口 | 用途 | 说明 |
+|---|---|---|
+| `npm run shots` | 构建后按「宽度 × 明暗 × 画面」截图，默认 8 个宽度 × 浅/深 × 主窗口、批准中、设置 | 跑在 Electron 里，界面连的是 `scripts/ui-shots/engine.mjs` 这个假引擎（数据与定稿图同一套），不起真引擎。输出在 `out/ui-shots/`，文件名 `<画面>-<浅色/深色>-<宽>.png`。参数：`--only=批准中,新会话`、`--widths=360,1440`、`--themes=light`、`--scale=2`（给人看时用）、`--click=".选择器"`（截图前先点开，看菜单）、`--out=目录`。可选画面见 `main.mjs` 里的 `SCENES`。 |
+| `npm run ui:entries` | 列出界面模板里所有用户能触发的入口（事件绑定与 `v-model`） | 加 `-- --base=main` 只列出相对某个 git 版本少了、多了的入口；入口搬到别的组件里不算少。 |
+
+在没有显示器的 Linux 上（比如云端）截图，套一层虚拟显示并关掉 Chromium 沙箱：
+
+```bash
+npx electron-vite build
+xvfb-run -a -s "-screen 0 1920x1400x24" npx electron --no-sandbox scripts/ui-shots/main.mjs --only=批准中 --widths=1440
+```
+
+Linux 上没有 Windows 的字体，截出来的中文会落到别的黑体上；随包的思源黑体、Plus Jakarta Sans、JetBrains Mono 三款不受影响。
+

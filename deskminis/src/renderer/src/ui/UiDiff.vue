@@ -50,24 +50,24 @@ const numberWidth = computed(() => props.lines.reduce((digits, line) => Math.max
 </template>
 
 <style scoped>
-.diff { border: 1px solid var(--c-line); border-radius: var(--r-s); overflow: hidden; background: var(--c-bg); flex: 0 0 auto; }
-.dh { display: flex; align-items: center; gap: var(--sp-3); padding: var(--sp-2) var(--sp-4); background: var(--c-bg-1); border-bottom: 1px solid var(--c-line); color: var(--c-ink-3); }
+/* 不套边框和底色：差分落在批准条、步骤展开区或审阅面板里，都已经有自己的底 */
+.diff { flex: 0 0 auto; min-width: 0; }
+.dh { display: flex; align-items: center; gap: var(--sp-3); padding-bottom: var(--sp-1); color: var(--c-ink-2); }
 .dpath { flex: 1; min-width: 0; font-family: var(--f-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .add { color: var(--c-ok); }
 .del { color: var(--c-err); }
-.dbody { max-height: 240px; overflow: auto; font-family: var(--f-mono); font-size: var(--t-code-size); line-height: var(--t-code-lh); }
+.dbody { max-height: 240px; overflow: auto; border-radius: var(--r-xs); font-family: var(--f-mono); font-size: var(--t-code-size); line-height: var(--t-code-lh); }
 .dbody.tall { max-height: none; }
 .dline { display: flex; gap: var(--sp-2); padding: 0 var(--sp-3); white-space: pre-wrap; word-break: break-all; min-width: 0; }
 .dline.add { background: var(--c-ok-soft); }
 .dline.del { background: var(--c-err-soft); }
 .no { flex: 0 0 auto; text-align: right; color: var(--c-ink-3); user-select: none; }
-.sign { flex: 0 0 auto; width: 10px; color: var(--c-ink-4); }
-.dline.add .sign { color: var(--c-ok); }
-.dline.del .sign { color: var(--c-err); }
+.sign { flex: 0 0 auto; width: 10px; color: var(--c-ink-3); }
 .dtext { flex: 1; min-width: 0; color: var(--c-ink-2); }
-.dline.add .dtext, .dline.del .dtext { color: var(--c-ink); }
-.fold { display: block; width: 100%; padding: var(--sp-1) var(--sp-3); font: inherit; color: var(--c-brand); background: var(--c-bg-1); cursor: pointer; text-align: center; }
-.fold:hover { background: var(--c-bg-2); }
+.dline.add .sign, .dline.add .dtext { color: var(--c-ok); }
+.dline.del .sign, .dline.del .dtext { color: var(--c-err); }
+.fold { display: block; width: 100%; padding: var(--sp-1) var(--sp-3); font: inherit; color: var(--c-ink-2); cursor: pointer; text-align: center; }
+.fold:hover { background: var(--c-bg-1); color: var(--c-ink); }
 .srow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 .srow > :first-child { border-right: 1px solid var(--c-line); }
 .empty { background: var(--c-bg-1); }

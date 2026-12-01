@@ -18,6 +18,7 @@ import { resetStoreRpc, initStore, settleStore, deferred, openCalls, type Equal,
 import { prepareRun, RUN_ORIGINS, type RunOrigin, checkTerminalStates, NOTE_CASES, checkNoteKinds, checkNoteCap, fireNote, type EventNote } from './renderer-store-events';
 
 import type { ContextInfo } from '../src/shared/request-budget';
+import { sfcBlocks } from './sfc-blocks';
 
 const root = path.resolve(__dirname, '..');
 const read = (rel: string): string => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -265,11 +266,14 @@ describe('MU2b Task 2 进度 tab（ProgressPanel 替换 TasksPanel，8 例）', 
 
   it('S5. 组件换代：TasksPanel.vue 已删除（existsSync === false）；App.vue 改 import ProgressPanel + visited.progress 挂载，TasksPanel 字样清零', () => {
     expect(fs.existsSync(path.join(root, 'src/renderer/src/components/TasksPanel.vue'))).toBe(false);
-    // T6e-3：文件 / 改动 / 任务在新树里是 ui/WorkspacePanel.vue 的三个 tab，
-// 不再是 App.vue 里三个并列面板——tab 切换断言随之落到面板内部。
-    expect(read('src/renderer/src/ui/WorkspacePanel.vue')).toMatch(/import TaskPanel from '\.\/TaskPanel\.vue'/);
-    // T6e-3 重指：任务是 WorkspacePanel 的第三个 tab
-    expect(read('src/renderer/src/ui/WorkspacePanel.vue')).toMatch(/tab === 'tasks'/);
+    // T6e-3：文件 / 改动 / 任务在新树里都归 ui/WorkspacePanel.vue，
+// 不再是 App.vue 里三个并列面板——挂载断言随之落到面板内部。
+    const ws = read('src/renderer/src/ui/WorkspacePanel.vue');
+    expect(ws).toMatch(/import TaskPanel from '\.\/TaskPanel\.vue'/);
+    // 改锚（申报，阶段 2 新界面）：T6e-3 重指时任务是 WorkspacePanel 的第三个 tab，这里认 v-if 里的 tab === 'tasks'；
+    // 新设计去掉了 tab，任务面板常显在面板底部（「文件」「改动」两个分组的下面）。
+    // 意图不变：换代后的任务面板真的挂在工作区面板的模板里。
+    expect(sfcBlocks(ws, 'WorkspacePanel.vue').template.match(/<TaskPanel\b[^>]*>/g)).toEqual(['<TaskPanel />']);
     expect(app).not.toContain("TasksPanel");
   });
 

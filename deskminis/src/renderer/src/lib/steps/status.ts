@@ -15,6 +15,7 @@
  *  W2b-11d：右栏「改动」清单（lib/artifacts/collect）也按这里的状态判一次写入算不算改动，配结果（toolResultsById）
  *  与「最后一个回合还在不在跑」（lib/steps/live 的 useLastTurnLive）一并抽成共用的一份：对话流与改动清单各配各的话，
  *  哪天一处认了新形态的结果、另一处没认，同一步在对话流里是成功、在改动清单里却消失了（或反过来）。 */
+import { PLAN_TOOL_NAME } from '@shared/plan';
 
 export type StepStatus = 'ok' | 'failed' | 'interrupted' | 'pending';
 
@@ -51,6 +52,17 @@ export function stepStatus(result: { success?: unknown; status?: unknown } | nul
   // 右栏「改动」清单沿用同一判定：结果未知的写入不列。其余 status（cancelled、failed、没有这个字段的老结果）照旧只看 success
   if (result) return result.status === 'unknown' ? 'interrupted' : result.success === false ? 'failed' : 'ok';
   return turnLive ? 'pending' : 'interrupted';
+}
+
+/** 对话流的步骤列表列不列这一步（历史回合 StageChat、实时回合 LiveTurn 共用这一处判据）。只有 plan_update 不列：
+ *  模型每做完一步就调一次，五步的任务会多出六七行「更新计划」，把真正做事的步骤冲散；计划本身在右栏「计划」里
+ *  （lib/plan/collect 直接读消息，不经过这里）。
+ *  失败的照常列，判据和别的工具一样是 success === false。多数是模型给的清单引擎没认——出了错，不该藏；
+ *  没执行就落了失败结果的也在内：同一批里排在 shell 之后、还没轮到用户就按了停止（落库 status 是 cancelled），被拒，等锁超时。
+ *  被取消的不另外藏：实时回合的 toolEnd 只带 success、认不出取消，只在历史里藏的话这一行会先出现、重取历史后又消失。
+ *  结果没到的（pending、interrupted）不列：先列出来、成功了再撤掉，行会闪一下；它没有副作用，中断了也没有要交代的。 */
+export function listedInFlow(name: unknown, status: StepStatus): boolean {
+  return name !== PLAN_TOOL_NAME || status === 'failed';
 }
 
 /** 仅承载工具结果的合成 user 消息（后端用它回传 toolResult）：不是用户说的话，不开新回合。 */

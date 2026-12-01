@@ -261,11 +261,17 @@ describe('④ 引擎装配与设置页（源码守卫）', () => {
   });
   it('设置「权限」页有命令隔离开关，环境变量强制时开关不可用，写明重启后生效', () => {
     const vue = readFileSync(resolve(__dirname, '..', 'src', 'renderer', 'src', 'ui', 'settings', 'SecPermission.vue'), 'utf8');
-    expect(vue).toContain('<span>命令隔离</span>');
+    // 改锚（申报，阶段 2 新界面）：旧开关在文字左侧，名字是开关旁 .f-label 里的 <span>命令隔离</span>；新设计开关挪到标题行最右，
+    // 看得见的名字是这一块的标题 <h3>命令隔离</h3>，开关和标题不在同一个 label 里，所以勾选框自己带 aria-label；
+    // 意图不变：权限页上有一个写着「命令隔离」的开关，拨它走 toggleSandbox。
+    expect(vue).toContain('<h3>命令隔离</h3>');
+    // 「强制时不可用」钉在同一个勾选框上：只查这串字在不在文件里的话，把它挪到别的控件上也照样过
+    expect(vue).toMatch(/<input type="checkbox" aria-label="命令隔离"[^>]*:disabled="chat\.sandbox\.forced !== undefined"[^>]*@change="toggleSandbox"/);
     expect(vue).toContain('默认开启');
-    expect(vue).toContain(':disabled="chat.sandbox.forced !== undefined"');
     expect(vue).toContain('chat.setSandboxEnabled(el.checked)');
-    expect(vue).toContain('重启 DeskMinis 后生效');
+    // 页面上那句静态说明（「改了重启…」）和状态行里拼的那句（「 · 重启…」）各钉各的，删掉哪句都拦得住
+    expect(vue).toContain('改了重启 DeskMinis 后生效');
+    expect(vue).toContain(' · 重启 DeskMinis 后生效');
     const store = readFileSync(resolve(__dirname, '..', 'src', 'renderer', 'src', 'stores', 'chat.ts'), 'utf8');
     expect(store).toContain("rpc.call<UiSandboxStatus>('sandbox.setEnabled', { enabled })");
   });

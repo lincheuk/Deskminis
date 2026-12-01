@@ -30,19 +30,22 @@ watch(() => props.refreshKey, () => { if (open.value) void load(); });
 
 <template>
   <div class="node">
+    <!-- 每深一层缩进 24px：子项的图标正好落在上一层的名字下面。
+         目录的展开箭头放在行尾，图标列才能从上到下对齐 -->
     <button
-      class="row" :class="{ on: props.selected === props.node.path }"
-      type="button" :style="{ paddingLeft: `${6 + props.depth * 13}px` }" @click="toggle"
+      class="row" :class="{ on: props.selected === props.node.path }" type="button"
+      :aria-expanded="props.node.kind === 'dir' ? open : undefined"
+      :style="{ paddingLeft: `${24 + props.depth * 24}px` }" @click="toggle"
     >
-      <span class="tw">
-        <UiIcon v-if="props.node.kind === 'dir'" :name="open ? 'chevronDown' : 'chevronRight'" :size="12" />
-      </span>
-      <UiIcon :name="props.node.kind === 'dir' ? 'folder' : 'file'" :size="14" />
+      <span class="ic"><UiIcon :name="props.node.kind === 'dir' ? 'folder' : 'file'" :size="14" /></span>
       <span class="nm">{{ props.node.name }}</span>
+      <span v-if="props.node.kind === 'dir'" class="tail">
+        <UiIcon :name="open ? 'chevronDown' : 'chevronRight'" :size="12" />
+      </span>
     </button>
     <template v-if="open">
-      <div v-if="loading" class="sub">加载中…</div>
-      <div v-else-if="kids && !kids.length" class="sub">空目录</div>
+      <div v-if="loading" class="sub t-aux" :style="{ paddingLeft: `${48 + props.depth * 24}px` }">加载中…</div>
+      <div v-else-if="kids && !kids.length" class="sub t-aux" :style="{ paddingLeft: `${48 + props.depth * 24}px` }">空目录</div>
       <UiFileTree
         v-for="k in kids ?? []" :key="k.path"
         :node="k" :session-id="props.sessionId" :depth="props.depth + 1"
@@ -55,15 +58,20 @@ watch(() => props.refreshKey, () => { if (open.value) void load(); });
 
 <style scoped>
 .row {
-  display: flex; align-items: center; gap: var(--sp-2); width: 100%;
-  height: 28px; padding-right: var(--sp-3); border-radius: var(--r-s);
-  background: none; color: var(--c-ink-2); cursor: pointer; text-align: left;
-  font-size: var(--t-aux-size); font-family: inherit;
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0;
+  height: 30px; padding-right: var(--sp-2); border-radius: var(--r-xs);
+  color: var(--c-ink); text-align: left;
 }
-.row:hover { background: var(--c-bg-2); color: var(--c-ink); }
-.row.on { background: var(--c-brand-soft); color: var(--c-ink); font-weight: var(--w-md); }
-.tw { width: 12px; flex: 0 0 auto; display: inline-flex; }
-.row :deep(svg) { color: var(--c-ink-3); flex: 0 0 auto; }
-.nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sub { padding: 2px 0 2px 30px; font-size: var(--t-aux-size); color: var(--c-ink-3); }
+.row:hover { background: var(--c-bg-1); }
+.row.on { background: var(--c-sel); box-shadow: var(--sh-sel); }
+/* 右栏浮在对话上面时（AppShell 加的 .floats）垫的是不透明的纸，浅色下半透明白的选中底落在纸上看不出来，换成一层墨色 */
+.aside.floats .row.on { background: var(--c-bg-2); }
+.ic { flex: 0 0 14px; display: flex; align-items: center; justify-content: center; color: var(--c-ink-2); }
+.nm {
+  flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-family: var(--f-mono); font-size: var(--t-code-size);
+}
+.tail { flex: 0 0 auto; display: flex; color: var(--c-ink-2); }
+.sub { padding-top: var(--sp-1); padding-bottom: var(--sp-1); color: var(--c-ink-2); }
+@media (pointer: coarse) { .row { height: var(--h-row); } }
 </style>
