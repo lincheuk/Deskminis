@@ -35,6 +35,7 @@ const PINNED: readonly string[] = [
   '9dfc1373877e89158b1b1d5c02cc0133f0d4324bee3ce4f30380bf5b778e43b1', // [16] F09 进程树账本
   '454804053ae72b027fe1d1341614d33828cee2d2f1a48e5d12c5acab5ad1dd51', // [17] F07 durable user inputs
   'c370a13d280d4b8eb63a8ead1391e714e79f0f8c94c5a3d7dde2fe3003e157b5', // [18] C4 queue position
+  '3eed4c4c5b9bfb85c657911230d6201df8c66354ee44a19dd2b66c3b53e1d38c', // [19] 子代理的过程记录（subagents）
 ];
 
 const sha256 = (s: string): string => createHash('sha256').update(s, 'utf8').digest('hex');

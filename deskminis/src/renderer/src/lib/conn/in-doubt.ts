@@ -14,6 +14,8 @@ const READ_ONLY: ReadonlySet<string> = new Set([
   'assistants.list',
   'attachments.read', 'attachments.status',
   'chat.input.list', 'chat.annotations.list', 'chat.contextInfo', 'chat.messages.list', 'chat.sessions.list', 'chat.runs.snapshot',
+  // 子代理面板取它的过程：断线时丢了应答，重连后面板自己重取
+  'chat.subagent.messages',
   'control.status',
   'cron.list',
   'files.list', 'files.read', 'office.read',

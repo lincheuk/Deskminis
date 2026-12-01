@@ -77,6 +77,8 @@ export interface PermissionGateway {
 /** F08：这次调用在运行账本里的身份。调度器在 journal.begin 之后填。不经调度器直接调工具（单测、旧调用方）时没有。 */
 export interface ToolCallIdentity {
   toolUseId: string; index: number; name: string;
+  /** 这次调用所在的那条 assistant 消息的 id（循环落库后经调度器传入）。与 index 合起来就是「哪条消息的第几个工具调用」。 */
+  messageId?: string;
   runId?: string; executionId?: string;
   /** 这条宿主路径此刻是否仍落在本次调用持有的路径写锁之内（与锁同一套 pathIdentity）。调度器填。
    *  审批最长等 90 秒：等待期间路径上的链接被改指向时，工具拿着旧路径的锁去写新位置——写入入口据此拒绝。 */

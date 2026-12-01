@@ -463,6 +463,23 @@ export const MIGRATIONS: readonly string[] = Object.freeze([
   `
   ALTER TABLE session_inputs ADD COLUMN position REAL;
   `,
+  // 子代理的过程记录：只建一张新表与一个索引，不 ALTER 任何既有表、不引用别的迁移建的表或列。
+  //  子代理自己的消息与压缩记录落在 messages / compact_markers 里一个新生成的历史 id 名下，这张表只记
+  //  「这个历史 id 属于哪个会话里哪条 assistant 消息的第几个工具调用」。历史 id 没有 sessions 行，
+  //  所以会话列表、同步清单、推、拉都看不到它。
+  //  不设唯一索引：身份是（消息 id，调用下标），一次工具调用只执行一次。不存标题、任务、状态、时间：
+  //  这些都在父会话那次调用的入参与结果里，界面从那里读。
+  //  表只在本机，不进同步；行连同它名下的消息与压缩记录随父会话物理清除（ChatStore.purgeSessionRows）。
+  //  走迁移而不是构造器自建表，是为了让 user_version 前进：旧构建删会话时不认识这张表，会把子代理的过程留成没人清的孤儿行。
+  `
+  CREATE TABLE subagents (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    message_id TEXT NOT NULL,
+    call_index INTEGER NOT NULL
+  );
+  CREATE INDEX idx_subagents_call ON subagents(session_id, message_id, call_index);
+  `,
 ]);
 
 /** 库的 user_version 比本应用认识的迁移条数还大：这份数据是更新版本的 DeskMinis 写的。

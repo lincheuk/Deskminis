@@ -3,15 +3,13 @@
  *  用户消息是左对齐的一行粗体加时间，助手输出**文档式**正文，工具调用收进 StepGroup。 */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useChat } from '../stores/chat';
-import type { MdNode } from '../lib/markdown/parse';
 import { createHistoryMarkdownCache } from '../lib/markdown/history-cache';
 import { holdTextAnchor } from '../lib/scroll-anchor';
-import { isReasoningPlaceholder } from '../lib/reasoning';
 import { turnMarkdown } from '../lib/turn-text';
 import { formatDuration } from '../lib/time/duration';
 import { fmtHHMM } from '../lib/time/hhmm';
 import { permsOf, waitingElsewhere } from '../lib/perm/scope';
-import { isResultCarrier, lastTurnStart, listedInFlow, stepStatus, toolResultsById, type StepStatus } from '../lib/steps/status';
+import { buildTurns, type Turn as TurnOf } from '../lib/steps/turns';
 import { useLastTurnLive } from '../lib/steps/live';
 import { ATTACHMENT_GUEST_PREFIX, ATTACHMENT_MODEL_HINT } from '@shared/attachments';
 import { chipOf, CHIP_ACTION_TEXT, type AttachmentChip } from '../lib/attach/status';
@@ -34,9 +32,7 @@ const composer = ref<InstanceType<typeof Composer> | null>(null);
 function onQuote(text: string): void { composer.value?.quote(text); }
 
 type Msg = (typeof chat.messages)[number];
-/** 块上带 mid（这条块来自哪条消息）：注释锚点按消息 id 定位，没有它锚不住。 */
-interface Turn { id: string; user: Msg | null; endedAt?: number; blocks: { kind: 'text' | 'steps' | 'think'; mid?: string; text?: string; nodes?: MdNode[]; steps?: Step[] }[] }
-interface Step { name: string; title: string; status: StepStatus; output?: string | null; input?: string }
+type Turn = TurnOf<Msg>;
 
 const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
 function textOf(m: Msg): string {
@@ -88,74 +84,9 @@ function attsMissing(m: Msg): boolean {
  *  W2b-11d 把它从这里挪过去：右栏「改动」清单（WorkspacePanel）要用同一份判定，不能两处各写一套。 */
 const lastTurnLive = useLastTurnLive(chat);
 
-/** 工具载荷在库里是**JSON 字符串**（`minisd/agent/loop.ts` 落 `input: c.input`，
- *  provider 侧也是 `JSON.parse(v.input)`），不是对象。
- *
- *  ⚠️ T6e-2 实拍逮到的老账：这里原本写 `isRec(p.value.input) ? p.value.input.tool_title : ''`
- *  ——对字符串恒为 false，历史回放的标题**一直**回落成裸工具名（`file_edit`），
- *  而实时回合走 store 的 `c.title`（后端 extractTitle 出来的）是对的。
- *  于是同一个回合，跑完前显示「按损耗折算计费」、刷新后变成「file_edit」。
- *  源码文本守卫看不出来（字符串都在），typecheck 也看不出来（.vue 不在覆盖内）。 */
-function toolInput(v: unknown): { raw: string; title: string } {
-  const raw = typeof v === 'string' ? v : isRec(v) ? JSON.stringify(v) : '';
-  try {
-    const o: unknown = JSON.parse(raw || '{}');
-    if (isRec(o) && typeof o.tool_title === 'string') return { raw, title: o.tool_title };
-  } catch { /* 坏载荷不该让整条消息渲染不出来——标题回落，正文照常 */ }
-  return { raw, title: '' };
-}
-
-/** 回合切分 + 助手块内把连续的工具调用聚成一个 StepGroup（相邻文本不合并，保留段落节奏）。 */
+/** 回合切分 + 助手块内把连续的工具调用聚成一个 StepGroup：切法在 lib/steps/turns（子代理面板切它自己的记录用同一个函数）。 */
 const historyMarkdown = createHistoryMarkdownCache();
-const turns = computed<Turn[]>(() => {
-  historyMarkdown.begin();
-  const out: Turn[] = [];
-  // W2b-11a：从这一条起是最后一个回合；它不在跑时取 Infinity，所有回合里没结果的步骤都判中断
-  const liveFrom = lastTurnLive.value ? lastTurnStart(chat.messages) : Infinity;
-  // 给 toolUse 配库里的 toolResult：W2b-11d 起与改动清单共用 lib/steps/status 的 toolResultsById（原是本文件的 resultOf）
-  const results = toolResultsById(chat.messages);
-  for (const [i, m] of chat.messages.entries()) {
-    if (m.role === 'user' && !isResultCarrier(m)) {
-      // 仅承载工具结果的合成 user 消息不产生新回合（后端用它回传 toolResult）。判据挪进了 lib/steps/status，
-      // 与上面 lastTurnStart 找「最后一个回合从哪条开始」共用一份，两处切回合的口径不会分叉
-      out.push({ id: m.id, user: m, blocks: [] });
-      continue;
-    }
-    if (out.length) out[out.length - 1].endedAt = m.createdAt;
-    if (m.role !== 'assistant') continue;
-    if (!out.length) out.push({ id: m.id, user: null, blocks: [] });
-    const t = out[out.length - 1];
-    // V3：落库的推理内容置于本条正文之前——它是「怎么想的」，读在结论前面才有用
-    if (typeof m.reasoningContent === 'string' && m.reasoningContent && !isReasoningPlaceholder(m.reasoningContent)) {
-      t.blocks.push({ kind: 'think', mid: m.id, text: m.reasoningContent });
-    }
-    for (const p of (Array.isArray(m.parts) ? m.parts : [])) {
-      if (p?.type === 'text' && typeof p.value === 'string' && p.value) {
-        t.blocks.push({ kind: 'text', mid: m.id, text: p.value, nodes: historyMarkdown.nodes(m.id, p.value) });
-      } else if (p?.type === 'toolUse' && isRec(p.value)) {
-        const r = typeof p.value.toolUseId === 'string' ? results.get(p.value.toolUseId) : undefined;
-        // W2b-11a：以前是 `ok: r ? r.ok : true`——配不到结果的一律画成成功。回合不在跑还没有结果，就是被打断了
-        const status = stepStatus(r, i >= liveFrom);
-        // 不列的一步在建块之前就跳过：只有它的回合不会留下空的步骤组，它前后的步骤照旧并进同一组
-        if (!listedInFlow(p.value.name, status)) continue;
-        const ti = toolInput(p.value.input);
-        const step: Step = {
-          name: String(p.value.name ?? ''),
-          title: ti.title || String(p.value.name ?? ''),
-          status,
-          output: r?.output ?? null,
-          // 载荷一并带下去：展开区靠它渲 file_edit 差分与参数区（T6e-2 补搬）
-          input: ti.raw || undefined,
-        };
-        const last = t.blocks[t.blocks.length - 1];
-        if (last && last.kind === 'steps') last.steps!.push(step);
-        else t.blocks.push({ kind: 'steps', steps: [step] });
-      }
-    }
-  }
-  historyMarkdown.end();
-  return out;
-});
+const turns = computed<Turn[]>(() => buildTurns(chat.messages, lastTurnLive.value, historyMarkdown));
 
 /** 终点已包含本回合任何角色的最后一条消息。 */
 function elapsed(t: Turn): string {

@@ -25,15 +25,18 @@ interface ToolCardLike { name: string; input?: string; success?: boolean }
 /** 算数的步骤状态：引擎认了的（ok）与结果还没到的（pending）。写成白名单：以后状态多出一种，默认不算。 */
 const COUNTED: ReadonlySet<StepStatus> = new Set<StepStatus>(['ok', 'pending']);
 
+/** 一次 plan_update 调用算数就给出它的清单，不算数（状态不在白名单里、清单读不出来）给 null。
+ *  子代理收集（lib/agents/collect）沿途要知道「委派发出时的计划」，与这里用同一句判据，两处认的计划不会分叉。
+ *  入参是合法 JSON 对象由引擎保证（落库和发 toolStart 之前都过 safeToolInput）；steps 的形状只在 readPlanSteps 一处把关。 */
+export function countedPlan(status: StepStatus, input: string): PlanStep[] | null {
+  if (!COUNTED.has(status)) return null;
+  return readPlanSteps((JSON.parse(input) as { steps?: unknown }).steps);
+}
+
 /** lastTurnLive：messages 里最后一个回合是不是还在跑——调用方用 useLastTurnLive 取，与 StageChat、collectArtifacts 同一份判定。 */
 export function collectPlan(messages: MsgLike[], toolCards: ToolCardLike[], lastTurnLive: boolean): PlanStep[] {
   let plan: PlanStep[] = [];
-  const take = (status: StepStatus, input: string): void => {
-    if (!COUNTED.has(status)) return;
-    // 入参是合法 JSON 对象由引擎保证（落库和发 toolStart 之前都过 safeToolInput）；steps 的形状只在 readPlanSteps 一处把关
-    const steps = readPlanSteps((JSON.parse(input) as { steps?: unknown }).steps);
-    if (steps) plan = steps;
-  };
+  const take = (status: StepStatus, input: string): void => { plan = countedPlan(status, input) ?? plan; };
   const results = toolResultsById(messages);
   // 与 StageChat 的 turns 同一句：从这一条起是最后一个回合；它不在跑时取 Infinity，所有回合里没结果的调用都判中断
   const liveFrom = lastTurnLive ? lastTurnStart(messages) : Infinity;

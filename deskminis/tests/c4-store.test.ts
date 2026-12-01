@@ -70,6 +70,7 @@ describe('C4 durable queue operations',()=>{
   db.prepare("INSERT INTO sessions(id,title,created_at,updated_at) VALUES('s','s',1,1)").run();
   const insert=db.prepare("INSERT INTO session_inputs(session_id,input_id,mode,text,attachments_json,request_json,digest,state,created_at,updated_at) VALUES('s',?,'queue',?,'[]',?,'digest','pending',1,1)");
   const put=(id:string)=>insert.run(id,id,JSON.stringify({sessionId:'s',messageId:id,mode:'queue',text:id}));put('a');put('b');
-  runMigrations(db);expect(db.pragma('user_version',{simple:true})).toBe(19);const q=new InputQueueStore(db,{isSessionDeleted:()=>false});expect(q.list('s').map(i=>i.messageId)).toEqual(['a','b']);q.move('s','b','a');put('legacy');expect(q.list('s').map(i=>i.messageId)).toEqual(['b','a','legacy']);expect(q.claimQueue('s')!.input.messageId).toBe('b');
+  // 改锚（申报）：旧 toBe(19)（当时的迁移条数）；新 toBe(MIGRATIONS.length)；意图不变：旧库补跑到最新一条迁移（条数由 db-migrations-immutable 钉着）。
+  runMigrations(db);expect(db.pragma('user_version',{simple:true})).toBe(MIGRATIONS.length);const q=new InputQueueStore(db,{isSessionDeleted:()=>false});expect(q.list('s').map(i=>i.messageId)).toEqual(['a','b']);q.move('s','b','a');put('legacy');expect(q.list('s').map(i=>i.messageId)).toEqual(['b','a','legacy']);expect(q.claimQueue('s')!.input.messageId).toBe('b');
  });
 });

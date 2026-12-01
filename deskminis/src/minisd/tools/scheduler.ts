@@ -69,8 +69,11 @@ function toLockClaim(c: ResourceClaim, path: DataGateOptions): LockClaim {
  * 声明自相矛盾（只读却写本地文件 / 只读却给出写 claim / 写本地文件却没有任何写 claim）。
  * 没声明的工具另加本会话工作区子树的写 claim——「未知」与 shell 同一条规则；资源解析失败的不加任何跨会话 claim：
  * 内置解析只会在路径不合法时抛，execute 会在任何 IO 之前以同一个错失败，不该让模型一个写错的路径去挡别的会话。
+ * lockGroup 只进 session claim 的键（缺省 ctx.sessionId，见 BatchOptions.lockGroup）；路径与工作区一律按 ctx.sessionId 解析。
  */
-export function planCall(tool: ToolExecutor, input: Record<string, unknown>, ctx: ToolPlanContext, path: DataGateOptions = {}): CallPlan {
+export function planCall(
+  tool: ToolExecutor, input: Record<string, unknown>, ctx: ToolPlanContext, path: DataGateOptions = {}, lockGroup: string = ctx.sessionId,
+): CallPlan {
   const s = tool.scheduling;
   let claims: LockClaim[] = [];
   let resolveFailed = false;
@@ -90,7 +93,7 @@ export function planCall(tool: ToolExecutor, input: Record<string, unknown>, ctx
     try { claims.push(toLockClaim({ kind: 'path', mode: 'write', path: ctx.paths.workspaceOf(ctx.sessionId) }, path)); }
     catch { /* 取不到工作区或规范化失败：不加，仍是会话内 barrier */ }
   }
-  claims.push({ ns: 'session', key: ctx.sessionId, mode: barrier ? 'write' : 'read', display: '本会话的工具队列' });
+  claims.push({ ns: 'session', key: lockGroup, mode: barrier ? 'write' : 'read', display: '本会话的工具队列' });
   // 同键去重（取写），再按键排序：排序只为确定性——授予本身是整组原子的，比「按固定顺序逐个取锁」更强
   const byKey = new Map<string, LockClaim>();
   for (const c of claims) {
@@ -256,9 +259,16 @@ function intentNotRecorded(name: string, e: unknown): ToolOutcome {
 
 export interface BatchOptions<C extends ScheduledCall = ScheduledCall> {
   calls: C[]; registry: ToolRegistry;
-  /** 工具执行上下文。会话 id 只有这一个来源：锁的 group、事件的 sessionId、resources() 的入参、execute 的入参
-   *  全部取 ctx.sessionId。这里不另收 sessionId——调用方各填一次的两个值一旦不同，锁的路径和实际动的路径就分家。 */
+  /** 工具执行上下文。执行身份只有这一个来源：事件的 sessionId、resources() 的入参、execute 的入参全部取 ctx.sessionId，
+   *  所以锁的路径和实际动的路径不会分家。 */
   ctx: ToolContext;
+  /** 锁组，缺省 ctx.sessionId。只决定两样：锁请求的 group（组内读写互排、并发名额按组计）和 session: claim 的键（barrier 挡的是谁）。
+   *  路径类 claim、权限、事件仍只取 ctx.sessionId。
+   *  用处只有一个：子代理的批次以父会话的身份执行、却自成一组——父那次委派调用正持着父组的 session 写，
+   *  同组的话子代理的每个调用都要等它，而它在等子代理（无死锁的理由见 resource-locks.ts 文件头）。 */
+  lockGroup?: string;
+  /** 这一批调用所在的那条 assistant 消息的 id（循环传入）：原样填进每次调用的 ToolContext.call.messageId。 */
+  messageId?: string;
   /** 等锁期间与启动前认的取消信号；缺省用 ctx.signal。审批赛跑只认 ctx.signal（工具闸后复查的就是它）。 */
   signal?: AbortSignal;
   /** 返回结果 = 不执行（会话排除的工具）。 */
@@ -306,6 +316,7 @@ export class ToolScheduler {
    *  每个调用恒有一个结果：取消、超时、拒绝的也有（工具调用与结果配对由此保证）。 */
   runBatch<C extends ScheduledCall>(o: BatchOptions<C>): Promise<ScheduledResult<C>[]> {
     const sid = o.ctx.sessionId;
+    const group = o.lockGroup ?? sid;
     const planCtx: ToolPlanContext = { sessionId: sid, paths: o.ctx.paths };
     const signal = o.signal ?? o.ctx.signal;
     const cancel = cancelSourceOf(o.ctx.signal);
@@ -345,7 +356,7 @@ export class ToolScheduler {
         if ('error' in again) return { stale: again.error };
         run = again;
       }
-      if (samePlan(plan, planCall(run.tool, run.input, planCtx, this.pathOpts))) return { run };
+      if (samePlan(plan, planCall(run.tool, run.input, planCtx, this.pathOpts, group))) return { run };
       // 两句文案分开：对象没换时说「被重新注册」不属实
       return {
         stale: {
@@ -411,7 +422,7 @@ export class ToolScheduler {
                   // covers：这条宿主路径此刻是否仍落在本次调用持有的路径写锁之内——与锁同一套 pathIdentity，规范化选项只在调度器里。
                   // 审批等待期间路径上的链接被改指向时，工具进门时解析出的路径不变、真实位置却换了：写入入口据此拒绝
                   call: {
-                    toolUseId: call.toolUseId, index: i, name: call.name, ...(ident ?? {}),
+                    toolUseId: call.toolUseId, index: i, name: call.name, messageId: o.messageId, ...(ident ?? {}),
                     covers: (abs: string): boolean => {
                       try {
                         const id = pathIdentity(abs, this.pathOpts);
@@ -445,12 +456,12 @@ export class ToolScheduler {
       const prepared = o.registry.prepare(call.name, call.input);
       // 未知工具、入参不合法：工具代码不会运行，无需排队、不占锁
       if ('error' in prepared) { refused(i, call, prepared.error); continue; }
-      const plan = planCall(prepared.tool, prepared.input, planCtx, this.pathOpts);
+      const plan = planCall(prepared.tool, prepared.input, planCtx, this.pathOpts, group);
       emit({
         sessionId: sid, index: i, toolUseId: call.toolUseId, kind: 'queued', name: call.name,
         barrier: plan.barrier, readOnly: plan.readOnly, sideEffects: plan.sideEffects, claims: plan.claims.map(claimKey),
       });
-      const lockP = this.locks.acquire({ group: sid, label: `${sid}/${call.toolUseId}/${call.name}`, claims: plan.claims, signal });
+      const lockP = this.locks.acquire({ group, label: `${sid}/${call.toolUseId}/${call.name}`, claims: plan.claims, signal });
       tasks.push(runOne(i, call, prepared, plan, lockP));
     }
     return Promise.all(tasks).then(() => { cancel?.dispose(); return results; });

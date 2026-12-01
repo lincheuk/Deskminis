@@ -34,7 +34,6 @@ const read = (p: string): string =>
   fs.readFileSync(path.join(root, 'src/renderer/src/', p), 'utf8').replace(/\r\n/g, '\n');
 
 const group = read('ui/StepGroup.vue');
-const stage = read('ui/StageChat.vue');
 
 describe('T6e-2 工具步骤展开区：file_edit 走差分，其余回落参数（4 例）', () => {
   it('StepGroup 的 Step 接口必须带 input——字段不在，后面全是空谈', () => {
@@ -77,7 +76,9 @@ describe('T6e-2 两条链路都要把 input 传下去（2 例）', () => {
   it('历史路径：step 字面量必须带 input（同一处已经读了 input.tool_title）', () => {
     // 回归锚：这里原本写着 `p.value.input.tool_title` 取标题，取完把 p.value.input 整个丢了——
     // 数据就在手上却不往下传，是本次补搬里最容易再犯的一种。
-    const lit = stage.match(/const step: Step = \{[\s\S]*?\};/)?.[0] ?? '';
+    // 改锚（申报）：旧——在 StageChat.vue 的源码里找这个字面量；新——在 lib/steps/turns.ts 里找（回合切分抽成了 buildTurns，
+    // StageChat 的 turns 只是调它）；意图不变：历史路径上建步骤的那个字面量带着 input
+    const lit = read('lib/steps/turns.ts').match(/const step: Step = \{[\s\S]*?\};/)?.[0] ?? '';
     expect(lit).not.toBe('');
     expect(lit).toMatch(/input:/);
   });
