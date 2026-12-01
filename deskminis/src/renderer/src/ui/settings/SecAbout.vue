@@ -4,7 +4,6 @@
  *  失败原因由主进程译成一句中文（main/update-status.ts 的 describeUpdateError），这里原样接在状态后面，
  *  不让用户对着「检查失败」猜，也不再漏英文堆栈和响应头。 */
 import { computed, onMounted, ref } from 'vue';
-import UiIcon from '../UiIcon.vue';
 
 const version = ref('');
 const autoCheck = ref(false);
@@ -61,49 +60,42 @@ async function checkNow(): Promise<void> {
 <template>
   <section class="f-sec">
     <h2>关于</h2>
-    <div class="f-card">
-      <div class="idrow">
-        <span class="logo"><UiIcon name="chat" :size="20" /></span>
-        <span class="idtxt">
-          <span class="t-h2">DeskMinis</span>
-          <span class="t-aux ver tnum">{{ version ? `v${version}` : '版本信息读取中…' }}</span>
-        </span>
-      </div>
-      <p class="f-note">本机运行的桌面 Agent：读写文件、执行命令、连 MCP、做 Office 文档。数据都存在本机。</p>
-    </div>
+    <p class="f-note">本机运行的桌面 Agent：读写文件、执行命令、连 MCP、做 Office 文档。数据都存在本机。</p>
 
-    <div class="f-card">
-      <div class="f-row">
-        <label class="f-switch" title="自动检查更新">
-          <input type="checkbox" :checked="autoCheck" @change="toggleAuto" />
-          <i></i>
-        </label>
-        <span class="f-label" style="gap:1px">
-          <span>自动检查更新</span>
-          <span class="f-hint">启动时到 GitHub 上的 lincheuk/Deskminis 查一次新版本</span>
-        </span>
+    <!-- 版本号和手动检查是一组：用户报 bug 时先报版本，再顺手查一下有没有新版 -->
+    <div class="blk">
+      <div class="bhead">
+        <h3>DeskMinis <span class="ver tnum">{{ version ? `v${version}` : '版本信息读取中…' }}</span></h3>
         <button class="f-btn" type="button" :disabled="checking" @click="checkNow">
           {{ checking ? '检查中…' : '现在检查' }}
         </button>
       </div>
-      <p class="statusline t-aux" :class="{ bad: state.status === 'error' }">
+      <p class="statusline" :class="{ bad: state.status === 'error' }">
         {{ STATUS_TEXT[state.status] ?? state.status }}
         <template v-if="state.version"> · {{ state.version }}</template>
         <template v-if="showErr"> · {{ state.error }}</template>
       </p>
     </div>
+
+    <div class="blk">
+      <div class="bhead">
+        <h3>自动检查更新</h3>
+        <label class="f-switch" title="自动检查更新">
+          <input type="checkbox" :checked="autoCheck" aria-label="自动检查更新" @change="toggleAuto" />
+          <i></i>
+        </label>
+      </div>
+      <p class="f-note">启动时到 GitHub 上的 lincheuk/Deskminis 查一次新版本</p>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.idrow { display: flex; align-items: center; gap: var(--sp-4); }
-.logo {
-  width: 40px; height: 40px; flex: 0 0 auto; border-radius: var(--r-m);
-  display: inline-flex; align-items: center; justify-content: center;
-  background: var(--c-ink-3); color: var(--c-brand-ink);
-}
-.idtxt { display: flex; flex-direction: column; gap: 1px; }
-.ver { color: var(--c-ink-3); font-family: var(--f-mono); }
-.statusline { margin: 0; color: var(--c-ink-2); }
+.blk { margin-top: var(--sp-3); display: flex; flex-direction: column; gap: 2px; }
+.bhead { display: flex; align-items: center; gap: 14px; }
+.bhead h3 { flex: 1; min-width: 0; font-size: var(--t-body-size); line-height: var(--t-body-lh); font-weight: var(--t-h1-w); color: var(--c-ink); }
+.ver { margin-left: var(--sp-1); font-family: var(--f-mono); font-size: var(--t-item-size); font-weight: 400; color: var(--c-ink-2); }
+.blk .f-note { max-width: 560px; }
+.statusline { max-width: 560px; font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-ink-2); overflow-wrap: anywhere; }
 .statusline.bad { color: var(--c-err); }
 </style>
