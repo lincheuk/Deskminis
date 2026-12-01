@@ -125,6 +125,9 @@ watch([view, tier, asideFloats], closeOverlay);
 // 换了会话也收。从没有会话到刚建出来的那一个不算：新会话页的右栏里选目录、粘贴路径会先建会话，
 // 这时收起，路径无效的报错就跟着右栏一起不见了
 watch(() => chat.activeId, (_now, before) => { if (before) closeOverlay(); });
+// 当前会话又来了一个批准请求也收：抽屉、底部面板、滑出的右栏都盖着对话列，卡压在下面没人看见，90 秒后就被自动拒绝。
+// 只在请求变多的那一下收——卡已经等着时用户自己打开浮层（比如批之前先看一眼文件）不拦
+watch(() => permsOf(chat.pendingPerms, chat.activeId).length, (now, before) => { if (now > before) closeOverlay(); });
 
 onMounted(() => { void chat.init(); });
 

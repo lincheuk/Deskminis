@@ -11,7 +11,7 @@ import { turnMarkdown } from '../lib/turn-text';
 import { formatDuration } from '../lib/time/duration';
 import { fmtHHMM } from '../lib/time/hhmm';
 import { permsOf, waitingElsewhere } from '../lib/perm/scope';
-import { isResultCarrier, lastTurnStart, stepStatus, toolResultsById, type StepStatus } from '../lib/steps/status';
+import { isResultCarrier, lastTurnStart, listedInFlow, stepStatus, toolResultsById, type StepStatus } from '../lib/steps/status';
 import { useLastTurnLive } from '../lib/steps/live';
 import { ATTACHMENT_GUEST_PREFIX, ATTACHMENT_MODEL_HINT } from '@shared/attachments';
 import { chipOf, CHIP_ACTION_TEXT, type AttachmentChip } from '../lib/attach/status';
@@ -134,12 +134,15 @@ const turns = computed<Turn[]>(() => {
         t.blocks.push({ kind: 'text', mid: m.id, text: p.value, nodes: historyMarkdown.nodes(m.id, p.value) });
       } else if (p?.type === 'toolUse' && isRec(p.value)) {
         const r = typeof p.value.toolUseId === 'string' ? results.get(p.value.toolUseId) : undefined;
+        // W2b-11a：以前是 `ok: r ? r.ok : true`——配不到结果的一律画成成功。回合不在跑还没有结果，就是被打断了
+        const status = stepStatus(r, i >= liveFrom);
+        // 不列的一步在建块之前就跳过：只有它的回合不会留下空的步骤组，它前后的步骤照旧并进同一组
+        if (!listedInFlow(p.value.name, status)) continue;
         const ti = toolInput(p.value.input);
         const step: Step = {
           name: String(p.value.name ?? ''),
           title: ti.title || String(p.value.name ?? ''),
-          // W2b-11a：以前是 `ok: r ? r.ok : true`——配不到结果的一律画成成功。回合不在跑还没有结果，就是被打断了
-          status: stepStatus(r, i >= liveFrom),
+          status,
           output: r?.output ?? null,
           // 载荷一并带下去：展开区靠它渲 file_edit 差分与参数区（T6e-2 补搬）
           input: ti.raw || undefined,

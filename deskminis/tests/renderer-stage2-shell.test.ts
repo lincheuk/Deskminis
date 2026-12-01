@@ -447,3 +447,41 @@ describe('复核 3：左栏收成图标条时没有会话行，「有会话等�
     expect(/<NavRail\b((?:"[^"]*"|[^">])*)\/>/.exec(tpl)?.[1] ?? '').toContain(' :compact="railMini"');
   });
 });
+
+describe('浮层开着时当前会话来了批准请求：浮层收起，卡不能压在下面等到超时', () => {
+  it.each([
+    ['窄档左抽屉', 360, 780, 'rail'],
+    ['窄档底部面板', 360, 780, 'aside'],
+    ['中档滑出的右栏', 720, 1024, 'aside'],
+    ['宽档滑出的右栏', 1024, 768, 'aside'],
+  ] as const)('%s', async (_name, w, h, which) => {
+    enterChat();
+    const v = await shell(w, h);
+    const open = (): boolean => which === 'rail' ? v.railShown() : v.asideShown();
+    await (which === 'rail' ? v.toggleRail() : v.toggleAside());
+    expect(open()).toBe(true);
+    // 别的会话的请求不归这里管：它的卡不在这一列里
+    chat.pendingPerms = [perm('R0', 'OTHER')]; await nextTick();
+    expect(open()).toBe(true);
+    chat.pendingPerms = [perm('R0', 'OTHER'), perm('R1')]; await nextTick();
+    expect(open()).toBe(false);
+  });
+  it('卡已经等着时自己打开浮层（批之前先看一眼文件）：不拦；又来一张才收；批掉一张不收', async () => {
+    enterChat();
+    chat.pendingPerms = [perm('R1'), perm('R2')];
+    const v = await shell(1024, 768);
+    await v.toggleAside();
+    expect(v.asideShown()).toBe(true);
+    chat.pendingPerms = [perm('R2')]; await nextTick();
+    expect(v.asideShown()).toBe(true);
+    chat.pendingPerms = [perm('R2'), perm('R3')]; await nextTick();
+    expect(v.asideShown()).toBe(false);
+  });
+  it('超宽档右栏占着自己的一列，盖不到对话：来了请求不动', async () => {
+    enterChat();
+    const v = await shell(1440, 900);
+    expect(v.asideShown()).toBe(true);
+    chat.pendingPerms = [perm('R1')]; await nextTick();
+    expect(v.asideShown()).toBe(true);
+  });
+});

@@ -8,6 +8,7 @@ import {
   BRIDGE_SECTION_MINIMAL,
   SYSTEM_PROMPT,
   TOOL_USE_GUIDANCE,
+  PLAN_GUIDANCE,
   WINDOWS_COMMAND_SAFETY,
   commandSafety,
   stableIdentity,
@@ -85,7 +86,8 @@ describe('buildSystemPrompt 桥段落条件注入', () => {
 describe('token 估算', () => {
   it('未用桥会话原身份与精简桥 < 350 字符；W6 两段计入完整长度', () => {
     const r = buildSystemPrompt({ platform: 'win32', sessionId: 's1', modelId: 'gpt-5', bridgeGranted: false, config: { bridgeSection: 'full' }, skillsBlock: '', memoryBlock: '' });
-    const guidance = '\n\n' + TOOL_USE_GUIDANCE + '\n\n' + WINDOWS_COMMAND_SAFETY;
+    // 改锚（申报）：旧 工具使用段后直接接命令安全段；新 两段之间多一段计划指引；意图不变：身份与精简桥之外的指引段按完整长度计入、逐字核对
+    const guidance = '\n\n' + TOOL_USE_GUIDANCE + '\n\n' + PLAN_GUIDANCE + '\n\n' + WINDOWS_COMMAND_SAFETY;
     expect(r).toBe(STABLE_IDENTITY + BRIDGE_SECTION_MINIMAL + guidance);
     expect(r.length - guidance.length).toBeLessThan(350);
   });
@@ -136,7 +138,8 @@ describe('按宿主给提示：身份段、命令安全段、桥段落', () => {
 
   it.each([['linux', 'Linux'], ['darwin', 'macOS']])('%s：说 bash、不说 PowerShell 与注册表；授权过桥、配置 full 也不带桥段落', (platform, os) => {
     const r = buildSystemPrompt({ platform, sessionId: 's1', modelId: 'gpt-5', bridgeGranted: true, config: { bridgeSection: 'full' }, skillsBlock: '', memoryBlock: '' });
-    expect(r).toBe(stableIdentity(platform) + '\n\n' + TOOL_USE_GUIDANCE + '\n\n' + commandSafety(platform));
+    // 改锚（申报）：旧 身份 + 工具使用 + 命令安全；新 中间多一段计划指引；意图不变：非 Windows 上的稳定段逐字等于按宿主拼出的各段、没有桥段落
+    expect(r).toBe(stableIdentity(platform) + '\n\n' + TOOL_USE_GUIDANCE + '\n\n' + PLAN_GUIDANCE + '\n\n' + commandSafety(platform));
     expect(r).toContain(`运行在用户 ${os} 电脑上`);
     expect(r).toContain('执行 bash 命令');
     expect(r).toContain(`${os} 命令安全：命令在用户自己的电脑上用 bash 执行，没有终端，标准输入为空`);

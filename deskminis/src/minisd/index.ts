@@ -66,6 +66,7 @@ import { parseOverrideInput, planSlot, resolveRuntimeModel } from './providers/r
 import { MemoryStore } from './store/memory-store';
 import { MemoryInjector } from './store/memory-injector';
 import { memoryWriteTool, memoryGetTool, MEMORY_TOOL_NAMES } from './tools/memory';
+import { planUpdateTool } from './tools/plan';
 import { makeWebFetchTool } from './tools/web';
 import { makeWebSearchTool } from './tools/web-search';
 import { ContextPolicy, FALLBACK_WINDOW } from './agent/context-policy';
@@ -721,6 +722,8 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   tools.register(makeWebFetchTool());
   // web_search 照常注册（未配置时调用返回引导文案），密钥经 resolve() 闭包内部消费、不外流
   tools.register(makeWebSearchTool(() => searchProviderStore.resolve()));
+  // 右栏「计划」：模型用它整份写出任务清单，调用本身留在对话记录里（shared/plan.ts），引擎不另存
+  tools.register(planUpdateTool);
   // D5 MCP 管理器：run 开始连接 enabled server，其工具以 mcp__<server>__<tool> 动态进出本 registry
   const mcpManager = new McpManager({ store: mcpServers, chatStore: chat, registry: tools, supervisor: procSupervisor });
   // F04：工具调度器——本引擎实例唯一，所有会话的 run 共用一张资源锁表（两个会话写同一文件、同一工作区里各跑 shell 都要排队）

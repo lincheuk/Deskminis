@@ -4,12 +4,12 @@ import { RECOVERY_LIMITS, type AnchorRule, type BudgetBrief, type CompactMeta, t
 import { ProviderError, type AgentProvider } from '../providers/types';
 import type { ChatStore } from '../store/chat-store';
 import { estimateTextTokens, FALLBACK_WINDOW } from './context-policy';
-import { sanitizeMultiline, stripInvisible } from './sanitize';
+import { sanitizeLiteral, sanitizeMultiline, stripInvisible } from './sanitize';
 import { toAgentMessage } from './agent-message';
 import { headTailCut } from './clip';
 import { RECENT_USER_TURNS, anchorIndexOf, carriedUserTurns, isRealUserTurn, isUselessSummary, isUserTurn } from './compact-turns';
 import {
-  buildCompactMeta, defaultToolKindOf, mediaName, parseSummaryReply, renderEngineRecord, summaryPrompt, userTurnText, validateCompactMeta,
+  buildCompactMeta, defaultToolKindOf, latestPlan, mediaName, parseSummaryReply, renderEngineRecord, summaryPrompt, userTurnText, validateCompactMeta,
   type ToolKindOf,
 } from './compact-meta';
 
@@ -232,8 +232,9 @@ function composeSummaryText(prevSummary: string | undefined, blocks: string[]): 
  * 摘要消息（有效历史下标 0 的那条 user 消息，头部条数恒为 1）。parts 依次是：
  *  1. 「[对话摘要] 」加摘要文本（与 F03 之前相同）；
  *  2. 有可用的 meta 时：程序记录段（以两个换行开头——OpenAI 兼容构建器把同一条消息的文本段直接拼接）；
- *  3. 有被摘要盖住的保留回合时：「保留的用户原话」段。
- * 没有 meta、也没有被带上的用户回合时只有第 1 项，与以前逐字节相同。
+ *  3. 摘要盖住的对话里列过计划时：「计划」段（latestPlan）；
+ *  4. 有被摘要盖住的保留回合时：「保留的用户原话」段。
+ * 没有 meta、没列过计划、也没有被带上的用户回合时只有第 1 项，与以前逐字节相同。
  *
  * 被带上的用户回合由 carriedUserTurns 按传入的 history 现算，不读 meta（I11）：meta 是写 marker 那一刻的快照，
  * 而「哪几条算最近的用户回合」「被带上的那条是不是当前这一轮」只有读的时候才知道；同步来的、旧版本写的 marker 也没有 meta。
@@ -249,6 +250,14 @@ function summaryMessage(history: RawMessage[], anchorIdx: number, summary: strin
   if (meta) {
     const skip = new Set(carried.map(i => history[i].id));
     parts.push({ type: 'text', value: `\n\n${sanitizeMultiline(renderEngineRecord(meta, { skip }))}` });
+  }
+  // 计划：被摘要盖住的 plan_update 不再随请求发出，模型就不知道自己列过什么、做到了哪一步，接下来只能另起一份。
+  // 所以把盖住的这段里最后一次成功写下的清单带上。锚点之后又更新过的，那次调用的原文在后面；这一段不跟着变——
+  // 它在请求的最前面，内容一变，后面整段的缓存前缀都作废
+  const plan = latestPlan(history, anchorIdx);
+  if (plan) {
+    const lines = plan.map((s, i) => `${i + 1}. [${s.status}] ${sanitizeLiteral(s.title)}`);
+    parts.push({ type: 'text', value: `\n\n【计划】摘要覆盖的对话里最后一次用 plan_update 写下的清单；之后的消息里又调用过 plan_update 的，以最近那次为准。\n${lines.join('\n')}` });
   }
   if (carried.length > 0) {
     const n = carried.length;

@@ -279,7 +279,9 @@ describe('W2b-2 界面：卡只在自己的会话里渲染，别处给提示与�
     // 意图不变：ui/ 下读卡的地方一个不漏地列在这里，且都经 scope 读。
     // 改锚（申报，阶段 2 新界面）：旧名单四处；新名单多 AppShell.vue（窄、中两档预览独占时，当前会话有卡就回到对话，经 permsOf 读）
     // 与 TopBar.vue（左栏收着时在它的开关上点信号点，经 waitingSessionIds 读）；意图不变：读卡的地方一个不漏地列在这里，且都经 scope 读。
-    expect(users.sort()).toEqual(['AppShell.vue', 'LiveTurn.vue', 'NavRail.vue', 'StageChat.vue', 'TaskPanel.vue', 'TopBar.vue']);
+    // 改锚（申报，右栏「计划」）：旧名单六处，没有 WorkspacePanel.vue；新名单加回它——「计划」分组里进行中的那一步在当前会话有卡时
+    // 写「等你批准」，经 permsOf 读。意图不变：读卡的地方一个不漏地列在这里，且都经 scope 读。
+    expect(users.sort()).toEqual(['AppShell.vue', 'LiveTurn.vue', 'NavRail.vue', 'StageChat.vue', 'TaskPanel.vue', 'TopBar.vue', 'WorkspacePanel.vue']);
   });
 
   it('StageChat：PermCard 只渲染当前会话的卡（permsHere = permsOf(chat.pendingPerms, chat.activeId)），贴底 watch 也改数它', () => {
@@ -395,8 +397,13 @@ describe('W2b-2 界面：卡只在自己的会话里渲染，别处给提示与�
   // 新设计去掉了 tab，任务面板常显在右栏底部，警示点的职责由 TaskPanel 的「等你批准」一行（带信号点）承担。
   // 意图不变：右栏里那个「有卡在等」的提示只看当前会话的卡，且不用点开什么才看得到。
   it('WorkspacePanel：右栏的等批准提示只看当前会话的卡（任务面板常显，「等你批准」一行在它里面）', () => {
-    // 右栏自己不再读卡、不另数一份：数只在 TaskPanel 里数一次
-    expect(`${ws.script}\n${ws.template}`).not.toMatch(/\bpendingPerms\b|\bpermsHere\b/);
+    // 改锚（申报，右栏「计划」）：旧断言是右栏自己完全不读卡（脚本和模板里都没有 pendingPerms / permsHere）；
+    // 新的「计划」分组要在进行中的那一步行尾写「等你批准」，右栏读卡了——只读一处、只问当前会话「有没有」，取法与 TaskPanel 同一个 permsOf；
+    // 这一处的行为（别的会话的卡不算、只落在进行中的那步）由 renderer-plan-panel.test.ts 真跑守着。
+    // 意图不变：右栏里「有卡在等」的提示只看当前会话的卡，个数只在 TaskPanel 里数一次，右栏不另数一份。
+    expect(`${ws.script}\n${ws.template}`.match(/\bpendingPerms\b/g), '右栏读卡恰好一处').toHaveLength(1);
+    expect(ws.script).toMatch(/const awaitingYou = computed\(\(\) => permsOf\(chat\.pendingPerms, chat\.activeId\)\.length > 0\)/);
+    expect(`${ws.script}\n${ws.template}`, '右栏不另数一份卡').not.toMatch(/\bpermsHere\b/);
     // 按模板 AST 判，注释喂不饱：任务面板在右栏里恰好挂一次，自身和祖先链上都没有条件（旧 tab 的 v-if / v-show 没有换个写法留下来）；
     // 任务面板里「等你批准」那一行除了自己的 v-if="permsHere.length"，祖先链上也没有条件——它不在默认收起的「用量明细」分组里
     type El = { type: number; tag?: string; props?: Array<{ type: number; name: string; exp?: { content?: string } }>; children?: El[] };

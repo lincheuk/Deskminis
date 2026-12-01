@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, shallowRef, watch, ref } from 'vue';
 import { useChat } from '../stores/chat';
 import { parseLiveMarkdown } from '../lib/markdown/parse';
 import { showLiveReasoning } from '../lib/reasoning';
-import { stepStatus, lastTurnStart, isResultCarrier } from '../lib/steps/status';
+import { stepStatus, lastTurnStart, isResultCarrier, listedInFlow } from '../lib/steps/status';
 import { permsOf } from '../lib/perm/scope';
 import { formatDuration } from '../lib/time/duration';
 import MarkdownView from '../components/MarkdownView.vue';
@@ -30,11 +30,12 @@ function publishDisplay(): void {
 /** 回合卡在批准条上时等的是用户、不是模型：不说「正在思考」，批准条自己会说。 */
 const awaitingYou = computed(() => permsOf(chat.pendingPerms, chat.activeId).length > 0);
 const streamNodes = computed(() => display.value.text ? parseLiveMarkdown(display.value.text) : null);
+/** 步骤块有没有按它判，不按 toolCards：卡片全是不列的步骤（见 listedInFlow）时不留一个空的步骤组。 */
 const liveSteps = computed(() => chat.toolCards.map(c => ({
   name: c.name, title: c.title || c.name,
   status: stepStatus(c.success === undefined ? undefined : c, true),
   output: c.output ?? null, input: c.input,
-})));
+})).filter(s => listedInFlow(s.name, s.status)));
 watch(() => [chat.streamingText, chat.streamingThinking] as const, ([text, thinking], [oldText, oldThinking]) => {
   // 清空、替换与终态不能晚一帧，否则会留下旧运行的尾巴；只有连续增长才合帧。
   if (!chat.running || !text.startsWith(oldText) || !thinking.startsWith(oldThinking)) {
@@ -77,7 +78,7 @@ onBeforeUnmount(stopClock);
     <div v-if="chat.midRun" class="waiting" role="status">仍在运行（切换前的输出在本回合结束后显示）</div>
     <template v-else>
       <div v-if="showLiveReasoning(display.thinking)" class="ablock k-think"><ThinkBlock live :text="display.thinking" /></div>
-      <div v-if="chat.toolCards.length" class="ablock k-steps"><StepGroup live :steps="liveSteps" /></div>
+      <div v-if="liveSteps.length" class="ablock k-steps"><StepGroup live :steps="liveSteps" /></div>
       <div v-if="streamNodes" class="ablock"><MarkdownView class="t-chat" :nodes="streamNodes" /></div>
       <div v-else-if="chat.running && !awaitingYou" class="waiting pulse">正在思考…</div>
     </template>

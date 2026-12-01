@@ -1,13 +1,16 @@
 <script setup lang="ts">
 /** 右侧会话面板：从上到下几个可折叠分组，底部是这一轮的状态与用量。
- *  **文件**——会话工作区文件树（懒加载），第一行是工作目录绑定；**改动**——本会话 agent 写过的文件清单；
- *  再往下是 TaskPanel（用量明细、回合状态、上下文用量）。
+ *  **计划**——模型给这个任务列的步骤，做到哪一步了；**文件**——会话工作区文件树（懒加载），第一行是工作目录绑定；
+ *  **改动**——本会话 agent 写过的文件清单；再往下是 TaskPanel（用量明细、回合状态、上下文用量）。
  *  「改动」就是 agent 干了什么：一眼可查、可点开对照。 */
 import { computed, ref, watch } from 'vue';
 import { rpc } from '../rpc';
 import { useChat } from '../stores/chat';
 import { collectArtifacts } from '../lib/artifacts/collect';
+import { collectPlan } from '../lib/plan/collect';
+import { permsOf } from '../lib/perm/scope';
 import { useLastTurnLive } from '../lib/steps/live';
+import type { PlanStepStatus } from '@shared/plan';
 import UiFileTree from './UiFileTree.vue';
 import TaskPanel from './TaskPanel.vue';
 import ChangeList from './ChangeList.vue';
@@ -95,8 +98,18 @@ watch(() => chat.workspaceRoot, (now, prev) => { if (now !== prev) refresh(); })
 const lastTurnLive = useLastTurnLive(chat);
 const changes = computed(() => collectArtifacts(chat.messages, chat.toolCards, lastTurnLive.value));
 
-/** 分组的折叠只是本地状态，不持久化。「改动」在用户动手之前跟着有没有改动走：
+/** 计划不单独存：模型每次用 plan_update 把整份清单写出来，这里从对话记录里最后一次算数的那次还原（lib/plan/collect）。
+ *  算不算数与改动清单同一套判据，「最后一个回合还在不在跑」也用上面同一份 lastTurnLive。 */
+const plan = computed(() => collectPlan(chat.messages, chat.toolCards, lastTurnLive.value));
+/** 步骤状态的读法。行首的对勾、实心点、空心圈只是图形，读屏要靠这几个词。 */
+const STEP_STATE: Record<PlanStepStatus, string> = { completed: '已完成', in_progress: '进行中', pending: '待做' };
+/** 当前会话有批准请求在等：回合卡在进行中的那一步上，那一行要说「等你批准」。只看当前会话的卡，取法同 TaskPanel。 */
+const awaitingYou = computed(() => permsOf(chat.pendingPerms, chat.activeId).length > 0);
+
+/** 分组的折叠只是本地状态，不持久化。「计划」「改动」在用户动手之前跟着有没有内容走：
  *  历史是异步取回来的，挂载那一刻的数作不了准。 */
+const planPicked = ref<boolean | null>(null);
+const planOpen = computed(() => planPicked.value ?? plan.value.length > 0);
 const filesOpen = ref(true);
 const changesPicked = ref<boolean | null>(null);
 const changesOpen = computed(() => changesPicked.value ?? changes.value.length > 0);
@@ -104,6 +117,29 @@ const changesOpen = computed(() => changesPicked.value ?? changes.value.length >
 
 <template>
   <div class="ws">
+    <div class="gh">
+      <button class="gt" type="button" :aria-expanded="planOpen" @click="planPicked = !planOpen">
+        <UiIcon :name="planOpen ? 'chevronDown' : 'chevronRight'" :size="14" />
+        <span class="gname">计划</span>
+        <span class="gn tnum">{{ plan.length }}</span>
+      </button>
+    </div>
+    <template v-if="planOpen">
+      <ol v-if="plan.length" class="gb" aria-label="计划步骤">
+        <li v-for="(s, i) in plan" :key="i" class="step" :class="{ now: s.status === 'in_progress' }">
+          <!-- 状态靠形状：对勾、实心点、空心圈。等批准时也是墨色的点（定稿图如此）：信号点在批准条和面板底部那一行上，这里只添一句字 -->
+          <span class="ic" role="img" :aria-label="STEP_STATE[s.status]">
+            <UiIcon v-if="s.status === 'completed'" name="check" :size="12" />
+            <span v-else-if="s.status === 'pending'" class="ring"></span>
+            <span v-else class="dot"></span>
+          </span>
+          <span class="stitle" :title="s.title">{{ s.title }}</span>
+          <span v-if="s.status === 'in_progress' && awaitingYou" class="swait">等你批准</span>
+        </li>
+      </ol>
+      <div v-else class="hint t-aux">还没有计划<br />步骤多的任务，模型会把计划列在这里</div>
+    </template>
+
     <div class="gh">
       <button class="gt" type="button" :aria-expanded="filesOpen" @click="filesOpen = !filesOpen">
         <UiIcon :name="filesOpen ? 'chevronDown' : 'chevronRight'" :size="14" />
@@ -226,6 +262,17 @@ const changesOpen = computed(() => changesPicked.value ?? changes.value.length >
 
 .hint { padding: 6px var(--sp-2) 6px var(--sp-6); color: var(--c-ink-2); word-break: break-word; }
 .hint.err { color: var(--c-err); }
+
+/* ---- 计划的一步：与上面的行同高、同缩进、同图标位，但不是按钮，没有悬停底。
+        三种状态靠行首的形状和标题的字重分，不靠颜色 ---- */
+.step { display: flex; align-items: center; gap: 10px; height: 30px; padding-left: var(--sp-6); }
+.step :deep(svg) { stroke-width: 2.2; }
+.dot, .ring { width: 7px; height: 7px; border-radius: 50%; }
+.dot { background: var(--c-ink); }
+.ring { border: 1.5px solid var(--c-ink-2); }
+.stitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-ink-2); }
+.step.now .stitle { color: var(--c-ink); font-weight: var(--w-bd); }
+.swait { flex: 0 0 auto; font-size: var(--t-aux-size); color: var(--c-ink-2); }
 
 /* F08：改动清单的行样式在 ChangeListView.vue 里（scoped 样式管不到子组件里面） */
 

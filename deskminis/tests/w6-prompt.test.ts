@@ -8,7 +8,7 @@ import {ProviderStore} from '../src/minisd/store/provider-store';
 import {OpenAIProvider} from '../src/minisd/providers/openai';
 import {AnthropicProvider,buildAnthropicBody} from '../src/minisd/providers/anthropic';
 import {buildDisciplineBlock} from '../src/minisd/agent/model-discipline';
-import {TOOL_USE_GUIDANCE,WINDOWS_COMMAND_SAFETY} from '../src/minisd/agent/system-prompt';
+import {PLAN_GUIDANCE,TOOL_USE_GUIDANCE,WINDOWS_COMMAND_SAFETY} from '../src/minisd/agent/system-prompt';
 import {onHost} from './host-prompt';
 
 const policy=JSON.parse(readFileSync(join(__dirname,'fixtures/w6-policy.json'),'utf8'));
@@ -42,15 +42,19 @@ it.each([
     for(const req of requests){
       const stable=req.systemPromptParts.stable;
       if(tools){
-        for(const text of[policy.tool,safety]){expect(req.systemPrompt.split(text)).toHaveLength(2);expect(stable).toContain(text);expect(req.systemPromptParts.dynamic).not.toContain(text);}
-        expect(stable).toContain('\n\n'+policy.tool+'\n\n'+safety);
+        // 改锚（申报）：旧 只核对工具使用、命令安全两段，且两段紧挨着；新 计划指引也在核对之列，夹在两段之间；意图不变：这几段各出现一次、都在稳定段、顺序固定、以命令安全段收尾
+        for(const text of[policy.tool,PLAN_GUIDANCE,safety]){expect(req.systemPrompt.split(text)).toHaveLength(2);expect(stable).toContain(text);expect(req.systemPromptParts.dynamic).not.toContain(text);}
+        expect(stable).toContain('\n\n'+policy.tool+'\n\n'+PLAN_GUIDANCE+'\n\n'+safety);
         expect(stable.endsWith(safety)).toBe(true);
+        // 稳定段提到 plan_update，这次请求的工具表里就得有它（按会话筛工具时把它筛掉的话，提示里留着一个调不到的工具）
+        expect(req.tools.map((t:any)=>t.name)).toContain('plan_update');
         const discipline=buildDisciplineBlock('unlisted-model',(config as any).discipline??{});
         if(discipline)expect(stable.indexOf(policy.tool)).toBe(stable.indexOf(discipline)+discipline.length+2);
         else{expect(stable).not.toContain('操作纪律');expect(stable).not.toContain('MINIS_BRIDGE');}
       }else{
         expect({systemPrompt:req.systemPrompt,systemPromptParts:req.systemPromptParts}).toEqual(noToolsBefore);
-        expect(req.systemPrompt).not.toContain(policy.tool);expect(req.systemPrompt).not.toContain(safety);
+        expect(req.systemPrompt).not.toContain(policy.tool);expect(req.systemPrompt).not.toContain(safety);expect(req.systemPrompt).not.toContain(PLAN_GUIDANCE);
+        expect(req.tools).toEqual([]);
       }
       if(kind==='anthropic'){
         const body:any=buildAnthropicBody(req,'synthetic');expect(body.system[0].text).toBe(stable);expect(body.system[0].cache_control).toEqual({type:'ephemeral'});

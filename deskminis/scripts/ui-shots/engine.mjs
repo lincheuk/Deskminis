@@ -89,7 +89,7 @@ const result = (toolUseId, output, success = true) => ({ type: 'toolResult', val
 // 这一轮从 72 秒前开始：批准中的画面里「已用」读作 1 分 12 秒，不随截图的钟点变
 const T0 = NOW - 72;
 
-/** 排查 nginx 502 这个会话落库的消息：一句提问、三步工具、一段结论。 */
+/** 排查 nginx 502 这个会话落库的消息：一句提问、三步工具、一次计划更新、一段结论。 */
 const nginxMessages = [
   { id: 'm1', role: 'user', createdAt: T0, parts: [text('nginx 一直报 502，帮我查一下原因并恢复服务')] },
   { id: 'm2', role: 'assistant', createdAt: T0 + 4, reasoningContent: '先确认 error.log 的位置，读最近 200 行，再看 upstream 是哪个服务。',
@@ -100,6 +100,14 @@ const nginxMessages = [
     use('t3', 'shell', { tool_title: 'pm2 status', command: 'pm2 status' }),
   ] },
   { id: 'm5', role: 'user', createdAt: T0 + 12, parts: [result('t2', ''), result('t3', '│ 0  │ orders-api │ fork │ 15 │ errored │ 0% │ 0b │')] },
+  // 查清前两步、动手重启之前更新一次计划：右栏「计划」读的是记录里最后一次成功的 plan_update，内容照定稿图那四项
+  { id: 'mp1', role: 'assistant', createdAt: T0 + 14, parts: [use('tp1', 'plan_update', { tool_title: '更新计划', steps: [
+    { title: '读日志，找到出错的上游', status: 'completed' },
+    { title: '确认 orders-api 的状态', status: 'completed' },
+    { title: '重启 orders-api', status: 'in_progress' },
+    { title: '验证 502 已消失', status: 'pending' },
+  ] })] },
+  { id: 'mp2', role: 'user', createdAt: T0 + 15, parts: [result('tp1', '计划已更新：共 4 步，已完成 2 步，进行中的是第 3 步「重启 orders-api」。')] },
   { id: 'm6', role: 'assistant', createdAt: T0 + 20, tokenUsage: { inputTokens: 58210, outputTokens: 412 },
     parts: [text('从日志看，全部 502 都指向 `127.0.0.1:3001`，这个上游在 08:14 之后没有再响应。`pm2 status` 显示 `orders-api` 处于 errored 状态。接下来重启它。')] },
 ];

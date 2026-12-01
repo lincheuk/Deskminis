@@ -46,6 +46,8 @@ export const SYSTEM_PROMPT = STABLE_IDENTITY + BRIDGE_SECTION_FULL;
 
 /** 工具槽位的通用使用边界，独立于桥配置与模型纪律开关。 */
 export const TOOL_USE_GUIDANCE = "工具使用：能直接用文字回答的（解释、写作、翻译、改写、出主意、闲聊）就直接在回复里回答，不要为此读写文件或执行命令；用户让你写文章、写代码片段时，把内容写在回复里，用户要求保存时才写成文件。需要用户电脑上的信息、或要改动文件时才用工具，改之前先读。工具调用失败时先看错误信息再决定下一步，不要用相同参数原样重试；某个工具不可用或没有配置（例如联网搜索），直接告诉用户，不要换别的工具或命令绕着去做同一件事。";
+/** 计划清单（右栏「计划」，tools/plan.ts）的使用指引。跟在工具使用边界后面，只进带工具的稳定段：不带工具的槽位没有 plan_update 可调。 */
+export const PLAN_GUIDANCE = "任务计划：要分三步以上才能做完的任务，动手前先调用 plan_update 列出计划；每做完一步就再调用一次更新状态，同一时间只有一步是进行中。每次调用都写出完整清单；更新计划可以和下一步的工具调用放在同一次回复里。计划清单只是进度，给用户看的方案、说明和结论仍然写在回复里。简单问答和一两步就能做完的事不要列计划。";
 export const WINDOWS_COMMAND_SAFETY = "Windows 命令安全：命令在用户自己的电脑上用 Windows PowerShell 5.1 执行（不支持 && 和 ||，用 ; 连接，或用 if ($?) { … } 判断上一步是否成功；路径含空格要加引号）。能用只读命令查清楚的先用只读命令。除非用户明确要求，不要删除或覆盖用户的文件，不要格式化磁盘，不要改系统设置、注册表、服务、计划任务或防火墙，不要关闭安全软件，不要下载并运行来源不明的程序；用户要求时也先说明会有什么后果。删除时写出确切路径，不要用通配符批量删除。不要读取或输出密码、密钥、令牌和浏览器保存的登录信息，不要去读写 DeskMinis 自己的设置、数据库和日志。";
 
 /** 命令安全段按宿主给。别的平台上命令由 bash 执行（tools/shell.ts 的 DRIVER_BASH）：没有终端，标准输入是 /dev/null。 */
@@ -102,7 +104,7 @@ function buildStableSegment(platform: string, bridgeGranted: boolean, config?: P
   }
   // 'off' → 不注入桥段落
   if (disciplineBlock) stable += '\n\n' + disciplineBlock;
-  stable += '\n\n' + TOOL_USE_GUIDANCE + '\n\n' + commandSafety(platform);
+  stable += '\n\n' + TOOL_USE_GUIDANCE + '\n\n' + PLAN_GUIDANCE + '\n\n' + commandSafety(platform);
   return stable;
 }
 
