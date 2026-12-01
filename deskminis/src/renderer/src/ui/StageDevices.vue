@@ -325,8 +325,8 @@ const relTime = (sec: number): string => fmtRelative(sec, Date.now() / 1000);
   font-family: var(--f-mono); font-size: 32px; line-height: 1.3; letter-spacing: 8px; color: var(--c-ink);
 }
 [data-tier="narrow"] .code { font-size: var(--t-hero-size); letter-spacing: 4px; }
-/* 最后十秒：字加重、换警示色，催一下另一台机器上的人 */
-.urgent { font-weight: var(--w-bd); color: var(--c-warn); }
+/* 最后十秒：字加重加深，催一下另一台机器上的人（和批准条的倒计时同一种写法：靠字重，不换颜色） */
+.urgent { font-weight: var(--w-bd); color: var(--c-ink); }
 
 .jrow { margin-top: var(--sp-3); display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--sp-3); row-gap: var(--sp-2); }
 .jf { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; font-size: var(--t-body-size); color: var(--c-ink-2); white-space: nowrap; }
@@ -348,7 +348,8 @@ const relTime = (sec: number): string => fmtRelative(sec, Date.now() / 1000);
 }
 
 .errline { font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-err); }
-.okline { font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-ok); }
+/* 「配对完成。」这句话自己说了结果，不再另上绿色；失败那句仍用 --c-err */
+.okline { font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-ink); }
 .notice { margin-top: var(--sp-6); }
 .rinfo .errline, .block > .errline, .block > .okline { margin-top: var(--sp-2); }
 </style>
