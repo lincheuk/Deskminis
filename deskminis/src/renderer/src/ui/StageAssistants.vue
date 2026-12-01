@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /** T5：助手管理。助手 = 一份预设（人设规则 + 绑定模型 + 技能集 + 开场白）。
  *  欢迎页的助手卡读的就是这份目录，改这里那边立刻变（assistants.changed 广播回流）。 */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useChat } from '../stores/chat';
 import { describeBinding, normalizeBinding } from '../lib/models/binding';
 import UiIcon from './UiIcon.vue';
@@ -18,6 +18,9 @@ const fModel = ref(''); const fPrompts = ref('');
 /** Y4：助手绑定的技能 id 集（J 波立、T 波换壳丢，从旧 AssistantSettings 搬回）。 */
 const fSkills = ref<string[]>([]);
 const err = ref('');
+/** 错误行排在表单下面、列表上面，出错那一刻它常在面板滚动范围之外（表单刚好占满面板时只露出半行）：一出现就滚到看得见的地方。 */
+const errLine = ref<HTMLElement | null>(null);
+watch(err, () => errLine.value?.scrollIntoView({ block: 'nearest' }), { flush: 'post' });
 
 const EMOJIS = ['🤖', '📝', '📊', '🎨', '🔍', '🧮', '📮', '🗂️', '🧪', '⚙️', '📚', '💡'];
 
@@ -84,19 +87,37 @@ const fModelView = computed(() => describeBinding(fModel.value, chat.providers, 
  *  菜单项自己的处理先跑完再收起，点到菜单外面也收起；只放过「…」按钮自己那一下（它自己负责开合）。 */
 const menuFor = ref('');
 function dismissMenu(event: MouseEvent): void {
-  if (!(event.target as Element).closest?.('.mtrig')) menuFor.value = '';
+  if (!(event.target as Element).closest('.mtrig')) menuFor.value = '';
+}
+/** 菜单朝哪边开，点开时现量：面板的根是滚动容器，往下开出了底边的部分会被裁掉。
+ *  先照往下开渲染出来，量菜单自己的底边，出了面板底边就改成往上（两步之间浏览器不绘制，看不到跳）。
+ *  量菜单本身，不按行高和项数去算它有多高：触屏上行高不一样，以后菜单多一项也不用回来改。 */
+const root = ref<HTMLElement | null>(null);
+const menuUp = ref(false);
+async function toggleMenu(id: string, event: MouseEvent): Promise<void> {
+  if (menuFor.value === id) { menuFor.value = ''; return; }
+  const btn = event.currentTarget as HTMLElement;
+  menuUp.value = false; menuFor.value = id;
+  await nextTick();
+  menuUp.value = btn.nextElementSibling!.getBoundingClientRect().bottom > root.value!.getBoundingClientRect().bottom;
+}
+/** 键盘把焦点带到「…」和菜单以外的地方就收起：菜单是浮层，留着会压住下一行的按钮。
+ *  认的是焦点落到了哪（window 上的 focusin），不是从菜单离开（focusout）：切到别的窗口、WebKit 里鼠标点菜单项（它不给按钮焦点）
+ *  也会让菜单失去焦点，那时收起的话菜单项还没收到点击就被卸掉了。 */
+function onFocusMove(event: FocusEvent): void {
+  if (!(event.target as Element).closest('.amore')) menuFor.value = '';
 }
 /** Esc 收起并把焦点送回「…」：菜单项随菜单一起卸掉，不送回去焦点就掉到 body 上。 */
 function closeMenu(event: KeyboardEvent): void {
   menuFor.value = '';
   (event.currentTarget as HTMLElement).querySelector<HTMLElement>('.mtrig')?.focus();
 }
-onMounted(() => window.addEventListener('click', dismissMenu));
-onBeforeUnmount(() => window.removeEventListener('click', dismissMenu));
+onMounted(() => { window.addEventListener('click', dismissMenu); window.addEventListener('focusin', onFocusMove); });
+onBeforeUnmount(() => { window.removeEventListener('click', dismissMenu); window.removeEventListener('focusin', onFocusMove); });
 </script>
 
 <template>
-  <div class="asst">
+  <div ref="root" class="asst">
     <header class="head">
       <p class="lead">给常做的事各建一个预设：人设规则、绑定模型和开场白，不用每次重复交代背景。<br />欢迎页的助手卡片读的就是这里，改完那边立刻生效。</p>
       <button v-if="chat.assistants.length && !editing" class="f-btn primary" type="button" @click="startNew">新建助手</button>
@@ -162,7 +183,7 @@ onBeforeUnmount(() => window.removeEventListener('click', dismissMenu));
       </div>
     </form>
 
-    <p v-if="err" class="errline">{{ err }}</p>
+    <p v-if="err" ref="errLine" class="errline" role="alert">{{ err }}</p>
 
     <!-- 空态占第一行助手的位置，主操作也挪到这里：面板里同一时间只有一颗「新建助手」 -->
     <div v-if="!chat.assistants.length && !editing" class="blank">
@@ -175,7 +196,7 @@ onBeforeUnmount(() => window.removeEventListener('click', dismissMenu));
     </div>
 
     <ul v-if="chat.assistants.length && !editing" class="list" aria-label="助手列表">
-      <li v-for="(a, i) in chat.assistants" :key="a.id" class="row">
+      <li v-for="a in chat.assistants" :key="a.id" class="row">
         <span class="ava" aria-hidden="true">{{ a.avatar || a.name.slice(0, 1) }}</span>
         <div class="abody">
           <p class="aname">{{ a.name }}</p>
@@ -193,10 +214,9 @@ onBeforeUnmount(() => window.removeEventListener('click', dismissMenu));
           <div class="amore" @keydown.esc="closeMenu">
             <button
               class="ib mtrig" type="button" title="更多" :aria-label="`更多：编辑、删除「${a.name}」`"
-              aria-haspopup="true" :aria-expanded="menuFor === a.id" @click="menuFor = menuFor === a.id ? '' : a.id"
+              aria-haspopup="true" :aria-expanded="menuFor === a.id" @click="toggleMenu(a.id, $event)"
             ><UiIcon name="dots" /></button>
-            <!-- 最后一行往上开：往下开会顶出面板底，被滚动容器裁掉 -->
-            <div v-if="menuFor === a.id" class="amenu" :class="{ up: i === chat.assistants.length - 1 }">
+            <div v-if="menuFor === a.id" class="amenu" :class="{ up: menuUp }">
               <button type="button" @click="startEdit(a.id)"><UiIcon name="pencil" />编辑</button>
               <button type="button" class="del" @click="confirming = a.id"><UiIcon name="trash" />删除</button>
             </div>
@@ -300,5 +320,6 @@ onBeforeUnmount(() => window.removeEventListener('click', dismissMenu));
 .skl input { width: 16px; height: 16px; margin: 0; accent-color: var(--c-brand); cursor: pointer; }
 .skl .off { color: var(--c-ink-3); }
 
-.errline { margin-top: var(--sp-4); font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-err); }
+/* 滚进视野时连同上下的留白一起露出来，字不贴着面板的边 */
+.errline { margin-top: var(--sp-4); scroll-margin: var(--sp-4) 0 28px; font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-err); }
 </style>

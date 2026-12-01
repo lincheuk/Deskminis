@@ -46,6 +46,15 @@ const canSteer = computed(() => canSend.value && !atts.value.length && !!chat.ru
 const hasInbox = computed(() => (chat.inputsBySession[chat.activeId] ?? []).some(i => ['pending','starting','held'].includes(i.state)));
 /** 运行中框里有字（或有图）时多出发送键，按下即补充（同 Enter）；停止键仍在它右边，打着字也停得下来。 */
 const draftReady = computed(() => chat.inputsOn && (text.value.trim() !== '' || atts.value.length > 0));
+/** 运行中的发送键按下就是补充（带图片时是排队，见 send()）。补充要等这一轮报到（拿到 runId）、还没收尾才收得下：
+ *  这之前 send() 不收，键亮着却按不动比灰着更糟——置灰，原因写在 title 里。排队不受这个限制，仍在「…」里。 */
+const steerBlocked = computed(() => chat.running && canSend.value && !atts.value.length && !canSteer.value);
+/** 键上写的是按下去真会发生的事：运行中带图片的消息走排队（见 send()），占位字也是这么说的，不能还叫「补充指示」。 */
+const goLabel = computed(() => !chat.running ? '发送' : atts.value.length ? '排队' : '补充指示');
+/** 换行的按法只在这里交代：输入行放不下按键提示，输入框自己的 title 又会顶掉占位字成为读屏念的名字。 */
+const goTitle = computed(() => steerBlocked.value
+  ? '这一轮刚开始或正在收尾，暂时接不了补充指示；稍等，或在「…」里排队'
+  : goLabel.value + '（Enter；Shift+Enter 换行）');
 
 /** 欢迎页没有会话视图那条错误横幅：首条消息被同步拒绝（未配置模型、会话没建起来）只能在这张卡上说，
  *  不然就是「按了没反应」（drive-x1 noprov：文字清了、多出一个幽灵会话、零交代）。
@@ -302,21 +311,29 @@ const modelBox = ref<HTMLElement | null>(null);
 function dismissPops(event: Event): void {
   const t = event.target as Element;
   if (!modelBox.value?.contains(t)) modelOpen.value = false;
-  if (moreBox.value?.contains(t) || t.closest?.('.mcpanel')) return;
+  if (moreBox.value?.contains(t)) return;
   moreOpen.value = false; mcpOpen.value = false;
 }
-/** 两个菜单同一时间只开一个。「点外面收起」管不到键盘：从一个按钮 Tab 到另一个再按回车，没有 pointerdown。 */
-watch(modelOpen, (open) => { if (open) { moreOpen.value = false; mcpOpen.value = false; } });
-watch(moreOpen, (open) => { if (open) modelOpen.value = false; });
+/** 「…」菜单、MCP 面板、默认模型菜单、「完全访问」的确认都弹在输入行右上这一块，会互相盖住，同一时间只开一个。
+ *  「点外面收起」管不到键盘（从一个按钮 Tab 到另一个再按回车、在权限档下拉上按方向键，都没有 pointerdown），
+ *  也管不到「…」自己：MCP 面板开着时再点「…」，点的是 moreBox 里面。
+ *  面板没有自己的一条：它只能从「…」菜单里点开，那时另外两样已经让过位了。
+ *  「完全访问」的确认让位时按取消算，同点外面一样。 */
+watch(modelOpen, (open) => { if (open) { moreOpen.value = false; mcpOpen.value = false; if (fullConfirm.value) cancelFull(); } });
+watch(moreOpen, (open) => { if (open) { modelOpen.value = false; mcpOpen.value = false; if (fullConfirm.value) cancelFull(); } });
+watch(fullConfirm, (open) => { if (open) { modelOpen.value = false; moreOpen.value = false; mcpOpen.value = false; } });
+/** 面板是从菜单里点开的，点它的那个按钮随菜单一起藏了，焦点会掉到 body：接进面板第一个勾选框，Esc 才有地方按。 */
+watch(mcpOpen, (open) => { if (open) void nextTick(() => moreBox.value?.querySelector<HTMLInputElement>('.mcpanel input')?.focus()); });
 /** 点了菜单里的动作就收起；思考档位是下拉框，点它只是展开选项，菜单要留着。 */
 function onMoreClick(event: MouseEvent): void {
   if (!(event.target as Element).closest('select')) moreOpen.value = false;
 }
-/** 收起时焦点回到「…」，并拦下这次 Esc：窄窗口里外层还有一层抽屉也认 Esc。 */
+/** 收起时焦点回到「…」，并拦下这次 Esc：窄窗口里外层还有一层抽屉也认 Esc。
+ *  MCP 面板是从这个菜单里点开的，长在同一个 moreBox 里，也由这里收。 */
 function closeMore(event: KeyboardEvent): void {
-  if (!moreOpen.value) return;
+  if (!moreOpen.value && !mcpOpen.value) return;
   event.stopPropagation();
-  moreOpen.value = false;
+  moreOpen.value = false; mcpOpen.value = false;
   moreBtn.value?.focus();
 }
 /** 点了菜单里的一行（设为默认、去添加模型）就收起，焦点回到模型按钮；点在「默认模型」那行说明上不算。 */
@@ -550,7 +567,7 @@ defineExpose({
             <ModelBar @manage="emit('manage')" />
           </div>
         </span>
-        <span v-else class="cap model" role="img" :class="{ bad: modelView.missing }" :title="modelView.label + '；' + modelView.title" :aria-label="modelView.label + '；' + modelView.title"><UiIcon class="cap-ic" :name="modelView.kind === 'group' ? 'link' : 'robot'" :size="16" /><span class="pill-text">{{ modelView.label }}</span></span>
+        <span v-else class="cap model" role="img" :class="{ bad: modelView.missing }" :title="modelView.label + '；' + modelView.title" :aria-label="modelView.label + '；' + modelView.title"><UiIcon class="cap-ic" :name="modelView.missing ? 'alert' : modelView.kind === 'group' ? 'link' : 'robot'" :size="16" /><span class="pill-text">{{ modelView.label }}</span></span>
         <!-- 看得见的是一段文字（窄时是盾牌图标），下拉框透明地盖在上面：下拉框自己的宽度按最长的选项算，
              直接露出来会在「每次确认」后面空出一截 -->
         <span ref="permControl" class="perm-control">
@@ -594,10 +611,21 @@ defineExpose({
               <UiIcon name="clock" :size="16" /><span>排队</span>
             </button>
           </div>
+          <!-- Y2 MCP 面板：逐台勾「本会话禁用」。放在 moreBox 里：在里面按 Esc、点里面都按「…」这一组算。
+               tabindex：点到底下那句说明时焦点留在面板上，不掉到 body——掉出去 Esc 就按不到这一组了 -->
+          <div v-if="mcpOpen" class="mcpanel" tabindex="-1">
+            <label v-for="s in enabledMcpServers" :key="s.name" class="mrow">
+              <input type="checkbox" :checked="sessionMcpDisabled.includes(s.name)" @change="toggleSessionMcp(s.name)" />
+              <span class="mname">{{ s.name }}</span>
+              <span class="mstat">{{ mcpStatusText(s.name) }}</span>
+              <span>本会话禁用</span>
+            </label>
+            <p class="mnote">勾上的这台在本会话不再提供工具，下一回合生效；全局启停在 设置 → MCP。</p>
+          </div>
         </span>
         <input ref="fileEl" class="hidden" type="file" accept="image/*" multiple @change="onPick" />
 
-        <button v-if="!chat.running || draftReady" class="go" type="button" :disabled="!canSend" :title="chat.running ? '补充指示' : '发送'" :aria-label="chat.running ? '补充指示' : '发送'" @click="send()">
+        <button v-if="!chat.running || draftReady" class="go" type="button" :disabled="!canSend || steerBlocked" :title="goTitle" :aria-label="goLabel" @click="send()">
           <UiIcon name="send" :size="16" />
         </button>
         <button v-if="chat.running" class="go stop" type="button" title="停止" aria-label="停止" @click="chat.cancel()">
@@ -608,16 +636,6 @@ defineExpose({
           <p>完全访问下 agent 会直接改文件、跑命令，不再逐条问你。</p>
           <button type="button" class="f-btn danger" @click="applyPerm('full')">开启完全访问</button>
           <button type="button" class="f-btn" @click="cancelFull">取消</button>
-        </div>
-        <!-- Y2 MCP 面板：逐台勾「本会话禁用」 -->
-        <div v-if="mcpOpen" class="mcpanel">
-          <label v-for="s in enabledMcpServers" :key="s.name" class="mrow">
-            <input type="checkbox" :checked="sessionMcpDisabled.includes(s.name)" @change="toggleSessionMcp(s.name)" @keydown.esc="mcpOpen = false" />
-            <span class="mname">{{ s.name }}</span>
-            <span class="mstat">{{ mcpStatusText(s.name) }}</span>
-            <span>本会话禁用</span>
-          </label>
-          <p class="mnote">勾上的这台在本会话不再提供工具，下一回合生效；全局启停在 设置 → MCP。</p>
         </div>
       </div>
     </div>
@@ -673,7 +691,8 @@ defineExpose({
 /* 新会话页：模型名是按钮，默认模型菜单挂在这一格上。这一格和工具行等高，菜单才和「…」菜单弹在同一条线上 */
 .model-pick { position: relative; display: inline-flex; align-self: stretch; align-items: center; flex: 0 1 auto; min-width: 0; }
 .pick:hover, .pick[aria-expanded="true"] { background: var(--c-bg-1); color: var(--c-ink); }
-/* Z5：绑定对象已删——发送会报错，模型名必须变色，不能照常显示。写在按钮的悬停态之后：悬停时也不变回墨色 */
+/* Z5：绑定对象已删——发送会报错，模型名必须变色，不能照常显示。写在按钮的悬停态之后：悬停时也不变回墨色。
+   会话页窄到只剩图标时光变色认不出来，图标本身换成警示形（模板里 modelView.missing 那一支） */
 .cap.bad { color: var(--c-warn); font-weight: var(--w-md); }
 .perm-control { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 .perm-select {
@@ -743,7 +762,7 @@ defineExpose({
   width: 100%; height: var(--h-row); padding: 0 var(--sp-3); border-radius: var(--r-s);
   color: var(--c-ink); font-size: var(--t-body-size); text-align: left; white-space: nowrap;
 }
-.more-menu .tb:hover, .more-menu .mcpbtn:hover, .mcpbtn[aria-expanded="true"] { background: var(--c-bg-2); }
+.more-menu .tb:hover, .more-menu .mcpbtn:hover { background: var(--c-bg-2); }
 .more-menu .tb:disabled { opacity: .45; cursor: default; background: none; }
 .more-menu :deep(svg) { flex: 0 0 auto; color: var(--c-ink-2); }
 /* 思考档位：整行就是下拉框，图标垫在它下面 */

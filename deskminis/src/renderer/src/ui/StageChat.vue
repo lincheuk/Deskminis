@@ -384,7 +384,7 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 
 <template>
   <!-- .col 同时裹住对话面板与输入区：两处共用一个宽度，才不会各走各的 -->
-  <div class="stage" :class="{ narrow: props.narrow, 'pad-tight': props.narrow }">
+  <div class="stage" :class="{ 'pad-tight': props.narrow }">
    <div class="col">
     <!-- W2b-2：别的会话的回合正卡在权限卡上（卡只在它自己的会话里渲染）。钉在对话流顶部、放在滚动区外面——
          放进滚动区的话，贴底跟随时它在视野上方，用户看不见 -->
@@ -419,7 +419,8 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
               </span>
             </div>
             <div v-if="attsMissing(t.user)" class="uatt-hint">{{ ATTACHMENT_MODEL_HINT }}</div>
-            <!-- 时间跟在正文后面、同一基线；它不在标注根里，标注的偏移才只数用户自己的字 -->
+            <!-- 时间跟在正文后面、同一基线；它不在标注根里，标注的偏移才只数用户自己的字。
+                 所以时间不许被选中：从句首拖过行尾会把它带进选区，选区一端落在标注根外，「引用 / 注释」浮条就不出来 -->
             <p class="uline">
               <!-- 用户正文同样可标注：旧 ChatView 两处都挂了 data-anno-root，换壳只留了助手那处。
                    「我这句里说的是这个意思」是引用追问的常见起点，机制与助手侧完全一样。
@@ -482,7 +483,11 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
            V1：没有批准条，agent 一请求权限就无声卡死到超时。
            W2b-2：只渲染当前会话自己的，别的会话在等由顶部提示行与左栏的「等你批准」交代 -->
       <div class="dockbox glass-dock">
-        <PermCard v-for="p in permsHere" :key="p.requestId" :perm="p" />
+        <!-- 并行的工具调用会同时弹好几张批准条：它们收在自己这一段里滚，不把输入行和停止键顶出窗口。
+             这一层不挂条件：批准条的祖先链上不许有 v-if，没有批准条时它是空的、不占高度 -->
+        <div class="perms">
+          <PermCard v-for="p in permsHere" :key="p.requestId" :perm="p" />
+        </div>
         <Composer ref="composer" variant="chat" />
       </div>
     </div>
@@ -517,7 +522,7 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 /* 与时间之间的空当挂在正文末尾：窄处时间折到下一行时贴着行首，不带一截缩进 */
 .ubub { margin-right: 14px; white-space: pre-wrap; word-break: break-word; }
 .umeta {
-  white-space: nowrap;
+  white-space: nowrap; -webkit-user-select: none; user-select: none;
   font-family: var(--f-mono); font-size: var(--t-code-size); font-weight: 400; color: var(--c-ink-3);
 }
 
@@ -525,7 +530,7 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 .ablock :deep(.md) { font-size: var(--t-chat-size); line-height: var(--t-chat-lh); }
 /* 回合末尾的「复制」「用时」只是两段小字 */
 .turn-actions {
-  display: flex; align-items: center; gap: var(--sp-3); user-select: none;
+  display: flex; align-items: center; gap: var(--sp-3); -webkit-user-select: none; user-select: none;
   font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-3);
 }
 .turn-elapsed { white-space: nowrap; }
@@ -552,11 +557,18 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
   color: var(--c-ink-2); font-size: var(--t-aux-size);
 }
 .back-bottom:hover { color: var(--c-ink); }
-.dock { flex: 0 0 auto; }
-/* 不能用 overflow: hidden 裁圆角：输入行的菜单要从这里向上弹出去。圆角交给头尾两个子元素自己带。 */
-.dockbox { display: flex; flex-direction: column; }
-.dockbox > :first-child { border-top-left-radius: var(--r-l); border-top-right-radius: var(--r-l); }
-.dockbox > :last-child { border-bottom-left-radius: var(--r-l); border-bottom-right-radius: var(--r-l); }
+/* 输入区放不下时可以被压矮，压掉的只有批准条那一段：输入行不缩，输入框和停止键始终在窗口里 */
+.dock { min-height: 0; display: flex; flex-direction: column; }
+/* 不能用 overflow: hidden 裁圆角：输入行的菜单要从这里向上弹出去。圆角交给头尾两个子元素自己带：
+   头是批准条那一段，它空着的时候轮到输入行 */
+.dockbox { min-height: 0; display: flex; flex-direction: column; }
+.perms:empty + * { border-top-left-radius: var(--r-l); border-top-right-radius: var(--r-l); }
+.dockbox > :last-child { flex: 0 0 auto; border-bottom-left-radius: var(--r-l); border-bottom-right-radius: var(--r-l); }
+/* 批准条至多占窗口高的一半多一点（一张带差分预览的放得下），再多在这一段里滚：上面的对话留得住，用户才能对着上文决定放不放行。
+   这一段的上圆角用 clip-path 裁：border-radius 只裁得到内容，滚动条不跟着圆，方角会顶出玻璃的圆角 */
+.perms { max-height: 55dvh; overflow-y: auto; clip-path: inset(0 round var(--r-l) var(--r-l) 0 0); }
+/* 滚动条占的那一道也铺批准条的底色，不然右缘露出一条玻璃 */
+.perms::-webkit-scrollbar-track { background: var(--c-strip); }
 
 /* W2b-2 别的会话在等批准的提示行：与左栏会话行、任务面板的「等你批准」同一个标记（信号点 .sig-dot）。
    橙色只在信号点上；整行是一条选中色的底，正文用主文字色，「去批准」是去处，淡一档 */

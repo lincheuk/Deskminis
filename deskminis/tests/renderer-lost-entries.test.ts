@@ -72,7 +72,9 @@ describe('Y2 — 会话级禁用 MCP（Composer）', () => {
   });
 
   it('面板行内展开，逐台勾「本会话禁用」，整表覆写调 setSessionMcpDisabled，并交代下一回合生效', () => {
-    expect(composer).toMatch(/<div v-if="mcpOpen" class="mcpanel">/);
+    // 改锚（申报，阶段 2 新界面）：旧面板开标签只有 v-if 与 class；新设计面板收进「…」这一组、Esc 由这一组收，
+    // 面板带 tabindex="-1"（点到面板里那句说明时焦点留在面板上，Esc 才按得到）。意图不变：面板按 mcpOpen 展开。
+    expect(composer).toMatch(/<div v-if="mcpOpen" class="mcpanel" tabindex="-1">/);
     expect(composer).toMatch(/@change="toggleSessionMcp\(s\.name\)"/);
     expect(composer).toMatch(/await chat\.setSessionMcpDisabled\(chat\.activeId, next\)/);
     expect(composer).toContain('下一回合生效');

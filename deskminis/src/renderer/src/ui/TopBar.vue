@@ -7,6 +7,7 @@
  *  给系统画的 最小化/最大化/关闭 让出 --inset-wco。 */
 import { computed } from 'vue';
 import { useChat } from '../stores/chat';
+import { waitingSessionIds } from '../lib/perm/scope';
 import UiIcon from './UiIcon.vue';
 
 const props = defineProps<{
@@ -16,13 +17,17 @@ const props = defineProps<{
   railCol: 'full' | 'mini' | null;
   /** 右栏此刻是否在三栏里占一列（滑出、底部面板时不占）。 */
   asideCol: boolean;
-  /** 右栏开关只在有内容的会话里有意义（新会话页和管理页没有右栏）。 */
+  /** 右栏开关只在对话视图里有（会话和新会话页；管理页没有右栏）。 */
   asideToggle: boolean;
   /** 设置页比对话面板宽，标题改对齐左边小节列表的图标。 */
   navTitle: boolean;
 }>();
 const emit = defineEmits<{ (e: 'toggle-rail'): void; (e: 'toggle-aside'): void; (e: 'toggle-term'): void }>();
 const chat = useChat();
+
+/** 「等你批准」标在左栏的会话行上；左栏收着（窄档的抽屉默认就收着）时行看不见，在它的开关上点一个信号点——
+ *  没人去批，那张卡 90 秒后被自动拒绝。 */
+const railWaiting = computed(() => !props.railOpen && waitingSessionIds(chat.pendingPerms).size > 0);
 
 /** 设备间同步的状态用标题后面的一个小点表示，靠形状区分，不靠颜色：
  *  实心 = 已连接，实心闪动 = 正在同步，空心 = 已暂停，淡点 = 没有连接其它设备。 */
@@ -49,8 +54,12 @@ const syncDot = computed(() => {
     </div>
 
     <div class="left">
-      <button class="ib" type="button" :aria-pressed="props.railOpen" title="侧栏" :aria-label="props.railOpen ? '收起左侧栏' : '展开左侧栏'" @click="emit('toggle-rail')">
+      <button
+        class="ib" type="button" :aria-pressed="props.railOpen" :title="railWaiting ? '侧栏：有会话等你批准' : '侧栏'"
+        :aria-label="props.railOpen ? '收起左侧栏' : railWaiting ? '展开左侧栏，有会话等你批准' : '展开左侧栏'" @click="emit('toggle-rail')"
+      >
         <UiIcon :name="props.railOpen ? 'panelOn' : 'panel'" :size="16" />
+        <span v-if="railWaiting" class="sig-dot"></span>
       </button>
     </div>
     <div class="right">
@@ -116,10 +125,12 @@ const syncDot = computed(() => {
 .right { left: calc(100% - var(--gap) - var(--w-aside) + 16px); }
 .bar.no-aside .right { left: auto; right: calc(var(--gap) + var(--inset-wco)); }
 .ib {
-  width: var(--h-ctl); height: var(--h-ctl); border-radius: var(--r-s);
+  position: relative; width: var(--h-ctl); height: var(--h-ctl); border-radius: var(--r-s);
   display: inline-flex; align-items: center; justify-content: center;
   color: var(--c-ink-2); padding: 0;
 }
+/* 信号点压在图标的右上角；从按钮中心量，触屏上按钮变大也还贴着图标 */
+.ib .sig-dot { position: absolute; top: calc(50% - 12px); left: calc(50% + 4px); }
 .ib:hover { background: var(--c-bg-2); color: var(--c-ink); }
 
 /* 断线与重连横幅：不透明的纸垫底，上面一层语义浅色。不在拖拽区里，按钮点得到。 */

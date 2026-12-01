@@ -38,6 +38,9 @@ onMounted(async () => {
   announcement.value = '需要你的批准：' + title.value;
   const active = document.activeElement as HTMLElement | null;
   if (active?.matches('input, textarea, select') || active?.isContentEditable || active?.closest('[role="textbox"]')) return;
+  // 同时等着好几张时只有最早那张要焦点：它最先超时，也是这一段里露在最上面的那张。
+  // 后到的再抢，这一段会被卷到它那里、把前面的卷走，Esc 拒掉的也成了刚到的那张
+  if (card.value?.previousElementSibling) return;
   card.value?.focus();
 });
 function onEscape(e: KeyboardEvent): void {
@@ -80,7 +83,7 @@ const counts = computed(() => countAddDel(lines.value));
       <!-- 拒绝排在最前：批准条自己拿到焦点后，Tab 一下落到的是不放行。
            F06：重连期间不批——答复发不出去，发出去结果也未知。条留着，连上之后再选 -->
       <div class="btns">
-        <button class="f-btn pb deny" type="button" :disabled="chat.connection !== 'ok'" :aria-label="'拒绝：' + title" :aria-describedby="detailId" @click="chat.respondPerm(perm.requestId, 'deny')">拒绝</button>
+        <button class="f-btn pb" type="button" :disabled="chat.connection !== 'ok'" :aria-label="'拒绝：' + title" :aria-describedby="detailId" @click="chat.respondPerm(perm.requestId, 'deny')">拒绝</button>
         <button class="f-btn pb" :class="{ pre: preselect === 'allow-session' }" type="button" :disabled="chat.connection !== 'ok'"
                 :aria-label="'本会话允许：' + title" :aria-describedby="detailId" @click="chat.respondPerm(perm.requestId, 'allow-session')">本会话允许</button>
         <button class="f-btn signal pb" :class="{ pre: preselect === 'allow-once' }" type="button" :disabled="chat.connection !== 'ok'"

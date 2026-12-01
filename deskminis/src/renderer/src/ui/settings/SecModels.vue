@@ -583,8 +583,8 @@ async function fetchModels(): Promise<void> {
 .ovr summary:hover { color: var(--c-ink); }
 .ovr summary svg { transition: transform .15s ease; }
 .ovr[open] summary svg { transform: rotate(90deg); }
-.ovr > .f-label, .ovr .f-grid, .ovr .tri-grid { margin-top: var(--sp-4); }
-.ovr > .f-label:first-of-type { margin-top: var(--sp-2); }
+.ovr .f-grid, .ovr .tri-grid { margin-top: var(--sp-4); }
+.ovr > .f-label { margin-top: var(--sp-2); }
 .ovr p { margin-top: var(--sp-3); }
 .tri-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--sp-4) var(--sp-5); }
 

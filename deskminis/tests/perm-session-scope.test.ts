@@ -277,7 +277,9 @@ describe('W2b-2 界面：卡只在自己的会话里渲染，别处给提示与�
     // 改锚（申报，阶段 2 新界面）：旧名单里有 WorkspacePanel.vue（「任务」tab 上的警示点）；新设计去掉了 tab，右栏的等批准提示
     // 只剩 TaskPanel 的「等你批准」一行，WorkspacePanel 不再读卡。新增 LiveTurn.vue：当前会话在等批准时实时回合不说「正在思考」。
     // 意图不变：ui/ 下读卡的地方一个不漏地列在这里，且都经 scope 读。
-    expect(users.sort()).toEqual(['LiveTurn.vue', 'NavRail.vue', 'StageChat.vue', 'TaskPanel.vue']);
+    // 改锚（申报，阶段 2 新界面）：旧名单四处；新名单多 AppShell.vue（窄、中两档预览独占时，当前会话有卡就回到对话，经 permsOf 读）
+    // 与 TopBar.vue（左栏收着时在它的开关上点信号点，经 waitingSessionIds 读）；意图不变：读卡的地方一个不漏地列在这里，且都经 scope 读。
+    expect(users.sort()).toEqual(['AppShell.vue', 'LiveTurn.vue', 'NavRail.vue', 'StageChat.vue', 'TaskPanel.vue', 'TopBar.vue']);
   });
 
   it('StageChat：PermCard 只渲染当前会话的卡（permsHere = permsOf(chat.pendingPerms, chat.activeId)），贴底 watch 也改数它', () => {

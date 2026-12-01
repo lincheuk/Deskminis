@@ -220,6 +220,8 @@ function submitQuota(ev: Event): void {
 }
 .row:hover { background: var(--c-bg-1); }
 .row.on { background: var(--c-sel); box-shadow: var(--sh-sel); }
+/* 右栏浮在对话上面时（AppShell 加的 .floats）垫的是不透明的纸，浅色下半透明白的选中底落在纸上看不出来，换成一层墨色 */
+.aside.floats .row.on { background: var(--c-bg-2); }
 .ic { flex: 0 0 14px; display: flex; align-items: center; justify-content: center; color: var(--c-ink-2); }
 .cpath {
   flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

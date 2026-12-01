@@ -24,6 +24,9 @@ const groups = computed(() => groupSessions(chat.sessions, nowSec.value));
 /** W2b-2：哪些会话的回合正卡在权限卡上。卡只在它自己的会话里渲染，行上不标的话，
  *  用户在别的会话里看不出谁在等——没人去批，那张卡 90 秒后被自动拒绝。 */
 const waiting = computed(() => waitingSessionIds(chat.pendingPerms));
+/** 图标条不渲染会话列表，行上的「等你批准」跟着没了：在列表的位置留一个标记，点它去最早在等的那个会话
+ *  （它的卡离超时最近）。对话视图里当前会话的卡就在预览旁边，看得见，不算。 */
+const waitingAway = computed(() => [...waiting.value].find(id => id !== chat.activeId || props.view !== 'chat'));
 /** 收起了哪些分组（按组名记）。只在本窗口有效，不持久化。 */
 const collapsed = ref(new Set<string>());
 function toggleGroup(label: string): void {
@@ -256,6 +259,11 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
       </template>
     </div>
 
+    <!-- 图标条（上面那个列表不渲染的时候）：「有会话等你批准」的去处 -->
+    <button v-else-if="waitingAway" class="navit wait" type="button" title="有会话等你批准" aria-label="有会话等你批准，点按去批准" @click="openSession(waitingAway)">
+      <UiIcon name="chat" :size="16" /><span class="sig-dot"></span>
+    </button>
+
     <div class="foot">
       <button class="navit" type="button" :class="{ on: props.view === 'settings' }" :aria-current="props.view === 'settings' ? 'page' : undefined" :title="props.compact ? '设置' : ''" @click="emit('view', 'settings')">
         <UiIcon name="sliders" :size="16" /><span v-if="!props.compact">设置</span>
@@ -370,4 +378,7 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
 /* ---- compact：只剩一条图标栏，图标与顶栏的侧栏开关对齐在同一条竖线上 ---- */
 .rail.compact { width: var(--w-rail-mini); flex: 0 0 var(--w-rail-mini); padding-left: 0; padding-right: 0; align-items: center; }
 .rail.compact .newbtn, .rail.compact .navit { width: var(--h-row); padding: 0; justify-content: center; }
+/* 「有会话等你批准」落在会话列表原来的位置；信号点压在图标右上角，和顶栏左栏开关上的同一种摆法 */
+.wait { position: relative; margin-top: var(--sp-2); }
+.wait .sig-dot { position: absolute; top: calc(50% - 12px); left: calc(50% + 4px); }
 </style>

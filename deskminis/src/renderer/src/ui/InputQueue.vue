@@ -97,7 +97,7 @@ async function steer(i:InputView){const current=runId.value;if(current)await ope
           <div class="input-controls"><button type="button" :disabled="!!busy || (!editing.text.trim()&&!editing.attachments)" @click="saveEdit">保存</button><button type="button" :disabled="!!busy" @click="cancelEdit">取消</button></div>
         </template>
         <p v-else class="input-text">{{input.text || '图片消息'}}<span v-if="input.attachments.length"> · {{input.attachments.length}} 张图片</span></p>
-        <p v-if="input.reason" class="input-reason">{{input.reason}}</p>
+        <p v-if="input.reason">{{input.reason}}</p>
         <p v-if="errors[input.messageId]" class="input-error" role="alert">{{errors[input.messageId]}}</p>
         <div v-if="(input.state==='pending' || input.state==='held') && editing?.messageId!==input.messageId" class="input-controls">
           <template v-if="movable(input)">
@@ -122,6 +122,8 @@ async function steer(i:InputView){const current=runId.value;if(current)await ope
 summary{width:fit-content;cursor:pointer;font-weight:var(--w-md)}
 .input-row{display:flex;flex-direction:column;gap:2px;padding:var(--sp-1) 0}
 details>.input-row{margin-top:var(--sp-1)}
+/* 行里直接放的按钮只有草稿的「取回输入框」：贴着它那条草稿的左缘，不被纵向排布拉成一整行宽 */
+.input-row>button{align-self:flex-start}
 .input-head{display:flex;gap:var(--sp-3);justify-content:space-between}.input-head time{white-space:nowrap}
 .input-text{font-size:var(--t-body-size);line-height:var(--t-body-lh);color:var(--c-ink);white-space:pre-wrap;overflow-wrap:anywhere;max-height:calc(var(--t-body-lh) * 3);overflow:auto}
 .input-error{color:var(--c-err)}

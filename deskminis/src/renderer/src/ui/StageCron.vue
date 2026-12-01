@@ -6,7 +6,7 @@
  *  从托盘退出或关机后才不跑，错过的任务下次启动时只补跑一次（cron/store.ts：dueJobs 取过点的，markRun 从当下重算下次）。
  *  不写清楚的话，用户要么以为关了窗口任务就停了，要么以为它是 24/7 服务、错过一次就来问「为什么没执行」。
  *  W2b-11a 订正：这里原写「应用没开就不会跑——它不是后台服务」，关窗后它恰恰还在后台跑。 */
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useChat } from '../stores/chat';
 import { describeSchedule } from '../lib/cron/describe';
 import { cronInputOf } from '../lib/cron/form';
@@ -26,7 +26,7 @@ const fAssistant = ref(''); const fWorkspace = ref('');
 const err = ref('');
 
 function startNew(): void {
-  editing.value = 'new'; confirming.value = ''; err.value = '';
+  editing.value = 'new'; confirming.value = ''; err.value = ''; menuFor.value = '';
   fName.value = ''; fPrompt.value = ''; fKind.value = 'interval';
   fInterval.value = '30'; fOnce.value = ''; fCron.value = '0 9 * * *';
   fAssistant.value = ''; fWorkspace.value = '';
@@ -114,13 +114,34 @@ function toggleMenu(id: string, ev: MouseEvent): void {
 // 菜单项各自收起菜单：「编辑」「删除」在各自的处理函数里清 menuFor；点「删除」是换成确认，菜单要留着。
 /** 打开之后回到对话页（这一页跟着卸载，菜单不用另收）：不切的话人还停在定时任务页，看起来像没反应。 */
 function openLast(id: string): void { void chat.open(id); emit('view', 'chat'); }
-/** Esc 收起，焦点回到「…」。 */
-function closeMenu(): void { menuFor.value = ''; menuBtn?.focus(); }
-function dismissMenu(ev: Event): void {
-  if (!(ev.target as Element).closest?.('.jmenu, .jmore')) menuFor.value = '';
+/** Esc 收起，焦点回到「…」。每一行的「…」都绑着它：菜单没开就什么都不做，不然焦点会被拉回上一次开过菜单的那一行。
+ *  窗口改变大小时也走这里：菜单按打开那一刻的像素位置摆，窗口一变就和按钮脱开了。 */
+function closeMenu(): void {
+  if (!menuFor.value) return;
+  menuFor.value = ''; menuBtn?.focus();
 }
-onMounted(() => window.addEventListener('pointerdown', dismissMenu));
-onBeforeUnmount(() => window.removeEventListener('pointerdown', dismissMenu));
+/** 在菜单和「…」以外按下指针、或者键盘把焦点带到了它们以外，都收起。后一条是因为菜单是盖在下一行按钮上面的浮层：
+ *  留着的话焦点落在被它盖住的按钮上，人看不见焦点在哪。认的是焦点落到了哪（focusin），不是从菜单离开（focusout）：
+ *  切到别的窗口、WebKit 里鼠标点菜单项（它不给按钮焦点）也会让菜单失去焦点，那时收起的话菜单项还没收到点击就被卸掉了。 */
+function dismissMenu(ev: Event): void {
+  if (!(ev.target as Element).closest('.jmenu, .jmore')) menuFor.value = '';
+}
+/** 菜单项和确认互相替换，点下去的那颗按钮跟着卸掉，焦点掉到 body 上，Esc 就送不到菜单了：
+ *  换完把焦点放到新出来的最后一颗上（确认里是「取消」，回到菜单项是「删除」）。
+ *  点的是「编辑」「打开最近一次会话」时菜单已经跟着列表卸掉，不用管。 */
+async function keepFocus(ev: MouseEvent): Promise<void> {
+  const menu = ev.currentTarget as HTMLElement;
+  await nextTick();
+  if (menu.isConnected && !menu.contains(document.activeElement)) menu.querySelector<HTMLElement>('button:last-of-type')!.focus();
+}
+onMounted(() => {
+  window.addEventListener('pointerdown', dismissMenu); window.addEventListener('focusin', dismissMenu);
+  window.addEventListener('resize', closeMenu);
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('pointerdown', dismissMenu); window.removeEventListener('focusin', dismissMenu);
+  window.removeEventListener('resize', closeMenu);
+});
 </script>
 
 <template>
@@ -213,7 +234,7 @@ onBeforeUnmount(() => window.removeEventListener('pointerdown', dismissMenu));
             class="ib jmore" type="button" title="更多" aria-haspopup="true" :aria-expanded="menuFor === j.id"
             :aria-label="`更多：${j.lastSessionId ? '打开最近一次会话、' : ''}编辑、删除`" @click="toggleMenu(j.id, $event)" @keydown.esc="closeMenu"
           ><UiIcon name="dots" :size="16" /></button>
-          <div v-if="menuFor === j.id" class="jmenu" :style="menuAt" @keydown.esc="closeMenu">
+          <div v-if="menuFor === j.id" class="jmenu" :style="menuAt" @keydown.esc="closeMenu" @click="keepFocus">
             <template v-if="confirming === j.id">
               <span class="f-confirm">删掉「{{ j.name }}」？</span>
               <div class="f-row">
@@ -296,7 +317,7 @@ code { background: var(--c-chip); padding: 1px 5px; border-radius: var(--r-xs); 
 .job.off .jname { font-weight: var(--w-md); color: var(--c-ink-2); }
 .job.off .jwhen, .job.off .jprompt { color: var(--c-ink-3); }
 
-.jacts { position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 2px; }
+.jacts { flex: 0 0 auto; display: flex; align-items: center; gap: 2px; }
 .ib {
   width: var(--h-ctl); height: var(--h-ctl); flex: 0 0 auto;
   display: inline-flex; align-items: center; justify-content: center;
