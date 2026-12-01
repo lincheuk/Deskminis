@@ -6,13 +6,14 @@
  *  从托盘退出或关机后才不跑，错过的任务下次启动时只补跑一次（cron/store.ts：dueJobs 取过点的，markRun 从当下重算下次）。
  *  不写清楚的话，用户要么以为关了窗口任务就停了，要么以为它是 24/7 服务、错过一次就来问「为什么没执行」。
  *  W2b-11a 订正：这里原写「应用没开就不会跑——它不是后台服务」，关窗后它恰恰还在后台跑。 */
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { onBeforeUnmount, onMounted, ref } from 'vue';
 import { useChat } from '../stores/chat';
 import { describeSchedule } from '../lib/cron/describe';
 import { cronInputOf } from '../lib/cron/form';
 import UiIcon from './UiIcon.vue';
 
 const chat = useChat();
+const emit = defineEmits<{ (e: 'view', v: 'chat'): void }>();
 onMounted(() => { void chat.refreshCronJobs(); });
 
 const editing = ref('');          // ''=列表态；'new'=新建；其余=编辑该 id
@@ -110,9 +111,9 @@ function toggleMenu(id: string, ev: MouseEvent): void {
     ? { top: `${r.bottom + 4}px`, right } : { bottom: `${window.innerHeight - r.top + 4}px`, right };
   menuFor.value = id;
 }
-// 菜单项各自收起菜单：「编辑」「删除」在各自的处理函数里清 menuFor；「打开最近一次会话」换了会话就收起。
-// 点「删除」是换成确认，菜单要留着。
-watch(() => chat.activeId, () => { menuFor.value = ''; });
+// 菜单项各自收起菜单：「编辑」「删除」在各自的处理函数里清 menuFor；点「删除」是换成确认，菜单要留着。
+/** 打开之后回到对话页（这一页跟着卸载，菜单不用另收）：不切的话人还停在定时任务页，看起来像没反应。 */
+function openLast(id: string): void { void chat.open(id); emit('view', 'chat'); }
 /** Esc 收起，焦点回到「…」。 */
 function closeMenu(): void { menuFor.value = ''; menuBtn?.focus(); }
 function dismissMenu(ev: Event): void {
@@ -221,7 +222,7 @@ onBeforeUnmount(() => window.removeEventListener('pointerdown', dismissMenu));
               </div>
             </template>
             <template v-else>
-              <button v-if="j.lastSessionId" class="mi" type="button" @click="chat.open(j.lastSessionId!)">
+              <button v-if="j.lastSessionId" class="mi" type="button" @click="openLast(j.lastSessionId!)">
                 <UiIcon name="chat" :size="16" />打开最近一次会话
               </button>
               <button class="mi" type="button" @click="startEdit(j.id)"><UiIcon name="pencil" :size="16" />编辑</button>

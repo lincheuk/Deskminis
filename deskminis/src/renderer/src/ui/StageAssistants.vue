@@ -7,6 +7,7 @@ import { describeBinding, normalizeBinding } from '../lib/models/binding';
 import UiIcon from './UiIcon.vue';
 
 const chat = useChat();
+const emit = defineEmits<{ (e: 'view', v: 'chat'): void }>();
 // allSkills 是管理页那份（含全局停用项）——斜杠菜单用的 skills 不是它
 onMounted(() => { void chat.refreshAssistants(); void chat.refreshAllSkills(); });
 
@@ -59,7 +60,8 @@ async function onDelete(id: string): Promise<void> {
   try { await chat.deleteAssistant(id); confirming.value = ''; if (editing.value === id) editing.value = ''; }
   catch (e) { err.value = e instanceof Error ? e.message : String(e); }
 }
-async function startWith(id: string): Promise<void> { await chat.newSessionWithAssistant(id); }
+/** 建好会话后回到对话页：不切的话人还停在助手页，看起来像没反应。 */
+async function startWith(id: string): Promise<void> { await chat.newSessionWithAssistant(id); emit('view', 'chat'); }
 
 /** 绑定值 → 列表标签。Z2 起走纯模块 describeBinding：provider 给名称、组给「组 · 名」，
  *  绑定对象已删时如实说「已删除」——此前这里回落成「已绑模型」，删了的模型照样显示成已绑定。 */

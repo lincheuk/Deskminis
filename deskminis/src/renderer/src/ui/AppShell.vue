@@ -261,8 +261,8 @@ onScopeDispose(() => {
         <StageSettings v-else-if="view === 'settings'" />
         <div v-else class="page glass">
           <StageSearch v-if="view === 'search'" @view="v => (view = v)" />
-          <StageCron v-else-if="view === 'cron'" />
-          <StageAssistants v-else-if="view === 'assistants'" />
+          <StageCron v-else-if="view === 'cron'" @view="v => (view = v)" />
+          <StageAssistants v-else-if="view === 'assistants'" @view="v => (view = v)" />
           <StageMarket v-else-if="view === 'market'" />
           <StageDevices v-else-if="view === 'devices'" />
         </div>
