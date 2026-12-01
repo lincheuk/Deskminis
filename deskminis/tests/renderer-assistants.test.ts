@@ -9,7 +9,7 @@
  *    3. SettingsModal：NAV 增「助手」项 + AssistantSettings 组件接入；
  *    4. AssistantSettings：CRUD 接线 + 删除二次确认 + 模型选择写 provider: 前缀 +
  *       技能复选来自 allSkills（管理页数据源，含禁用项）；
- *    5. SessionList：会话行助手 emoji 前缀；
+ *    5. 会话标签（TabBar）：绑定了助手的会话带助手头像（阶段 2 新界面改锚：原是 SessionList 会话行的助手 emoji 前缀）；
  *    6. 随动修缺（申报）：SessionList 模型绑定 select 写 'provider:' 前缀值——此前存裸 id，
  *       chat.prompt 解析只认前缀，绑定静默失效走默认模型（J2 调研实锤的休眠 bug）。
  */
@@ -24,6 +24,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { useChat } from '../src/renderer/src/stores/chat';
 import { resetStoreRpc, settleStore, dispatchStore, deferred, openCalls, type Equal, type Chat, type SessionRow, type AssistantRow } from './renderer-store-fixture';
+import { effectScope, type Ref } from 'vue';
+import { runSetup } from './sfc-setup';
+import { sfcBlocks } from './sfc-blocks';
 
 const root = path.resolve(__dirname, '..');
 const read = (p: string): string => fs.readFileSync(path.join(root, p), 'utf8').replace(/\r\n/g, '\n');
@@ -133,9 +136,31 @@ describe('J2 助手体系前端接线', () => {
     expect(a).toContain('（全局已停用）');
   });
 
-  it('5. SessionList：会话行助手 emoji 前缀', () => {
-    expect(SESSIONLIST).toContain('emojiOf');  // 改名
-    expect(SESSIONLIST).toContain('assistantId');
+  it('5. 会话标签：绑定了助手的会话带助手头像，没绑的不带', async () => {
+    // 改锚（申报，阶段 2 新界面）：旧设计在左栏每个会话行的标题前放一个彩色小方块，里面是所绑助手的 emoji
+    // （NavRail 的 emojiOf + s.assistantId）；新设计的会话行只有标题（定稿图如此，界面不用 emoji 作装饰），小方块连同 emojiOf 一起删了。
+    // 「这个会话用的是哪个助手」现在只剩舞台标签栏的会话标签在说（TabBar 的 sessionEmoji，同样读会话的 assistantId），断言落到那里。
+    // 左栏的会话行不再画标记，改成悬停提示里说「助手：名字」（NavRail 的 assistantHint，读同一个 assistantId）。
+    // 意图不变：绑定了助手的会话，界面上看得出是哪个助手。
+    const TAB_FILE = path.join(root, 'src/renderer/src/ui/TabBar.vue');
+    const chat = useChat();
+    const helper: AssistantRow = { id: 'AS', name: 'Helper', avatar: 'H', rules: '', skillIds: [], prompts: [], sortOrder: 1 };
+    chat.assistants = [helper];
+    chat.sessions = [{ id: 'S1', title: '绑了助手的', assistantId: 'AS' }, { id: 'S2', title: '没绑的' }, { id: 'S3', title: '助手已删的', assistantId: 'GONE' }];
+    const scope = effectScope();
+    const { bindings: b } = await runSetup<{ sessionEmoji: Ref<string> }>(TAB_FILE, { open: [], active: null }, scope);
+    try {
+      const emojiOf = (id: string): string => { chat.activeId = id; return b.sessionEmoji.value; };
+      expect(emojiOf('S1')).toBe('H');
+      expect(emojiOf('S2')).toBe('');
+      expect(emojiOf('S3')).toBe('');
+    } finally { scope.stop(); }
+    // 算出来的头像真的画在会话标签上，没有头像时退回对话图标
+    const tpl = sfcBlocks(read('src/renderer/src/ui/TabBar.vue'), 'TabBar.vue').template;
+    expect(tpl).toMatch(/<span v-if="sessionEmoji" class="emo">\{\{ sessionEmoji \}\}<\/span>\s*<UiIcon v-else name="chat"/);
+    // 左栏每一行的悬停提示：绑了助手才有，名字取自助手表
+    expect(SESSIONLIST).toMatch(/class="srow" :title="assistantHint\(s\)"/);
+    expect(SESSIONLIST).toMatch(/function assistantHint\(s: S\)[\s\S]{0,160}chat\.assistants\.find\(a => a\.id === s\.assistantId\)\?\.name[\s\S]{0,80}`助手：\$\{name\}`/);
   });
 
   /* T6e-3 退场「6. 随动修缺：SessionList 模型绑定写 provider: 前缀…」：会话级模型绑定入口（setSessionModelBinding）随 SessionList 退场，已在 mu6 能力清单 GAPS 里；助手侧同一 bug 的守卫在 tests/renderer-stage-views.test.ts（T6a2） */

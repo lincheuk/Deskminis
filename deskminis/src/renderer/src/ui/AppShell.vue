@@ -47,8 +47,9 @@ function toggleRail(): void {
 }
 /** 右栏开合。标题栏的「工作台」钮与托盘菜单的「切换右栏」走这同一个函数（W2b-11a）。 */
 function toggleAside(): void {
-  if (asideFloats.value) overlay.value = overlay.value === 'aside' ? null : 'aside';
-  else asidePinned.value = !asidePinned.value;
+  if (!asideFloats.value) asidePinned.value = !asidePinned.value;
+  // 滑出的右栏只在会话里有（托盘菜单在别的页面也能点到这里）：没有右栏时不能只留一层遮罩
+  else if (asideHere.value) overlay.value = overlay.value === 'aside' ? null : 'aside';
 }
 /** 底部面板拉满了没有（只在窄档有意义）。 */
 const sheetFull = ref(false);
@@ -263,7 +264,7 @@ onScopeDispose(() => {
           <StageCron v-else-if="view === 'cron'" />
           <StageAssistants v-else-if="view === 'assistants'" />
           <StageMarket v-else-if="view === 'market'" />
-          <StageDevices v-else />
+          <StageDevices v-else-if="view === 'devices'" />
         </div>
         <TerminalPane v-if="termOpen" @close="termOpen = false" />
       </main>
@@ -281,7 +282,8 @@ onScopeDispose(() => {
           @open="openDoc" @review="id => (reviewId = id)"
         />
       </aside>
-      <div v-if="overlay && tier === 'narrow'" class="scrim" @click="closeOverlay"></div>
+      <!-- 遮罩「点空白处收起」的键盘等价物是 Esc（overlayKey）；写成 .self 表明它是遮罩而不是一个控件 -->
+      <div v-if="overlay && tier === 'narrow'" class="scrim" @click.self="closeOverlay"></div>
     </div>
   </div>
 </template>

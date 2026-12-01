@@ -142,7 +142,8 @@ const counts = computed(() => countAddDel(lines.value));
   font-size: var(--t-item-size); line-height: var(--t-aux-lh); color: var(--c-ink-2);
 }
 .note { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.risk { margin-right: var(--sp-2); font-weight: var(--w-bd); color: var(--c-ink); }
+/* 高风险是必须表意的地方：这一句用错误色，其余说明照旧是安静的次级墨色 */
+.risk { margin-right: var(--sp-2); font-weight: var(--w-bd); color: var(--c-err); }
 .cd { margin-left: auto; white-space: nowrap; }
 .cd.urgent { font-weight: var(--w-bd); }
 

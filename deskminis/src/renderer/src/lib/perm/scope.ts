@@ -14,7 +14,7 @@ export function permsOf<P extends Scoped>(perms: readonly P[], sessionId: string
 }
 
 /** 有卡在等批准的会话，去重，按各自最早那张卡的到达先后（Set 保持插入顺序）。
- *  某个会话在不在等就是 `.has(id)`——NavRail 据此给会话行标盾牌。 */
+ *  某个会话在不在等就是 `.has(id)`——NavRail 据此给会话行标「等你批准」。 */
 export function waitingSessionIds(perms: readonly Scoped[]): Set<string> {
   return new Set(perms.map(p => p.sessionId));
 }

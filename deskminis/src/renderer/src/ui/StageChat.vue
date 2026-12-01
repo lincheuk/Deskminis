@@ -193,7 +193,7 @@ function jumpTurn(id: string): void {
  *  B 的回合卡在权限上，卡却出现在 A 的对话流里，在 A 里点「允许」放行的是 B 的操作。 */
 const permsHere = computed(() => permsOf(chat.pendingPerms, chat.activeId));
 /** 其余在等批准的会话（最早在等的排第一）。它们的卡不在这里渲染，得有句话告诉用户：
- *  NavRail 收起、或打开预览变成图标条时看不到行上的盾牌标，没人去批的话那张卡 90 秒后会被自动拒绝。 */
+ *  NavRail 收起、或打开预览变成图标条时看不到行上的「等你批准」，没人去批的话那张卡 90 秒后会被自动拒绝。 */
 const elsewhere = computed(() => waitingElsewhere(chat.pendingPerms, chat.activeId));
 /** 点提示切到最早在等的那个会话：它的卡离超时最近。 */
 function openWaiting(): void {
@@ -558,8 +558,8 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 .dockbox > :first-child { border-top-left-radius: var(--r-l); border-top-right-radius: var(--r-l); }
 .dockbox > :last-child { border-bottom-left-radius: var(--r-l); border-bottom-right-radius: var(--r-l); }
 
-/* W2b-2 别的会话在等批准的提示行：与权限卡、任务面板的「等你批准」同一图标同一令牌（盾牌 + 警示色）。
-   正文用主文字色——橙字压在浅橙底上对比度不到 3:1（PermCard .note 同一取舍）；「去批准」是去处，走链接色 */
+/* W2b-2 别的会话在等批准的提示行：与左栏会话行、任务面板的「等你批准」同一个标记（信号点 .sig-dot）。
+   橙色只在信号点上；整行是一条选中色的底，正文用主文字色，「去批准」是去处，淡一档 */
 .waitrow { flex: 0 0 auto; }
 .waitbar {
   display: flex; align-items: center; gap: 10px; width: 100%; height: var(--h-row);

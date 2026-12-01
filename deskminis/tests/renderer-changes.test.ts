@@ -1386,7 +1386,12 @@ describe('F08 U 组：AppShell——审阅面板与标签栏', () => {
   const activeName = /:active="(\w+)"/.exec(tabBar)?.[1] ?? '';
 
   async function shell(): Promise<{ b: AppB; pick: (p: string | null) => void; active: () => unknown; unmount: () => void }> {
-    (globalThis as { window?: unknown }).window = { deskminis: { onMenuOpenSettings: () => () => {}, onMenuToggleRight: () => () => {} } };
+    // 桩：外壳现在按窗口大小分档（lib/tier 在模块顶层读 window.innerWidth / innerHeight 并订 resize），浮层开着时还订 keydown 收 Esc。
+    // 给一个桌面大小的窗口（超宽档，三栏都占列），监听只需接得住；这里验的是标签栏与审阅面板，不验分档。
+    (globalThis as { window?: unknown }).window = {
+      deskminis: { onMenuOpenSettings: () => () => {}, onMenuToggleRight: () => () => {} },
+      innerWidth: 1440, innerHeight: 900, addEventListener: () => {}, removeEventListener: () => {},
+    };
     const chat = useChat();
     chat.init = async () => {};
     const run = await runSetup<AppB>(APP, {}, effectScope());

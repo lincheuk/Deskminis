@@ -51,6 +51,8 @@ describe('N24 splitter actual template handlers', () => {
     v.open('preview'); await nextTick(); expect(v.now()).toBe(372); expect(v.column().props!.style).toBeUndefined();
     expect(v.handle()!.props).toMatchObject({ tabindex: '0', 'aria-orientation': 'vertical', 'aria-label': '调整对话列宽度', 'aria-valuemin': 320, 'aria-valuemax': 320 });
   });
+  // 改锚（申报，阶段 2 新界面）：旧界面两列紧贴，8px 的拖柄骑在对话列右缘上（left = 列宽 − 4）；新设计两列之间有一道 12px 列距，
+  // 拖柄落在列距正中（left = 列宽 + 2）。意图不变：松手后拖柄的显示位置跟着存下的列宽走，377 宽 → 379。
   it('主键有4px死区，5px才开始；松手存偏好，捕获与拖动属性配对', async () => {
     const v = await shell(); v.event('onPointerdown', { button: 2 }); v.event('onPointermove', { clientX: 180 }); expect(v.now()).toBe(372);
     v.event('onPointerdown'); expect(v.target.setPointerCapture).toHaveBeenCalledWith(7);
@@ -58,7 +60,7 @@ describe('N24 splitter actual template handlers', () => {
     v.event('onPointermove', { clientX: 104 }); expect(v.now()).toBe(372);
     v.event('onPointermove', { clientX: 105, pointerId: 8 }); expect(v.now()).toBe(372);
     v.event('onPointermove', { clientX: 105 }); expect(v.now()).toBe(377); expect(v.split().props!['data-pane-dragging']).toBe(''); expect(stored.has(key)).toBe(false);
-    v.event('onPointerup'); expect(stored.get(key)).toBe('377'); expect(v.column().props!.style).toEqual({ flex: '0 0 377px' }); expect(v.handle()!.props!.style).toEqual({ left: '373px' }); expect(v.target.releasePointerCapture).toHaveBeenCalledWith(7); expect(v.split().props!['data-pane-dragging']).toBeUndefined();
+    v.event('onPointerup'); expect(stored.get(key)).toBe('377'); expect(v.column().props!.style).toEqual({ flex: '0 0 377px' }); expect(v.handle()!.props!.style).toEqual({ left: '379px' }); expect(v.target.releasePointerCapture).toHaveBeenCalledWith(7); expect(v.split().props!['data-pane-dragging']).toBeUndefined();
   });
   it('拖动钳制320到分栏宽减360；小分栏取320', async () => {
     const v = await shell(); v.event('onPointerdown'); v.event('onPointermove', { clientX: -900 }); expect(v.now()).toBe(320);
@@ -105,12 +107,14 @@ describe('N24 resize keeps StageChat following intent', () => {
 });
 
 describe('N24 补充19a four review counterexamples', () => {
+  // 改锚（申报，阶段 2 新界面）：同上一组的拖柄几何——旧 left = 列宽 − 4（496），新设计拖柄在 12px 列距正中，left = 列宽 + 2（502）。
+  // 意图不变：重开预览后拖柄回到拖之前那个宽度（500）对应的位置，没有停在拖到一半的 550 上。
   it('拖到一半关预览再开，内存和显示宽度都回到拖之前', async () => {
     stored.set(key, '500'); const v = await shell();
     v.event('onPointerdown'); v.event('onPointermove', { clientX: 150 }); expect(v.now()).toBe(550);
     v.close(); await nextTick(); expect(v.handle()).toBeUndefined(); expect(v.column().props!.style).toBeUndefined(); expect(stored.get(key)).toBe('500');
     v.open('preview'); await nextTick(); expect(v.now()).toBe(500); expect(v.column().props!.style).toEqual({ flex: '0 0 500px' });
-    expect(v.handle()!.props!.style).toEqual({ left: '496px' }); expect(v.split().props!['data-pane-dragging']).toBeUndefined();
+    expect(v.handle()!.props!.style).toEqual({ left: '502px' }); expect(v.split().props!['data-pane-dragging']).toBeUndefined();
   });
   it('上翻后尺寸变化跨过120px，回到底部随离底距离重新判定', async () => {
     const s = await runSetup<any>(join(__dirname, '../src/renderer/src/ui/StageChat.vue'), {}, effectScope()); runs.push(s);
@@ -123,13 +127,17 @@ describe('N24 补充19a four review counterexamples', () => {
     }
     expect(top).toBe(750); expect(writes).toBe(0);
   });
+  // 改锚（申报，阶段 2 新界面）：旧输入区工具栏上第一个 select 就是思考档位；新设计把思考档位收进「…」更多菜单，
+  // 模板里排第一的 select 变成权限档。改按类名 thinking-select 取，并数它恰好一个。意图不变：真实下拉框的值是用户选的档位，
+  // title 与旁边的小字都交代「本轮按高发送」。
   it.each(['xhigh', 'max'] as const)('%s降为高时，实际下拉title保留本轮按高发送', async level => {
     chat.providers = [{ id: 'P', name: '合成', hasApiKey: false, modelId: 'synthetic' }]; chat.defaultProviderId = 'P'; chat.thinkingLevel = level;
     probe.call.mockImplementation((method: string) => method === 'provider.runtime.resolve'
       ? Promise.resolve({ runtime: { reasoning: { state: 'supported' } }, thinkingPreview: { xhigh: { level: 'high', note: '只支持高' }, max: { level: 'high', note: '只支持高' } } }) : minimalReply(method));
     const s = await runSetup<any>(join(__dirname, '../src/renderer/src/ui/Composer.vue'), {}, effectScope(), { inlineTemplate: true }); runs.push(s); await settleStore();
-    const nodes = all(s.bindings({}, [])), select = nodes.find(v => v.type === 'select')!;
-    expect(select.props!.value).toBe(level); expect(select.props!.title).toContain('本轮按高发送');
+    const nodes = all(s.bindings({}, [])), selects = nodes.filter(v => v.type === 'select' && String(v.props?.class).split(/\s+/).includes('thinking-select'));
+    expect(selects).toHaveLength(1); const select = selects[0];
+    expect(select.props!['aria-label']).toBe('思考档位'); expect(select.props!.value).toBe(level); expect(select.props!.title).toContain('本轮按高发送');
     expect(nodes.find(v => String(v.props?.class).includes('thinking-note'))?.children).toBe('本轮按高发送');
   });
   it('有禁用server时MCP实际按钮title与aria含禁N，模型胶囊与权限下拉可命名', async () => {

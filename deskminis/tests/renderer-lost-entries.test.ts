@@ -93,8 +93,21 @@ describe('Y3 — 同步暂停 / 恢复（StageDevices + TopBar）', () => {
     expect(devices).toContain('保留到下次启动');
   });
 
-  it('标题栏状态点认 paused：橙点 + title', () => {
-    expect(topbar).toMatch(/if \(chat\.syncPaused\) return \{ c: 'var\(--c-warn\)', t: '已暂停设备间同步' \};/);
+  // 改锚（申报，阶段 2 新界面）：旧状态点靠颜色分四态（暂停 = 橙点 --c-warn，syncDot 返回 { c: 颜色, t }）；
+  // 新设计状态靠形状不靠颜色：syncDot 返回 { k: 形态名, t }，暂停是空心点（.dot.paused 去掉填充、只留一圈墨色描边）。
+  // 意图不变：暂停被认出来、优先于连接三态（它是用户主动设的，别伪装成「未连接」），点上有 title 说明，读屏也读得到。
+  it('标题栏状态点认 paused：空心点 + title', () => {
+    expect(topbar).toMatch(/if \(chat\.syncPaused\) return \{ k: 'paused', t: '已暂停设备间同步' \};/);
+    // 暂停那一支排在连接三态之前
+    expect(topbar.indexOf('if (chat.syncPaused) return')).toBeLessThan(topbar.indexOf("if (chat.syncState === 'syncing') return"));
+    expect(topbar).toMatch(/<span class="dot" :class="syncDot\.k" role="img" :aria-label="syncDot\.t" :title="syncDot\.t"><\/span>/);
+    // 空心：不填充，只留内描边；用的是墨色，不是警示色
+    const paused = /\.dot\.paused\s*\{([^}]*)\}/.exec(topbar)?.[1] ?? '';
+    expect(paused).toMatch(/background:\s*none/);
+    expect(paused).toMatch(/box-shadow:\s*inset 0 0 0 1\.5px var\(--c-ink-2\)/);
+    // 四态都不靠语义色区分
+    const dotRules = [...topbar.matchAll(/\.dot(?:\.\w+)?\s*\{([^}]*)\}/g)].map(m => m[1]).join('\n');
+    expect(dotRules).not.toMatch(/--c-(?:warn|ok|err|brand|signal)/);
   });
 });
 

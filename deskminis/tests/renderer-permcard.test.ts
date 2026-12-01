@@ -14,15 +14,37 @@ import { resolve } from 'node:path';
 import { permTitle, permTriggerLabel } from '../src/renderer/src/lib/perm/copy';
 import { remainSeconds, countdownTone } from '../src/renderer/src/lib/perm/countdown';
 import { stripComments } from './strip-comments';
+import { sfcBlocks } from './sfc-blocks';
+import { runSetup } from './sfc-setup';
 
-import { toRaw } from 'vue';
+import { toRaw, effectScope, isVNode, Comment, type VNode } from 'vue';
 import { resetStoreRpc, initStore, dispatchStore, type Equal, type Chat, type PendingCard } from './renderer-store-fixture';
 import { prepareRun, RUN_ORIGINS, type RunOrigin } from './renderer-store-events';
 
 import type { PermissionResolvedReason } from '../src/shared/permission';
 
 const R = (p: string) => readFileSync(resolve(__dirname, p), 'utf8').replace(/\r\n/g, '\n');
+const PERM_FILE = resolve(__dirname, '../src/renderer/src/ui/PermCard.vue');
 const permCard = R('../src/renderer/src/ui/PermCard.vue');
+const theme = R('../src/renderer/src/styles/theme.css');
+// 模板、样式两段（注释已剥）：样式断言按规则取，不在整份源码上找字样
+const { template: cardTpl, style: cardCss } = sfcBlocks(permCard, 'PermCard.vue');
+/** PermCard 样式里某个选择器（原样给）的规则正文；找不到是空串。 */
+function cardRule(sel: string): string {
+  const esc = sel.replace(/[.*+?^${}()|[\]\\:]/g, '\\$&');
+  return new RegExp('(?:^|\\})\\s*' + esc + '\\s*\\{([^}]*)\\}').exec(cardCss)?.[1] ?? '';
+}
+/** 按给定的 perm 真跑 PermCard 的 setup 与模板，拿渲出来的全部 VNode（子组件是空壳）。用完即卸载：setup 里起了读秒的定时器。 */
+async function renderCard(perm: Record<string, unknown>): Promise<VNode[]> {
+  const flat = (v: unknown): VNode[] => Array.isArray(v) ? v.flatMap(flat) : isVNode(v) ? [v, ...flat(v.children)] : [];
+  const view = await runSetup<(ctx: object, cache: unknown[]) => VNode>(
+    PERM_FILE, { perm: { requestId: 'r', kind: 'shell', detail: 'x', toolTitle: '', ...perm } }, effectScope(), { inlineTemplate: true });
+  try { return flat(view.bindings({}, [])); } finally { view.unmount(); }
+}
+/** 一个 VNode 里看得见的字（子孙的文字接起来；v-if 为假时留下的注释占位不算）。 */
+const textIn = (v: unknown): string =>
+  typeof v === 'string' ? v : Array.isArray(v) ? v.map(textIn).join('') : isVNode(v) && v.type !== Comment ? textIn(v.children) : '';
+const hasClass = (n: VNode, c: string): boolean => String(n.props?.class ?? '').split(' ').includes(c);
 
 const _probe = { call: _rpcCall, on: _rpcOn, handlers: _handlers, lost: _rpcLost, connect: _rpcConnect };
 // 每例初始化真实 Pinia，记录桩；固定时钟用于事件 timestamp 与 deadline，不以墙钟上界判未发生。
@@ -77,21 +99,38 @@ describe('MU2a Task 10 双段告知短标 + 倒计时（4 例）', () => {
 });
 
 describe('MU2a Task 10 PermissionCard.vue 守卫', () => {
-  it('倒计时读秒：remain 驱动 + mono 字体 + urgent ≤10s 变橙（--c-warn）', () => {
+  it('倒计时读秒：remain 驱动 + 数字等宽不跳 + urgent ≤10s 加重字重（不变色）', () => {
     expect(permCard).toContain('remainSeconds(');
     expect(permCard).toContain('countdownTone(');
     expect(permCard).toContain('remain');
     expect(permCard).toContain('setInterval');
     expect(permCard).toContain('clearInterval'); // unmount 清定时器
-    expect(permCard).toContain('--f-mono');
-    expect(permCard).toContain('urgent');
-    expect(permCard).toContain('--c-warn');
+    // 改锚（申报，阶段 2 新界面）：旧倒计时是等宽字体（--f-mono）的「Ns」，≤10s 变 --c-warn 橙；
+    // 新设计是一句「N 秒后自动拒绝」，数字靠 .tnum 等宽不跳，最后 10 秒只加重字重、不变色（状态靠字重，不靠颜色）。
+    // 意图不变：读秒时数字不抖，快到点了看得出来。
+    expect(cardTpl).toMatch(/<span class="cd tnum" :class="tone"[^>]*>\{\{[^}]*\bremain\b[^}]*\}\}<\/span>/);
+    expect(theme).toMatch(/\.tnum\s*\{[^}]*font-variant-numeric:\s*tabular-nums/);
+    expect(cardRule('.cd.urgent')).toMatch(/font-weight:\s*var\(--w-bd\)/);
+    // 平时不加重：加重才算得上一种变化
+    expect(cardRule('.cd')).not.toBe('');
+    expect(cardRule('.cd')).not.toMatch(/font-weight/);
   });
-  it('盾牌分级：danger --c-err / 其余 --c-warn + 分级副文案', () => {
+  it('风险分级：danger 的说明行最前面多一句加重的「高风险操作」，其余没有；「需要你的批准」由条首的信号点与朗读交代', async () => {
     expect(permCard).toContain("riskClass === 'danger'");
-    expect(permCard).toContain('--c-err');
-    expect(permCard).toContain('高风险操作');
-    expect(permCard).toContain('需要你的批准');
+    // 改锚（申报，阶段 2 新界面）：旧卡片头上有一枚盾牌，danger 时盾牌与左缘线是 --c-err、其余 --c-warn，标题下一行副文案
+    // 「高风险操作 / 需要你的批准」；新设计的批准条没有盾牌：条首一个信号点（有东西在等用户动手），
+    // danger 时说明行最前面多一句加重的「高风险操作」，用 --c-err（高风险是必须表意的地方，全条只有这一句带色），
+    // 「需要你的批准」留给读屏的朗读。
+    // 意图不变：高风险的请求分得出来，普通请求也交代了是在等批准。按 riskClass 真渲染，看字在不在。
+    const risk = async (riskClass?: string) => (await renderCard({ riskClass })).filter(n => hasClass(n, 'risk')).map(textIn);
+    expect(await risk('danger')).toEqual(['高风险操作']);
+    expect(await risk('normal')).toEqual([]);
+    expect(await risk()).toEqual([]);
+    expect(cardRule('.risk')).toMatch(/font-weight:\s*var\(--w-bd\)/);
+    expect(cardRule('.risk')).toMatch(/color:\s*var\(--c-err\)/);
+    // 信号点在标题前面；朗读的那句在挂载时给出（内容由 u1-composer-permission 真跑钉着）
+    expect(cardTpl).toMatch(/<span class="sig-dot halo" aria-hidden="true"><\/span>\s*<span :id="titleId" class="title">/);
+    expect(permCard).toContain("'需要你的批准：' + title.value");
   });
   it('标题经 permTitle( 映射（七类桥 + 既有三类）', () => {
     expect(permCard).toContain('permTitle(');
@@ -101,25 +140,35 @@ describe('MU2a Task 10 PermissionCard.vue 守卫', () => {
     expect(permCard).toContain('perm.bridgeTriggers?.length');
     expect(permCard).toContain('permTriggerLabel(');
   });
-  it('按钮三枚：允许（--c-brand 实底主钮）/ 本会话允许 / 拒绝；预选 .pre 2px --c-brand 边框', async () => {
+  it('按钮三枚：拒绝 / 本会话允许 / 允许（唯一的信号色按钮）；预选描深一圈墨色、不改布局', async () => {
     expect(permCard).toContain('允许');
     expect(permCard).toContain('本会话允许');
     expect(permCard).toContain('拒绝');
     expect(permCard).toContain("'allow-once'");
     expect(permCard).toContain("'allow-session'");
     expect(permCard).toContain("'deny'");
-    // 主钮实底 + 预选 2px 边框
-    expect(R('../src/renderer/src/styles/theme.css')).toMatch(/\.f-btn\.primary[^}]*background:\s*var\(--c-brand\)/);
-    // 预选环从 border 换成了 box-shadow：观感一样，但 border 会把按钮撑大 2px、
-    // 让预选项与另两枚不等高。锚「有 2px 品牌色环、且不改布局」这个意图。
-    expect(permCard).toMatch(/\.pb\.pre[^}]*box-shadow:[^}]*2px var\(--c-brand\)/);
-    expect(permCard).not.toMatch(/\.pb\.pre[^}]*border:\s*2px/);
+    // 改锚（申报，阶段 2 新界面）：旧设计「允许」是 --c-brand 实底主钮，预选项外加一圈 2px 品牌色环；
+    // 新设计余烬橙只表示「有东西在等用户动手」，「允许」是唯一的信号色按钮（.f-btn.signal），另两枚是线框钮；
+    // 预选「本会话允许」时把它的线框描成墨色并加重字重（「允许」本来就是信号色，不再另画）。
+    // 意图不变：三枚按钮各发各的答复，主动作一眼可辨，预选有记号且不把按钮撑大。
+    const classesOf = (decision: string): string[] =>
+      new RegExp(`<button class="([^"]*)"[^>]*@click="chat\\.respondPerm\\(perm\\.requestId, '${decision}'\\)"`).exec(cardTpl)?.[1].split(/\s+/) ?? [];
+    expect(classesOf('allow-once')).toEqual(expect.arrayContaining(['f-btn', 'signal']));
+    for (const other of ['allow-session', 'deny']) {
+      expect(classesOf(other), other).toContain('f-btn');
+      expect(classesOf(other), other).not.toContain('signal');
+    }
+    expect(theme).toMatch(/\.f-btn\.signal\s*\{[^}]*background:[^;]*var\(--c-signal\)/);
+    // 预选记号挂在按钮自己的 pre 类上，由 preselect 驱动
+    expect(cardTpl).toMatch(/:class="\{ pre: preselect === 'allow-session' \}"/);
+    // 预选环走 box-shadow 的内描边，不用 border：border 会把按钮撑大、让预选项与另两枚不等高。
+    // 锚「有一圈描深的环、且不改布局」这个意图。
+    expect(cardRule('.pb.pre:not(.signal)')).toMatch(/box-shadow:\s*inset 0 0 0 1px var\(--c-ink\)/);
+    expect(cardRule('.pb.pre:not(.signal)')).toMatch(/font-weight:\s*var\(--w-bd\)/);
+    expect(cardCss).not.toMatch(/\.pb\.pre[^{]*\{[^}]*border:/);
     // W8：四档只有session预选本会话允许；以真实store/SFC推导验证。
-    const { runSetup } = await import('./sfc-setup');
-    const { effectScope } = await import('vue');
-    const { useChat } = await import('../src/renderer/src/stores/chat');
     const chat = await initStore(_probe);
-    const view = await runSetup<any>(resolve(__dirname, '../src/renderer/src/ui/PermCard.vue'), { perm: { requestId: 'r', kind: 'web-fetch', detail: 'x' } }, effectScope());
+    const view = await runSetup<any>(PERM_FILE, { perm: { requestId: 'r', kind: 'web-fetch', detail: 'x' } }, effectScope());
     try { for (const tier of ['ask', 'session', 'plan', 'full'] as const) { chat.permTier = tier; expect(view.bindings.preselect.value).toBe(tier === 'session' ? 'allow-session' : 'allow-once'); } }
     finally { view.unmount(); }
   });
@@ -215,12 +264,14 @@ describe('变更预览（审批前差分）守卫', () => {
     expect(permCard).toContain('UiDiff');
     expect(permCard).toContain('diffLines(');
     expect(permCard).toContain('countAddDel(');
-    // 差分区在模板里位于路径行（.args）之后（脚本段 props.perm.preview 不算，只看 <template> 内）
+    // 差分区在模板里位于路径 / 命令之后（脚本段 props.perm.preview 不算，只看 <template> 内）
+    // 改锚（申报，阶段 2 新界面）：旧卡片的路径 / 命令在单独一块 .args 里；新设计它是标题行里的一段 <code class="cmd">。
+    // 意图不变：先看到改的是哪个文件，差分排在它后面。
     const tpl = permCard.split('<template>')[1] ?? '';
-    const argsIdx = tpl.indexOf('class="args"');
+    const cmdIdx = tpl.search(/<code :id="detailId" class="cmd">\{\{ perm\.detail \}\}<\/code>/);
     const previewIdx = tpl.indexOf('perm.preview');
-    expect(argsIdx).toBeGreaterThan(-1);
-    expect(previewIdx).toBeGreaterThan(argsIdx);
+    expect(cmdIdx).toBeGreaterThan(-1);
+    expect(previewIdx).toBeGreaterThan(cmdIdx);
   });
   it('chat.ts：PendingPerm 透传 preview（req.preview → push 字段）', async () => {
     // preview 可选完整结构由 tsc 比较；有/没有两个值实际穿过 request 处理器。
@@ -259,21 +310,33 @@ describe('W1b-2 权限卡 note 行', () => {
     expect(_rpcCall.mock.calls).toEqual([]);
   });
 
-  it('PermCard：props 声明 note?: string；模板在 .args 之后渲染 v-if="perm.note" 的 .note 行并插值 perm.note', () => {
+  it('PermCard：props 声明 note?: string；模板在路径 / 命令（.cmd）之后渲染 .note 行并插值 perm.note，没有说明时这一行没有字', async () => {
     expect(script).toMatch(/\bnote\?:\s*string/);
-    const argsIdx = tpl.indexOf('class="args"');
-    const m = /<div v-if="perm\.note" class="note"[^>]*>[\s\S]*?<\/div>/.exec(tpl);
-    expect(argsIdx).toBeGreaterThan(-1);
+    // 改锚（申报，阶段 2 新界面）：旧卡片的说明是 .args 后面一块 v-if="perm.note" 的小卡（<div class="note">）；
+    // 新设计它是批准条第二行的一段字 <p class="note">，与倒计时同一行，danger 的「高风险操作」也写在这一段最前面，所以不再挂 v-if。
+    // 意图不变：说明排在路径 / 命令之后、整句插值 perm.note；没有说明就什么都不显示（真渲染看，不认 v-if 的写法）。
+    const cmdIdx = tpl.indexOf('class="cmd"');
+    const m = /<p class="note"[^>]*>[\s\S]*?<\/p>/.exec(tpl);
+    expect(cmdIdx).toBeGreaterThan(-1);
     expect(m, '缺 .note 行').not.toBeNull();
-    expect(m!.index).toBeGreaterThan(argsIdx);
+    expect(m!.index).toBeGreaterThan(cmdIdx);
     expect(m![0]).toMatch(/\{\{\s*perm\.note\s*\}\}/);
+    const noteText = async (perm: Record<string, unknown>) => (await renderCard(perm)).filter(n => hasClass(n, 'note')).map(textIn);
+    expect(await noteText({ note: '这次改的是应用配置，不是工作区里的文件' })).toEqual(['这次改的是应用配置，不是工作区里的文件']);
+    expect(await noteText({})).toEqual(['']);
   });
 
-  it('note 行整句换行、不截断，底色走警示色', () => {
+  it('note 行整句换行、不截断；落在批准条的色带上，字色不弱于次级文字', () => {
     const rules = [...css.matchAll(/\.note[\w-]*\s*\{([^}]*)\}/g)].map(x => x[1]).join('\n');
     expect(rules).not.toBe('');
     expect(rules).not.toMatch(/text-overflow|white-space:\s*nowrap|-webkit-line-clamp/);
     expect(rules).toMatch(/overflow-wrap:\s*anywhere|word-break:\s*break-all/);
-    expect(rules).toMatch(/var\(--c-warn/);
+    // 改锚（申报，阶段 2 新界面）：旧说明行自己铺一块警示底（--c-warn-soft）、带警示色图标；新设计不在批准条里再套小卡，
+    // 整条批准条就是提醒人的那条色带（.perm 的 --c-strip，条首一个信号点），说明是条上第二行（.sub）的一段字。
+    // 意图不变：说明要读得清、不能被弱化——它落在批准条的色带上，字色是 .sub 的 --c-ink-2，自己不再调淡。
+    expect(tpl).toMatch(/<div class="sub">\s*<p class="note">/);
+    expect(cardRule('.perm')).toMatch(/background:\s*var\(--c-strip\)/);
+    expect(cardRule('.sub')).toMatch(/color:\s*var\(--c-ink-2\)/);
+    expect(rules).not.toMatch(/color:\s*var\(--c-ink-[34]\)|opacity/);
   });
 });

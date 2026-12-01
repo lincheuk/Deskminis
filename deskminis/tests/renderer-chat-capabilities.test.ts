@@ -24,7 +24,10 @@ describe('V1 — 权限卡', () => {
     // W2b-2 重指：原断言是 v-for="p in chat.pendingPerms"（渲染全部会话的卡）。卡按会话区分后改渲染 permsHere，
     // 即当前会话自己的卡；不变量「权限卡真的渲染在对话流里」不变。先剥注释再认，注释里留一句旧写法喂不饱它
     const { script, template } = sfcBlocks(chatv, 'StageChat.vue');
-    expect(template).toMatch(/v-for="p in permsHere"[^>]*>\s*<PermCard :perm="p" \/>/);
+    // 改锚（申报，阶段 2 新界面）：旧模板每张卡外面包一层 <div v-for>、排在对话流末尾；新设计批准条贴在输入行上方，
+    // 与输入行装在同一块玻璃里（.dockbox），v-for 直接写在 <PermCard> 上。意图不变：权限卡真的渲染出来（每个待批请求一张、
+    // 带着它的请求），而且就在输入行跟前——卡先于 Composer，两者是同一个容器里的兄弟。
+    expect(template).toMatch(/<div class="dockbox glass-dock">\s*<PermCard v-for="p in permsHere" :key="p\.requestId" :perm="p" \/>\s*<Composer\b/);
     expect(script).toMatch(/const permsHere = computed\(\(\) => permsOf\(chat\.pendingPerms, chat\.activeId\)\)/);
   });
 

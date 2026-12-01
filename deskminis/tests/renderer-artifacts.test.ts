@@ -14,10 +14,14 @@ import path from 'node:path';
 import { collectArtifacts } from '../src/renderer/src/lib/artifacts/collect';
 import { useChat } from '../src/renderer/src/stores/chat';
 import { resetStoreRpc, type Equal, type Chat, type ToolCard } from './renderer-store-fixture';
+import { effectScope, nextTick, type Ref } from 'vue';
+import { runSetup } from './sfc-setup';
+import { sfcBlocks } from './sfc-blocks';
 
 const root = path.resolve(__dirname, '..');
 const read = (rel: string): string => fs.readFileSync(path.join(root, rel), 'utf8');
-const artifactsPanel = fs.readFileSync(path.join(root, 'src/renderer/src/ui/WorkspacePanel.vue'), 'utf8');
+const WS_FILE = path.join(root, 'src/renderer/src/ui/WorkspacePanel.vue');
+const artifactsPanel = fs.readFileSync(WS_FILE, 'utf8');
 
 const filesPanel = fs.readFileSync(path.join(root, 'src/renderer/src/ui/WorkspacePanel.vue'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'src/renderer/src/ui/AppShell.vue'), 'utf8');
@@ -194,11 +198,33 @@ describe('MU2b Task 3 产物 tab：组件与接线守卫（4 例）', () => {
     expect(_rpcCall.mock.calls).toEqual([]);
   });
 
-  it('改动视图接进外壳（T6e-3 重指：三个面板合成 WorkspacePanel 的三个 tab）', () => {
+  it('改动视图接进外壳（阶段 2 重指：WorkspacePanel 里可折叠的「改动」分组，有改动时自己展开）', async () => {
     expect(app).toMatch(/import WorkspacePanel from '\.\/WorkspacePanel\.vue'/);
-    expect(artifactsPanel).toMatch(/tab === 'changes'/);
     // 「惰性挂载 + provide('switchRightTab')」那套随旧外壳退场：
-    // 工作区面板现在常驻，切 tab 是面板自己的事，不必外壳注入切换函数。
+    // 工作区面板现在常驻，展开哪个分组是面板自己的事，不必外壳注入切换函数。
+    // 改锚（申报，阶段 2 新界面）：T6e-3 时改动是 WorkspacePanel 三个 tab 里的一个，这里认 v-if 里的 tab === 'changes'；
+    // 新设计去掉了 tab，改动清单是面板里一个可折叠的分组：组头按钮收起、展开，用户没动过它时跟着「有没有改动」走。
+    // 意图不变：agent 写过文件之后，改动清单在外壳里看得见、点得到。
+    const tpl = sfcBlocks(artifactsPanel.replace(/\r\n/g, '\n'), 'WorkspacePanel.vue').template;
+    expect(tpl).toMatch(/<button class="gt" type="button" :aria-expanded="changesOpen" @click="changesPicked = !changesOpen">/);
+    expect(tpl).toMatch(/<ChangeList\s+v-if="changesOpen"/);
+    // 真跑 setup：没有改动时收着；写过文件就自己展开；用户收起之后，再来改动也不把它顶开
+    const chat = useChat();
+    const scope = effectScope();
+    const { bindings: b } = await runSetup<{ changes: Ref<unknown[]>; changesOpen: Ref<boolean>; changesPicked: Ref<boolean | null> }>(WS_FILE, { selected: null }, scope);
+    try {
+      expect(b.changesOpen.value).toBe(false);
+      chat.messages = [user('写一个文件'), ...okStep('T1', 'file_write', { path: 'a.txt', content: 'x' })] as never;
+      await nextTick();
+      expect(b.changes.value).toHaveLength(1);
+      expect(b.changesOpen.value).toBe(true);
+      b.changesPicked.value = !b.changesOpen.value; // 组头按钮 @click 做的事
+      expect(b.changesOpen.value).toBe(false);
+      chat.messages = [...chat.messages, ...okStep('T2', 'file_write', { path: 'b.txt', content: 'y' })] as never;
+      await nextTick();
+      expect(b.changes.value).toHaveLength(2);
+      expect(b.changesOpen.value).toBe(false);
+    } finally { scope.stop(); }
   });
 });
 

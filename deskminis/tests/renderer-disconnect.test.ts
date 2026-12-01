@@ -296,7 +296,9 @@ describe('W2b-3 TopBar：标题栏下方独立一行的断线横幅', () => {
     const next = rootEls[iHeader + 1];
     expect(next, '<header> 后面没有兄弟元素').toBeTruthy();
     expect(vIfOf(next)).toBe("chat.connection === 'lost'");
-    expect(template).toMatch(/<div v-if="chat\.connection === 'lost'"[^>]*\bclass="lost"/);
+    // 改锚（申报，阶段 2 新界面）：旧横幅的类只有 lost（整条规则自己写）；新设计断线与重连两条横幅共用 .banner 管版式，
+    // .lost / .reconn 只管各自的语义色，类名变成 "banner lost"。意图不变：这个兄弟元素就是断线横幅，带 lost 类与 role="alert"。
+    expect(template).toMatch(/<div v-if="chat\.connection === 'lost'"[^>]*\bclass="banner lost"/);
     expect(template).toMatch(/<div v-if="chat\.connection === 'lost'"[^>]*\brole="alert"/);
   });
 
@@ -312,9 +314,16 @@ describe('W2b-3 TopBar：标题栏下方独立一行的断线横幅', () => {
     const m = /(^|\})\s*\.lost\s*\{([^}]*)\}/.exec(style);
     expect(m, '找不到 .lost 规则块').not.toBeNull();
     const body = m![2];
-    expect(body).not.toMatch(/z-index/);
-    expect(body).not.toMatch(/position\s*:/);
-    expect(body).toMatch(/background:\s*var\(--c-err-soft\)/);
+    // 改锚（申报，阶段 2 新界面）：版式挪进了两条横幅共用的 .banner，「走正常流」要连它一起查，只查 .lost 就查了个空；
+    // 底色旧写法是单一的 var(--c-err-soft)，新界面横幅下面是光场（不再是不透明的窗口底），半透明的浅红直接铺上去会透出光斑，
+    // 所以先垫一层不透明的纸（--c-bg），再叠浅红。意图不变：横幅不设层级、不脱离文档流；底是错误浅色、字是错误色，都走令牌。
+    const shared = /(^|\})\s*\.banner\s*\{([^}]*)\}/.exec(style);
+    expect(shared, '找不到 .banner 规则块').not.toBeNull();
+    for (const rule of [body, shared![2]]) {
+      expect(rule).not.toMatch(/z-index/);
+      expect(rule).not.toMatch(/position\s*:/);
+    }
+    expect(body).toMatch(/background:\s*linear-gradient\(var\(--c-err-soft\), var\(--c-err-soft\)\), var\(--c-bg\)\s*;/);
     expect(body).toMatch(/(^|[^-])color:\s*var\(--c-err\)/);
   });
 });

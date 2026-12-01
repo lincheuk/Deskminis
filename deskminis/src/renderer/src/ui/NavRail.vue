@@ -148,6 +148,11 @@ async function submitRename(id: string): Promise<void> {
 function bindingValue(s: S): string {
   return normalizeBinding(s.modelBinding);
 }
+/** 会话绑了哪个助手：行上不画标记（定稿的会话行只有标题），悬停时在提示里说。 */
+function assistantHint(s: S): string | undefined {
+  const name = s.assistantId && chat.assistants.find(a => a.id === s.assistantId)?.name;
+  return name ? `助手：${name}` : undefined;
+}
 /** 绑定指向的模型 / 模型组已被删除时，下拉里没有它的选项——补一个禁用项如实显示，而不是显示成空白。 */
 function bindingView(s: S) { return describeBinding(s.modelBinding, chat.providers, chat.modelGroups, chat.defaultProviderId); }
 </script>
@@ -187,7 +192,7 @@ function bindingView(s: S) { return describeBinding(s.modelBinding, chat.provide
              挂在行上，菜单里的 s 变成 undefined，整个列表渲染挂掉——源码守卫与 typecheck 都抓不到，真跑才暴露。 -->
         <template v-for="s in shownItems(g)" :key="s.id">
           <div class="srw" :class="{ on: s.id === chat.activeId && props.view === 'chat', open: menuFor === s.id }">
-            <button type="button" class="srow" :aria-current="s.id === chat.activeId && props.view === 'chat' ? 'page' : undefined" @click="openSession(s.id)">
+            <button type="button" class="srow" :title="assistantHint(s)" :aria-current="s.id === chat.activeId && props.view === 'chat' ? 'page' : undefined" @click="openSession(s.id)">
               <span class="stitle">{{ s.title || '新会话' }}</span>
               <!-- W2b-2：这个会话在等你批准。当前会话的行也标：切到设置等视图时，对话流里的卡看不见 -->
               <span v-if="waiting.has(s.id)" class="swait" title="有权限请求等你批准" role="img" aria-label="有权限请求等你批准">等你批准<span class="sig-dot"></span></span>

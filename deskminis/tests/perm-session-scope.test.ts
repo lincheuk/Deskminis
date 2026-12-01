@@ -9,11 +9,12 @@
  *
  * 本文件钉：
  *   - store：PendingPerm 带上引擎广播的 req.sessionId；超时留条只写给卡所属的会话（它得是当前会话）；
- *     换会话（切走再切回）与当前会话的回合结束 / 出错都不动别的会话的卡——提示行、盾牌标、切回去还批得了，都靠卡还在；
+ *     换会话（切走再切回）与当前会话的回合结束 / 出错都不动别的会话的卡——提示行、会话行上的等待标、切回去还批得了，都靠卡还在；
  *   - lib/perm/scope 三个纯函数：某会话自己的卡、在等批准的会话集合、除当前会话之外在等的会话；
  *   - 界面（源码守卫，先剥注释再认调用形态）：ui/ 下凡读 chat.pendingPerms 都先过 scope；StageChat 只渲染当前会话的卡，
  *     其余会话在等时对话流顶部（滚动区之外）给「另有 N 个会话在等你批准」、点了切到最早在等的那个；
- *     NavRail 会话行在等批准时带盾牌标；TaskPanel 与 WorkspacePanel 只数当前会话的卡。
+ *     NavRail 会话行在等批准时带等待标（「等你批准」加信号点）；右栏的等批准提示在 TaskPanel 里，只数当前会话的卡
+ *     （阶段 2 新界面改锚：旧等待标是盾牌图标，旧右栏「任务」tab 上另有一个警示点，见各例的申报）。
  *   - 审查补修：提示行插在滚动区之上以后，注释层的浮条与气泡照样落在设计位置——落点算在 lib/annotations/place 两个纯函数里，
  *     原点量注释层自己的根 .anno（浮条与气泡 position:absolute 挂在它里面），滚动区只当夹紧的边界；AnnoLayer 的接线另用源码守卫钉。
  */
@@ -143,7 +144,7 @@ describe('W2b-2 store：卡片记下所属会话，超时留条只写给卡所�
     dispatch('chat.event', { sessionId: 'A', event: { kind: 'textDelta', text: '先查一下' } });
     request('R1', 'A');
     await chat.open('B');
-    // 在 B：卡还在、仍记着 A——B 顶部的「另有 1 个会话在等你批准」与 A 行的盾牌标都从它来
+    // 在 B：卡还在、仍记着 A——B 顶部的「另有 1 个会话在等你批准」与 A 行的等待标都从它来
     expect(chat.pendingPerms.map(p => `${p.requestId}@${p.sessionId}`)).toEqual(['R1@A']);
     expect(permsOf(chat.pendingPerms, chat.activeId)).toEqual([]);
     expect(waitingElsewhere(chat.pendingPerms, chat.activeId)).toEqual(['A']);
@@ -273,13 +274,19 @@ describe('W2b-2 界面：卡只在自己的会话里渲染，别处给提示与�
     })(base);
     expect(offenders).toEqual([]);
     // 不许是空扫：四个读卡的地方都在经 scope 读
-    expect(users.sort()).toEqual(['NavRail.vue', 'StageChat.vue', 'TaskPanel.vue', 'WorkspacePanel.vue']);
+    // 改锚（申报，阶段 2 新界面）：旧名单里有 WorkspacePanel.vue（「任务」tab 上的警示点）；新设计去掉了 tab，右栏的等批准提示
+    // 只剩 TaskPanel 的「等你批准」一行，WorkspacePanel 不再读卡。新增 LiveTurn.vue：当前会话在等批准时实时回合不说「正在思考」。
+    // 意图不变：ui/ 下读卡的地方一个不漏地列在这里，且都经 scope 读。
+    expect(users.sort()).toEqual(['LiveTurn.vue', 'NavRail.vue', 'StageChat.vue', 'TaskPanel.vue']);
   });
 
   it('StageChat：PermCard 只渲染当前会话的卡（permsHere = permsOf(chat.pendingPerms, chat.activeId)），贴底 watch 也改数它', () => {
     expect(stage.script).toMatch(/import \{[^}]*\bpermsOf\b[^}]*\} from '\.\.\/lib\/perm\/scope'/);
     expect(stage.script).toMatch(/const permsHere = computed\(\(\) => permsOf\(chat\.pendingPerms, chat\.activeId\)\)/);
-    expect(stage.template).toMatch(/<div v-for="p in permsHere" :key="p\.requestId"[^>]*>\s*<PermCard :perm="p" \/>/);
+    // 改锚（申报，阶段 2 新界面）：旧模板每张卡外面包一层 <div v-for>，卡在对话流末尾；新设计批准条贴在输入行上方、
+    // 与输入行同一块玻璃（.dockbox），v-for 直接写在 <PermCard> 上，不再包一层。意图不变：渲染的是 permsHere，不是全局那份；
+    // 恰好一处。
+    expect(stage.template.match(/<PermCard\b[^>]*>/g)).toEqual(['<PermCard v-for="p in permsHere" :key="p.requestId" :perm="p" />']);
     expect(stage.template).not.toMatch(/v-for="p in chat\.pendingPerms"/);
     const w = /watch\(\s*\(\) => \[([^\]]*)\] as const,\s*stickBottom/.exec(stage.script);
     expect(w, '找不到贴底 watch').not.toBeNull();
@@ -297,7 +304,11 @@ describe('W2b-2 界面：卡只在自己的会话里渲染，别处给提示与�
     const hint = stage.template.slice(hintIdx, stage.template.indexOf('</button>', hintIdx));
     expect(hint).toMatch(/<button\b[^>]*\btype="button"[^>]*@click="openWaiting(?:\(\))?"/);
     expect(hint).toMatch(/另有 \{\{ elsewhere\.length \}\} 个会话在等你批准/);
-    expect(hint).toMatch(/<UiIcon name="shield"/);
+    // 改锚（申报，阶段 2 新界面）：旧提示行行首是盾牌图标（警示色）；新设计里「有东西等你动手」统一用信号点 .sig-dot
+    // （余烬橙只表示这一件事），盾牌不再用作等待标。意图不变：提示行带着与左栏会话行、右栏「等你批准」同一个等待标记。
+    // 信号点只是装饰，读屏读的是后面那句话，所以它带 aria-hidden。
+    expect(hint).toMatch(/<span class="sig-dot" aria-hidden="true"><\/span>/);
+    expect(hint).not.toMatch(/<UiIcon name="shield"/);
     const body = fnBody(stage.script, 'openWaiting');
     expect(body, '缺 openWaiting').not.toBe('');
     // 打开的得是 elsewhere 的第一个（等得最久的）：直接当实参，或先取进一个局部变量（下标或解构）再传。
@@ -343,7 +354,10 @@ describe('W2b-2 界面：卡只在自己的会话里渲染，别处给提示与�
     for (const f of found) expect(f.bad, `${f.what} 挂在条件分支下`).toEqual([]);
   });
 
-  it('NavRail：会话行在等批准时，行按钮里、标题之后带盾牌标（警示色，与权限卡、任务面板同一图标同一令牌）', () => {
+  // 改锚（申报，阶段 2 新界面）：旧等待标是盾牌图标、.swait 用警示色 --c-warn；新设计状态靠文字与形状不靠颜色，
+  // 等待标换成「等你批准」四个字加信号点 .sig-dot，.swait 自己是普通墨色（--c-ink-2），橙色只在信号点上。
+  // 意图不变：行按钮里、标题之后有等待标，带 title 与读屏名；它与对话顶部提示行、任务面板用的是同一个标记。
+  it('NavRail：会话行在等批准时，行按钮里、标题之后带「等你批准」加信号点（与对话顶部提示行、任务面板同一个标记）', () => {
     expect(rail.script).toMatch(/import \{[^}]*\bwaitingSessionIds\b[^}]*\} from '\.\.\/lib\/perm\/scope'/);
     expect(rail.script).toMatch(/const waiting = computed\(\(\) => waitingSessionIds\(chat\.pendingPerms\)\)/);
     const row = /<button type="button" class="srow"[^>]*>([\s\S]*?)<\/button>/.exec(rail.template)?.[1] ?? '';
@@ -354,9 +368,19 @@ describe('W2b-2 界面：卡只在自己的会话里渲染，别处给提示与�
     expect(markIdx, '缺等待标').toBeGreaterThan(titleIdx);
     const mark = row.slice(markIdx);
     expect(mark).toMatch(/^<span[^>]*title="有权限请求等你批准"/);
-    expect(mark).toMatch(/<UiIcon name="shield"/);
+    expect(mark).toMatch(/^<span[^>]*role="img" aria-label="有权限请求等你批准"/);
+    expect(mark).toMatch(/^<span[^>]*>等你批准<span class="sig-dot"><\/span><\/span>/);
+    expect(mark).not.toMatch(/<UiIcon name="shield"/);
     const rules = [...rail.style.matchAll(/\.swait\s*\{([^}]*)\}/g)].map(m => m[1]).join('\n');
-    expect(rules).toMatch(/color:\s*var\(--c-warn\)/);
+    expect(rules).toMatch(/(^|[^-])color:\s*var\(--c-ink-2\)/);
+    expect(rules).not.toMatch(/--c-warn|--c-signal/);
+    // 标题长了先截标题，等待标不缩：缩没了就等于没标
+    expect(rules).toMatch(/flex:\s*0 0 auto/);
+    // 同一个标记同一个令牌：三处用的都是全局的 .sig-dot，它的样子只在 theme.css 写一次，取信号色 --c-signal
+    expect(task.template).toMatch(/<section v-if="permsHere\.length" class="blk">\s*<span class="ic"><span class="sig-dot"><\/span><\/span>/);
+    const dot = /(^|\})\s*\.sig-dot\s*\{([^}]*)\}/.exec(read('src/renderer/src/styles/theme.css').replace(/\/\*[\s\S]*?\*\//g, ''))?.[2] ?? '';
+    expect(dot).toMatch(/background:[^;]*var\(--c-signal\)/);
+    for (const b of [stage, rail, task]) expect(b.style, '组件里不另画一个信号点').not.toMatch(/\.sig-dot[^{}]*\{[^}]*(?:background|box-shadow)\s*:/);
   });
 
   it('TaskPanel：「等你批准」一节只数当前会话的卡', () => {
@@ -365,9 +389,37 @@ describe('W2b-2 界面：卡只在自己的会话里渲染，别处给提示与�
     expect(task.template).toMatch(/\{\{ permsHere\.length \}\} 个请求等在对话里——回合正卡在这/);
   });
 
-  it('WorkspacePanel：任务 tab 的警示点只看当前会话的卡', () => {
-    expect(ws.script).toMatch(/const permsHere = computed\(\(\) => permsOf\(chat\.pendingPerms, chat\.activeId\)\)/);
-    expect(ws.template).toMatch(/任务<span v-if="permsHere\.length" class="n dot">·<\/span>/);
+  // 改锚（申报，阶段 2 新界面）：旧右栏有「文件 / 改动 / 任务」三个 tab，「任务」tab 上挂一个警示点（WorkspacePanel 自己数 permsHere）；
+  // 新设计去掉了 tab，任务面板常显在右栏底部，警示点的职责由 TaskPanel 的「等你批准」一行（带信号点）承担。
+  // 意图不变：右栏里那个「有卡在等」的提示只看当前会话的卡，且不用点开什么才看得到。
+  it('WorkspacePanel：右栏的等批准提示只看当前会话的卡（任务面板常显，「等你批准」一行在它里面）', () => {
+    // 右栏自己不再读卡、不另数一份：数只在 TaskPanel 里数一次
+    expect(`${ws.script}\n${ws.template}`).not.toMatch(/\bpendingPerms\b|\bpermsHere\b/);
+    // 按模板 AST 判，注释喂不饱：任务面板在右栏里恰好挂一次，自身和祖先链上都没有条件（旧 tab 的 v-if / v-show 没有换个写法留下来）；
+    // 任务面板里「等你批准」那一行除了自己的 v-if="permsHere.length"，祖先链上也没有条件——它不在默认收起的「用量明细」分组里
+    type El = { type: number; tag?: string; props?: Array<{ type: number; name: string; exp?: { content?: string } }>; children?: El[] };
+    const COND = new Set(['if', 'else-if', 'else', 'show']);
+    const conds = (rel: string, hit: (el: El) => boolean): string[][] => {
+      const src = fs.readFileSync(path.join(root, rel), 'utf8');
+      const found: string[][] = [];
+      const walk = (node: El, chain: El[]): void => {
+        if (node.type !== 1) return;
+        if (hit(node)) {
+          found.push([...chain, node].flatMap(a => (a.props ?? []).filter(d => d.type === 7 && COND.has(d.name)).map(d => `<${a.tag}> v-${d.name}="${d.exp?.content ?? ''}"`)));
+        }
+        for (const c of node.children ?? []) walk(c, [...chain, node]);
+      };
+      walk({ type: 1, tag: 'template', props: [], children: (parse(src, { filename: path.basename(rel) }).descriptor.template?.ast?.children ?? []) as unknown as El[] }, []);
+      return found;
+    };
+    expect(conds('src/renderer/src/ui/WorkspacePanel.vue', el => el.tag === 'TaskPanel'), '右栏里恰好一处 <TaskPanel>，不挂在任何条件分支下').toEqual([[]]);
+    const isWaitRow = (el: El): boolean => (el.props ?? []).some(d => d.type === 7 && d.name === 'if' && (d.exp?.content ?? '').trim() === 'permsHere.length');
+    expect(conds('src/renderer/src/ui/TaskPanel.vue', isWaitRow), '任务面板里恰好一行「等你批准」，只挂自己的 v-if').toEqual([['<section> v-if="permsHere.length"']]);
+    // 那一行本身：只数当前会话的卡，行首是信号点
+    expect(task.script).toMatch(/const permsHere = computed\(\(\) => permsOf\(chat\.pendingPerms, chat\.activeId\)\)/);
+    const row = /<section v-if="permsHere\.length" class="blk">([\s\S]*?)<\/section>/.exec(task.template)?.[1] ?? '';
+    expect(row).toMatch(/<span class="sig-dot"><\/span>/);
+    expect(row).toMatch(/<div class="bh">等你批准<\/div>/);
   });
 });
 
