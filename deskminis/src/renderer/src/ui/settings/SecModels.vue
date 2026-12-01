@@ -331,59 +331,57 @@ async function fetchModels(): Promise<void> {
 </script>
 
 <template>
-  <section class="f-sec">
+  <section class="f-sec models">
     <h2>模型</h2>
     <p class="f-note">配置一个 provider 才能开始对话。密钥存在本机，界面永远不回显。</p>
 
-    <div class="catalog-source">
-      <div>
-        <span>模型规格来源：<a href="https://models.dev/" target="_blank" rel="noreferrer">models.dev</a></span>
-        <p v-if="catalogStatus" class="f-hint">
-          当前资料：{{ sourceLabels[catalogStatus.source] }} · {{ catalogStatus.modelCount }} 个模型
-          · 获取时间：{{ formatDate(catalogStatus.fetchedAt) }}{{ catalogStatus.stale ? '（待更新）' : '' }}
-        </p>
-        <p class="f-hint">资料缓存 24 小时；无需为目录填写 API Key。</p>
-        <p v-if="catalogNotice" class="f-hint" role="status">{{ catalogNotice }}</p>
-      </div>
-      <button class="f-btn" type="button" :disabled="catalogRefreshing" @click="refreshCatalog">
-        {{ catalogRefreshing ? '刷新中…' : '刷新元数据' }}
-      </button>
-    </div>
-
     <div v-if="!chat.providers.length && !open" class="blank">
-      <UiIcon name="robot" :size="26" />
-      <p class="t-h2">还没有配置模型</p>
-      <p class="t-body sub">加一个 provider——填地址、密钥和模型 id 就能用。</p>
+      <p class="blank-t">还没有配置模型</p>
+      <p class="f-note">加一个 provider——填地址、密钥和模型 id 就能用。</p>
       <button class="f-btn primary" type="button" @click="startNew">添加 provider</button>
     </div>
 
-    <div v-for="p in chat.providers" :key="p.id" class="prow" :class="{ on: p.id === chat.defaultProviderId }">
-      <button
-        class="pick" type="button" :title="p.id === chat.defaultProviderId ? '当前默认' : '设为默认'"
-        :aria-pressed="p.id === chat.defaultProviderId" @click="chat.setDefaultProvider(p.id)"
-      >
-        <UiIcon :name="p.id === chat.defaultProviderId ? 'check' : 'chevronRight'" :size="15" />
-      </button>
-      <span class="pinfo">
-        <span class="pname">{{ p.name }}</span>
-        <span class="pmeta t-aux">{{ p.kind }} · {{ p.modelId || '未指定模型' }}</span>
-      </span>
-      <span v-if="p.hasApiKey" class="f-tag ok">已配密钥</span>
-      <span v-else-if="p.kind !== 'ollama'" class="f-tag err">缺密钥</span>
-      <button class="f-btn ghost" type="button" @click="startEdit(p)">编辑</button>
-      <template v-if="confirming === p.id">
-        <span class="f-confirm">{{ groupsUsing(p.id) ? `在 ${groupsUsing(p.id)} 个模型组里，删后组内会跳过它。删掉？` : '删掉？' }}</span>
-        <button class="f-btn danger" type="button" @click="remove(p.id)">确认删除</button>
-        <button class="f-btn ghost" type="button" @click="confirming = ''">取消</button>
-      </template>
-      <button v-else class="f-btn danger" type="button" @click="confirming = p.id">删除</button>
+    <!-- 一个 provider 一行：左边名字和「类型 · 模型」，右边状态字、编辑、删除，最右是单选标记。
+         默认的那个就是「选中行」，垫选中底、名字后面写明「默认」；点别的行的标记就换默认 -->
+    <div v-if="chat.providers.length" class="rows">
+      <div v-for="p in chat.providers" :key="p.id" class="prow" :class="{ on: p.id === chat.defaultProviderId }">
+        <div class="ptop">
+          <span class="pinfo">
+            <span class="pline">
+              <span class="pname">{{ p.name }}</span>
+              <span v-if="p.id === chat.defaultProviderId" class="pdef">默认</span>
+            </span>
+            <span class="pmeta">{{ p.kind }} · {{ p.modelId || '未指定模型' }}</span>
+          </span>
+          <span class="pact">
+            <span v-if="p.hasApiKey" class="pstate">已配密钥</span>
+            <span v-else-if="p.kind !== 'ollama'" class="pstate bad">缺密钥</span>
+            <button class="f-btn ghost" type="button" @click="startEdit(p)">编辑</button>
+            <button v-if="confirming !== p.id" class="f-btn ghost" type="button" @click="confirming = p.id">删除</button>
+            <button
+              class="pick" type="button" :title="p.id === chat.defaultProviderId ? '当前默认' : '设为默认'"
+              :aria-pressed="p.id === chat.defaultProviderId" @click="chat.setDefaultProvider(p.id)"
+            >
+              <span class="mark" aria-hidden="true"></span>
+            </button>
+          </span>
+        </div>
+        <div v-if="confirming === p.id" class="ask">
+          <span class="f-confirm">{{ groupsUsing(p.id) ? `在 ${groupsUsing(p.id)} 个模型组里，删后组内会跳过它。删掉？` : '删掉？' }}</span>
+          <span class="askbtns">
+            <button class="f-btn danger" type="button" @click="remove(p.id)">确认删除</button>
+            <button class="f-btn ghost" type="button" @click="confirming = ''">取消</button>
+          </span>
+        </div>
+      </div>
     </div>
 
-    <button v-if="chat.providers.length && !open" class="f-btn" type="button" @click="startNew">
+    <button v-if="chat.providers.length && !open" class="f-btn add" type="button" @click="startNew">
       <UiIcon name="plus" :size="14" />添加 provider
     </button>
 
-    <form v-if="open" class="f-card" @submit.prevent="submit">
+    <form v-if="open" class="f-card pform" @submit.prevent="submit">
+      <h3>{{ editing ? '编辑 provider' : '添加 provider' }}</h3>
       <div class="f-grid">
         <label class="f-label">
           <span>名称</span>
@@ -407,27 +405,26 @@ async function fetchModels(): Promise<void> {
         <span v-if="urlWarning" class="warn">{{ urlWarning }}</span>
       </label>
 
-      <div class="f-grid">
-        <label class="f-label">
-          <span>模型 id</span>
-          <span class="mrow">
-            <input v-model="form.modelId" class="f-input" list="modelopts" placeholder="如 gpt-4o / claude-sonnet-4" required />
-            <button class="f-btn" type="button" :disabled="fetching" @click="fetchModels">
-              {{ fetching ? '获取中…' : '取列表' }}
-            </button>
-          </span>
-          <datalist id="modelopts"><option v-for="m in modelOptions" :key="m" :value="m" /></datalist>
-          <span v-if="modelOptions.length" class="f-hint">拉到 {{ modelOptions.length }} 个，点输入框选</span>
-        </label>
-        <label class="f-label">
-          <span>API Key{{ needKey ? '' : '（Ollama 免填）' }}</span>
-          <input v-model="form.apiKey" class="f-input" type="password" autocomplete="off" :placeholder="editing ? '留空 = 保持原密钥不变' : (needKey ? '必填' : '可留空')" />
-          <span class="f-hint">存在本机，界面不回显。{{ editing ? '要换密钥才需要重填。' : '' }}</span>
-        </label>
-      </div>
+      <!-- 模型 id 和密钥各占一行：两样都是长串，并排放会被截在半截 -->
+      <label class="f-label">
+        <span>模型 id</span>
+        <span class="mrow">
+          <input v-model="form.modelId" class="f-input" list="modelopts" placeholder="如 gpt-4o / claude-sonnet-4" required />
+          <button class="f-btn" type="button" :disabled="fetching" @click="fetchModels">
+            {{ fetching ? '获取中…' : '取列表' }}
+          </button>
+        </span>
+        <datalist id="modelopts"><option v-for="m in modelOptions" :key="m" :value="m" /></datalist>
+        <span v-if="modelOptions.length" class="f-hint">拉到 {{ modelOptions.length }} 个，点输入框选</span>
+      </label>
+      <label class="f-label">
+        <span>API Key{{ needKey ? '' : '（Ollama 免填）' }}</span>
+        <input v-model="form.apiKey" class="f-input" type="password" autocomplete="off" :placeholder="editing ? '留空 = 保持原密钥不变' : (needKey ? '必填' : '可留空')" />
+        <span class="f-hint">存在本机，界面不回显。{{ editing ? '要换密钥才需要重填。' : '' }}</span>
+      </label>
 
       <details class="ovr" :open="ovrOpen">
-        <summary>手动修正（只作用于这个配置）</summary>
+        <summary><UiIcon name="chevronRight" :size="14" />手动修正（只作用于这个配置）</summary>
         <label class="f-label">
           <span>目录里的服务商</span>
           <select v-model="form.catalogProviderId" class="f-select" data-override="catalog-provider" :disabled="officialEndpoint">
@@ -508,65 +505,124 @@ async function fetchModels(): Promise<void> {
         <button class="f-btn ghost" type="button" @click="cancel">取消</button>
       </div>
     </form>
+
+    <!-- 规格资料的出处放在小节末尾：它服务于表单里的规格卡，不是这一节的主体 -->
+    <div class="catalog">
+      <div class="cat-txt">
+        <p>模型规格来源：<a href="https://models.dev/" target="_blank" rel="noreferrer">models.dev</a></p>
+        <p v-if="catalogStatus" class="f-hint">
+          当前资料：{{ sourceLabels[catalogStatus.source] }} · {{ catalogStatus.modelCount }} 个模型
+          · 获取时间：{{ formatDate(catalogStatus.fetchedAt) }}{{ catalogStatus.stale ? '（待更新）' : '' }}
+        </p>
+        <p class="f-hint">资料缓存 24 小时；无需为目录填写 API Key。</p>
+        <p v-if="catalogNotice" class="f-hint" role="status">{{ catalogNotice }}</p>
+      </div>
+      <button class="f-btn ghost" type="button" :disabled="catalogRefreshing" @click="refreshCatalog">
+        {{ catalogRefreshing ? '刷新中…' : '刷新元数据' }}
+      </button>
+    </div>
   </section>
 </template>
 
 <style scoped>
-.catalog-source {
-  display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4); border: 1px solid var(--c-line); border-radius: var(--r-s);
-}
-.catalog-source a { color: var(--c-brand); }
-.catalog-source p, .model-specs p { margin: var(--sp-2) 0 0; }
-.model-specs { padding: var(--sp-3) var(--sp-4); background: var(--c-bg-1); border-radius: var(--r-s); }
-.model-specs .spec-title { margin-top: 0; color: var(--c-ink); overflow-wrap: anywhere; }
-.spec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--sp-3); margin: var(--sp-3) 0; }
-.spec-grid dt { font-size: var(--t-aux-size); color: var(--c-ink-3); }
-.spec-grid dd { margin: var(--sp-1) 0 0; overflow-wrap: anywhere; }
-/* F01 能力表：「当前接入」一列按结论着色；原因写全不截断（原因就是出路） */
-.cap-table { width: 100%; border-collapse: collapse; margin: var(--sp-2) 0; font-size: var(--t-aux-size); }
-.cap-table th, .cap-table td { text-align: left; vertical-align: top; padding: var(--sp-2) var(--sp-3) var(--sp-2) 0; border-top: 1px solid var(--c-line); overflow-wrap: anywhere; }
-.cap-table thead th { border-top: none; color: var(--c-ink-3); font-weight: 400; white-space: nowrap; }
-.cap-table tbody th { font-weight: var(--w-md); color: var(--c-ink); white-space: nowrap; }
-.cap-table .st { white-space: nowrap; font-weight: var(--w-md); }
-.st-supported .st { color: var(--c-ok); }
-.st-unsupported .st, .st-unavailable .st { color: var(--c-warn); }
-.st-unknown .st { color: var(--c-ink-3); }
-.ovr { padding: var(--sp-3) var(--sp-4); border: 1px solid var(--c-line); border-radius: var(--r-s); }
-.ovr summary { cursor: pointer; color: var(--c-ink-2); font-size: var(--t-item-size); }
-.ovr .f-grid, .ovr .tri-grid { margin-top: var(--sp-3); }
-.ovr p { margin: var(--sp-2) 0 0; }
-.tri-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--sp-3); }
-.blank {
-  display: flex; flex-direction: column; align-items: center; gap: var(--sp-3);
-  padding: var(--sp-8); text-align: center; color: var(--c-ink-3);
-  background: var(--c-bg-1); border-radius: var(--r-m);
-}
-.blank p { margin: 0; }
-.blank .t-h2 { color: var(--c-ink); }
-.blank .sub { max-width: 340px; }
+/* 行和资料出处的排布随本节宽度走，不看窗口 */
+.models { container: models / inline-size; }
 
-.prow {
-  display: flex; align-items: center; gap: var(--sp-4);
-  padding: var(--sp-3) var(--sp-4) var(--sp-3) var(--sp-2);
-  border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-bg);
-}
-.prow.on { border-color: var(--c-line-2); background: var(--c-sel); }
+.blank { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-1); }
+.blank-t { font-size: var(--t-body-size); line-height: var(--t-body-lh); font-weight: var(--w-bd); color: var(--c-ink); }
+.blank .f-btn { margin-top: var(--sp-3); }
+
+/* 列表行不画框：行往两侧伸出 14px，选中底比文字宽一圈，名字仍和小节标题左对齐 */
+.rows { display: flex; flex-direction: column; gap: 2px; margin: 0 -14px; }
+.prow { display: flex; flex-direction: column; padding: var(--sp-2) 14px; border-radius: var(--r-s); }
+.prow.on { background: var(--c-sel); box-shadow: var(--sh-sel); }
+.ptop { display: flex; align-items: center; gap: var(--sp-1) var(--sp-3); }
+.pinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.pline { display: flex; align-items: baseline; gap: var(--sp-2); min-width: 0; }
+.pname { min-width: 0; font-size: var(--t-body-size); line-height: var(--t-body-lh); font-weight: var(--w-md); color: var(--c-ink); }
+.prow.on .pname { font-weight: var(--w-bd); }
+.pdef { flex: 0 0 auto; font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-2); }
+.pname, .pmeta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pmeta { font-family: var(--f-mono); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-2); }
+/* 右边一组：状态字、文字按钮、单选标记。标记的圆比命中区小一圈，整组往外让 6px，圆的右缘才落在内容右边 */
+.pact { flex: 0 0 auto; margin: 0 -6px 0 auto; display: flex; align-items: center; gap: var(--sp-1); }
+.pstate { margin-right: var(--sp-2); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-2); white-space: nowrap; }
+.pstate.bad { color: var(--c-err); }
+.prow .f-btn { padding: 0 var(--sp-2); }
+/* 命中区 28（触屏 44），里面画 16 的圆：选中是实心圈，未选中只有一圈弱线 */
 .pick {
-  width: 28px; height: 28px; flex: 0 0 auto; border-radius: var(--r-s);
+  width: var(--h-ctl); height: var(--h-ctl); flex: 0 0 auto; margin-left: var(--sp-1); border-radius: var(--r-s);
   display: inline-flex; align-items: center; justify-content: center;
-  background: none; cursor: pointer; color: var(--c-ink-4);
 }
-.prow.on .pick { color: var(--c-brand); }
 .pick:hover { background: var(--c-bg-2); }
-.pinfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.pname { font-size: var(--t-item-size); font-weight: var(--w-md); color: var(--c-ink); }
-.pmeta { color: var(--c-ink-3); font-family: var(--f-mono); }
-
-.mrow { display: flex; gap: var(--sp-3); align-items: center; }
-.warn {
-  font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-warn);
-  background: var(--c-warn-soft); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-s);
+.mark { position: relative; width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--c-ink-3); }
+.prow.on .mark { box-shadow: inset 0 0 0 1.5px var(--c-ink); }
+.prow.on .mark::after { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: var(--c-ink); }
+/* 删除确认落在行下面一行，不把行挤宽；两颗按钮靠右，「取消」的字和上面一行的右缘对齐。
+   两颗按钮包成一组：窄处放不下时整组落到问句下面，不会只掉下来一颗「取消」 */
+.ask {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2);
+  margin-right: calc(-1 * var(--sp-2)); padding-top: var(--sp-1);
 }
-.errline { margin: 0; font-size: var(--t-body-size); color: var(--c-err); }
+.ask .f-confirm { flex: 1 1 240px; line-height: var(--t-aux-lh); }
+.askbtns { flex: 0 0 auto; display: flex; gap: var(--sp-2); }
+.add { align-self: flex-start; }
+
+/* 表单收在 560 宽里：输入框不被拉满整块玻璃 */
+.pform { max-width: 560px; margin-top: var(--sp-2); }
+.pform h3 { font-size: var(--t-body-size); line-height: var(--t-body-lh); font-weight: var(--t-h1-w); color: var(--c-ink); }
+.mrow { display: flex; gap: var(--sp-3); align-items: center; }
+.warn { font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-warn); }
+
+/* 折叠标记用自己的箭头图标，展开时转向下 */
+.ovr summary {
+  display: flex; align-items: center; gap: var(--sp-1); width: fit-content; min-height: var(--h-ctl); cursor: pointer; list-style: none;
+  font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-ink-2);
+}
+.ovr summary::-webkit-details-marker { display: none; }
+.ovr summary:hover { color: var(--c-ink); }
+.ovr summary svg { transition: transform .15s ease; }
+.ovr[open] summary svg { transform: rotate(90deg); }
+.ovr > .f-label, .ovr .f-grid, .ovr .tri-grid { margin-top: var(--sp-4); }
+.ovr > .f-label:first-of-type { margin-top: var(--sp-2); }
+.ovr p { margin-top: var(--sp-3); }
+.tri-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: var(--sp-4) var(--sp-5); }
+
+.model-specs p { margin-top: var(--sp-2); }
+.model-specs .spec-title { margin-top: 0; font-weight: var(--w-md); color: var(--c-ink); overflow-wrap: anywhere; }
+.spec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--sp-3); margin: var(--sp-3) 0; }
+.spec-grid dt { font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-2); }
+.spec-grid dd { margin-top: var(--sp-1); overflow-wrap: anywhere; }
+/* 能力表：结论靠字重分，不靠颜色；原因写全不截断（原因就是出路） */
+.cap-table { width: 100%; border-collapse: collapse; margin: var(--sp-2) 0; font-size: var(--t-aux-size); line-height: var(--t-aux-lh); }
+.cap-table th, .cap-table td { text-align: left; vertical-align: top; padding: var(--sp-1) var(--sp-3) var(--sp-1) 0; overflow-wrap: anywhere; }
+.cap-table thead th { color: var(--c-ink-2); font-weight: 400; white-space: nowrap; }
+.cap-table tbody th { font-weight: var(--w-md); color: var(--c-ink); white-space: nowrap; }
+.cap-table td { color: var(--c-ink-2); }
+.cap-table .st { white-space: nowrap; color: var(--c-ink); }
+.st-supported .st { font-weight: var(--w-bd); }
+.st-unknown .st { color: var(--c-ink-2); }
+
+/* 资料出处：左边几行小字，右边一颗文字按钮，按钮的字和内容右边对齐 */
+.catalog { display: flex; align-items: flex-start; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); margin-top: var(--sp-2); }
+.cat-txt { flex: 1 1 320px; min-width: 0; font-size: var(--t-item-size); line-height: var(--t-item-lh); color: var(--c-ink-2); }
+.cat-txt p + p { margin-top: 2px; }
+.cat-txt a { color: var(--c-ink); }
+.catalog .f-btn { margin: 0 -14px 0 auto; }
+.errline { font-size: var(--t-body-size); color: var(--c-err); }
+
+[data-tier="narrow"] .rows { margin: 0 calc(-1 * var(--sp-2)); }
+[data-tier="narrow"] .prow { padding: var(--sp-2); }
+
+/* 并排放不下时按钮落到小字下面，字和小字左对齐 */
+@container models (max-width: 520px) {
+  .catalog { flex-direction: column; }
+  .cat-txt { flex: 0 0 auto; }
+  .catalog .f-btn { margin: 0 0 0 -14px; }
+}
+/* 再窄：右边那组操作折到名字下面。按宽度一起折，不让有的行折、有的行不折 */
+@container models (max-width: 420px) {
+  .ptop { flex-wrap: wrap; }
+  .pinfo { flex-basis: 100%; }
+}
 </style>

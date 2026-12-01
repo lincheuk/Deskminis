@@ -100,14 +100,14 @@ async function onDelete(id: string): Promise<void> {
 </script>
 
 <template>
-  <section class="f-sec">
+  <section class="f-sec groups">
     <h2>模型组</h2>
     <p class="f-note">把几个模型排成一个顺序；会话或助手绑定到组后，排第一的出错就自动换下一个。</p>
 
     <p v-if="err && !editing" class="errline">{{ err }}</p>
 
     <div v-if="!chat.modelGroups.length && !editing" class="blank">
-      <p class="t-body sub">
+      <p class="f-note">
         {{ chat.providers.length >= 2 ? '还没有模型组。常见用法：主力模型限流或密钥失效时，自动切到备用的那个。' : '先在上面添加至少两个模型，组才有降级可言。' }}
       </p>
       <button v-if="chat.providers.length" class="f-btn" type="button" @click="startNew">
@@ -115,31 +115,37 @@ async function onDelete(id: string): Promise<void> {
       </button>
     </div>
 
-    <div v-for="g in chat.modelGroups" :key="g.id" class="gcard">
-      <div class="gtop">
-        <span class="ginfo">
-          <span class="gname">{{ g.name }}</span>
-          <span class="gchain t-aux">{{ groupChain(g, chat.providers).names.join(' → ') }}</span>
-        </span>
-        <span v-if="groupChain(g, chat.providers).live === 0" class="f-tag err">无可用成员</span>
-        <span v-else-if="usedText(g.id)" class="f-tag">{{ usedText(g.id) }}在用</span>
-        <button class="f-btn ghost" type="button" @click="startEdit(g.id)">编辑</button>
-        <button v-if="confirming !== g.id" class="f-btn danger" type="button" @click="confirming = g.id">删除</button>
-      </div>
-      <div v-if="confirming === g.id" class="gask">
-        <span class="f-confirm">{{ deleteAsk(g.id) }}</span>
-        <span class="f-row">
-          <button class="f-btn danger" type="button" @click="onDelete(g.id)">确认删除</button>
-          <button class="f-btn ghost" type="button" @click="confirming = ''">取消</button>
-        </span>
+    <!-- 一个组一行：左边名字和整条降级链，右边状态字、编辑、删除 -->
+    <div v-if="chat.modelGroups.length" class="rows">
+      <div v-for="g in chat.modelGroups" :key="g.id" class="grow">
+        <div class="gtop">
+          <span class="ginfo">
+            <span class="gname">{{ g.name }}</span>
+            <span class="gchain">{{ groupChain(g, chat.providers).names.join(' → ') }}</span>
+          </span>
+          <span class="gact">
+            <span v-if="groupChain(g, chat.providers).live === 0" class="gstate bad">无可用成员</span>
+            <span v-else-if="usedText(g.id)" class="gstate">{{ usedText(g.id) }}在用</span>
+            <button class="f-btn ghost" type="button" @click="startEdit(g.id)">编辑</button>
+            <button v-if="confirming !== g.id" class="f-btn ghost" type="button" @click="confirming = g.id">删除</button>
+          </span>
+        </div>
+        <div v-if="confirming === g.id" class="ask">
+          <span class="f-confirm">{{ deleteAsk(g.id) }}</span>
+          <span class="askbtns">
+            <button class="f-btn danger" type="button" @click="onDelete(g.id)">确认删除</button>
+            <button class="f-btn ghost" type="button" @click="confirming = ''">取消</button>
+          </span>
+        </div>
       </div>
     </div>
 
-    <button v-if="chat.modelGroups.length && !editing" class="f-btn" type="button" @click="startNew">
+    <button v-if="chat.modelGroups.length && !editing" class="f-btn add" type="button" @click="startNew">
       <UiIcon name="plus" :size="14" />新建模型组
     </button>
 
-    <form v-if="editing" class="f-card" @submit.prevent="save">
+    <form v-if="editing" class="f-card gform" @submit.prevent="save">
+      <h3>{{ editing === 'new' ? '新建模型组' : '编辑模型组' }}</h3>
       <label class="f-label">
         <span>名称</span>
         <input v-model="fName" class="f-input" placeholder="如「主力 + 备用」" />
@@ -152,7 +158,7 @@ async function onDelete(id: string): Promise<void> {
           <li v-for="(id, i) in fMembers" :key="id" class="mrow" :class="{ gone: !provOf(id) }">
             <span class="mnum tnum">{{ i + 1 }}</span>
             <span class="mname">{{ provOf(id)?.name ?? '（已删除的模型）' }}</span>
-            <span class="mrole t-aux">{{ i === 0 ? '主' : '备用' }}{{ provOf(id)?.modelId ? ' · ' + provOf(id)?.modelId : '' }}</span>
+            <span class="mrole">{{ i === 0 ? '主' : '备用' }}{{ provOf(id)?.modelId ? ' · ' + provOf(id)?.modelId : '' }}</span>
             <button class="ib" type="button" title="上移" :disabled="i === 0" @click="moveMember(i, -1)"><UiIcon name="chevronUp" :size="14" /></button>
             <button class="ib" type="button" title="下移" :disabled="i === fMembers.length - 1" @click="moveMember(i, 1)"><UiIcon name="chevronDown" :size="14" /></button>
             <button class="ib" type="button" title="移出" @click="removeMember(i)"><UiIcon name="x" :size="14" /></button>
@@ -182,51 +188,60 @@ async function onDelete(id: string): Promise<void> {
 </template>
 
 <style scoped>
-.blank {
-  display: flex; flex-direction: column; align-items: center; gap: var(--sp-3);
-  padding: var(--sp-6); text-align: center; color: var(--c-ink-3);
-  background: var(--c-bg-1); border-radius: var(--r-m);
-}
-.blank p { margin: 0; }
-.blank .sub { max-width: 380px; }
+/* 行的排布随本节宽度走，不看窗口 */
+.groups { container: groups / inline-size; }
 
-.gcard {
-  display: flex; flex-direction: column; gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
-  border: 1px solid var(--c-line); border-radius: var(--r-s); background: var(--c-bg);
-}
-.gtop { display: flex; align-items: center; gap: var(--sp-4); }
-.ginfo { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
-.gname { font-size: var(--t-item-size); font-weight: var(--w-md); color: var(--c-ink); }
-.gchain { color: var(--c-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gask { display: flex; align-items: center; gap: var(--sp-4); flex-wrap: wrap; padding-top: var(--sp-3); border-top: 1px solid var(--c-line); }
-.gask .f-confirm { flex: 1; min-width: 240px; line-height: var(--t-aux-lh); }
+.blank { display: flex; flex-direction: column; align-items: flex-start; gap: var(--sp-3); }
 
-.mlist { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.mrow {
-  display: flex; align-items: center; gap: var(--sp-3);
-  height: var(--h-field); padding: 0 var(--sp-2) 0 var(--sp-3);
-  border-radius: var(--r-s); background: var(--c-bg-1);
+/* 列表行不画框：行往两侧伸出 14px，文字仍和小节标题左对齐（和上面的 provider 列表同一种行） */
+.rows { display: flex; flex-direction: column; gap: 2px; margin: 0 -14px; }
+.grow { display: flex; flex-direction: column; padding: var(--sp-2) 14px; border-radius: var(--r-s); }
+.gtop { display: flex; align-items: center; gap: var(--sp-1) var(--sp-3); }
+.ginfo { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.gname { font-size: var(--t-body-size); line-height: var(--t-body-lh); font-weight: var(--w-md); color: var(--c-ink); }
+.gchain { font-family: var(--f-mono); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-2); }
+.gname, .gchain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 右边一组：状态字和文字按钮。整组往外让出按钮的内距，「删除」的字才落在内容右边 */
+.gact { flex: 0 0 auto; margin: 0 calc(-1 * var(--sp-2)) 0 auto; display: flex; align-items: center; gap: var(--sp-1); }
+.gstate { margin-right: var(--sp-2); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-2); white-space: nowrap; }
+.gstate.bad { color: var(--c-err); }
+.grow .f-btn { padding: 0 var(--sp-2); }
+/* 删除确认落在行下面一行，不把行挤宽；两颗按钮靠右，包成一组：窄处放不下时整组落到问句下面 */
+.ask {
+  display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2);
+  margin-right: calc(-1 * var(--sp-2)); padding-top: var(--sp-1);
 }
-.mnum {
-  width: 20px; height: 20px; flex: 0 0 auto; border-radius: 50%;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: var(--t-aux-size); background: var(--c-sel); color: var(--c-brand);
-}
-.mname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-ink); font-weight: var(--w-md); font-size: var(--t-item-size); }
-.mrole { flex: 1; min-width: 0; color: var(--c-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--f-mono); }
+.ask .f-confirm { flex: 1 1 240px; line-height: var(--t-aux-lh); }
+.askbtns { flex: 0 0 auto; display: flex; gap: var(--sp-2); }
+.add { align-self: flex-start; }
+
+/* 表单收在 560 宽里：名称框和下拉不被拉满整块玻璃 */
+.gform { max-width: 560px; margin-top: var(--sp-2); }
+.gform h3 { font-size: var(--t-body-size); line-height: var(--t-body-lh); font-weight: var(--t-h1-w); color: var(--c-ink); }
+.mlist { list-style: none; display: flex; flex-direction: column; }
+.mrow { display: flex; align-items: center; gap: var(--sp-2); min-height: var(--h-row); }
+.mnum { flex: 0 0 auto; width: 20px; font-size: var(--t-aux-size); color: var(--c-ink-2); }
+.mname { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-body-size); font-weight: var(--w-md); color: var(--c-ink); }
+.mrole { flex: 1; min-width: 4em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--f-mono); font-size: var(--t-aux-size); color: var(--c-ink-2); }
 .mrow.gone .mname { color: var(--c-err); }
-.mrow.gone .mnum { background: var(--c-err-soft); color: var(--c-err); }
 .ib {
   width: var(--h-ctl); height: var(--h-ctl); flex: 0 0 auto; border-radius: var(--r-s);
-  display: inline-flex; align-items: center; justify-content: center;
-  background: none; color: var(--c-ink-3); cursor: pointer; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; color: var(--c-ink-2);
 }
 .ib:hover { background: var(--c-bg-2); color: var(--c-ink); }
 .ib:disabled { opacity: .35; cursor: default; }
-.ib:disabled:hover { background: none; color: var(--c-ink-3); }
+.ib:disabled:hover { background: none; color: var(--c-ink-2); }
 .addrow { display: flex; gap: var(--sp-3); align-items: center; }
 .addrow .f-select { flex: 1; min-width: 0; }
 
-.errline { margin: 0; font-size: var(--t-body-size); color: var(--c-err); }
+.errline { font-size: var(--t-body-size); color: var(--c-err); }
+
+[data-tier="narrow"] .rows { margin: 0 calc(-1 * var(--sp-2)); }
+[data-tier="narrow"] .grow { padding: var(--sp-2); }
+
+/* 窄处右边那组操作折到名字下面。按宽度一起折（和上面的 provider 列表同一个宽度），不让有的行折、有的行不折 */
+@container groups (max-width: 420px) {
+  .gtop { flex-wrap: wrap; }
+  .ginfo { flex-basis: 100%; }
+}
 </style>

@@ -40,7 +40,7 @@ const picked = ref(false);
           v-for="s in SECS" :key="s.k" type="button"
           class="secit" :class="{ on: sec === s.k }" :aria-pressed="sec === s.k" @click="sec = s.k; picked = true"
         >
-          <UiIcon :name="s.icon" :size="16" /><span>{{ s.label }}</span>
+          <UiIcon :name="s.icon" :size="16" /><span>{{ s.label }}</span><UiIcon class="go" name="chevronRight" :size="16" />
         </button>
       </nav>
       <div class="secbody glass">
@@ -77,6 +77,8 @@ const picked = ref(false);
 .secit :deep(svg) { flex: 0 0 auto; }
 .secit:hover { background: var(--c-bg-1); }
 .secit.on { background: var(--c-sel); box-shadow: var(--sh-sel); font-weight: var(--w-bd); }
+/* 行尾的箭头只在单栏时出现（见下），两栏时内容就在旁边，不需要它 */
+.go { display: none; margin-left: auto; color: var(--c-ink-3); }
 
 /* 玻璃只包住内容，内容长了在里面滚（玻璃宿主本身不能滚，滚动放在 .secol） */
 .secbody { flex: 1; min-width: 0; max-height: 100%; display: flex; flex-direction: column; }
@@ -94,6 +96,11 @@ const picked = ref(false);
   .cols { flex-direction: column; align-items: stretch; }
   .secnav { flex: 0 0 auto; }
   .cols:not(.picked) .secbody, .cols.picked .secnav { display: none; }
+  /* 单栏时这一列是「点进去」的清单，不是并排的页签：行尾给箭头，也不标哪一行「选中」
+     （内容没摆在旁边，标了像是已经打开了它） */
+  .go { display: block; }
+  .secit.on { background: none; box-shadow: none; font-weight: var(--w-md); }
+  .secit.on:hover { background: var(--c-bg-1); }
   /* 单栏时面板也只包住内容（不然短小节下面是一大块空玻璃），内容长了才顶到底、在里面滚 */
   .secbody { flex: 0 1 auto; min-height: 0; }
   .back { display: inline-flex; }
