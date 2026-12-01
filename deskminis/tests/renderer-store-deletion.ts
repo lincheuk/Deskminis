@@ -9,7 +9,7 @@ export const deletionSentinels = {
   pendingPerms: [{ requestId: 'P', sessionId: 'B', detail: '审批', kind: 'file-write', toolTitle: '写文件' }],
   permFocusRequestId: 'P', pendingFilePreview: 'file.txt', draft: { text: '草稿', attachments: [] },
   relayDraft: { sessionId: 'B', text: '接力' }, relaySource: { sessionId: 'B', text: '来源' },
-  providers: [{ id: 'P', name: '模型', kind: 'openai', modelId: 'm', hasApiKey: true }], modelGroups: [{ id: 'G', name: '组', memberIds: ['P'] }],
+  providers: [{ id: 'P', name: '模型', kind: 'openai', modelId: 'm', hasApiKey: true }], providersLoaded: true, modelGroups: [{ id: 'G', name: '组', memberIds: ['P'] }],
   assistants: [{ id: 'AS', name: '助手', avatar: 'a', rules: 'r', skillIds: [], prompts: [], sortOrder: 1 }],
   welcomeAssistantId: 'AS', cronJobs: [{ id: 'C', name: '定时', prompt: 'p', scheduleKind: 'once', scheduleValue: '1', enabled: true, lastStatus: 'done' }],
   searchProvider: { kind: 'tavily', hasKey: true }, skills: [{ id: 'S', name: '技能', description: '描述', isEnabled: true, useCount: 3 }], allSkills: [{ id: 'S', name: '技能', description: '禁用', isEnabled: false, useCount: 4 }],

@@ -2,7 +2,8 @@
 /** T 波：输入区。两态同一组件——
  *  chat（会话页）：一条色带、一行排开：输入框、模型、权限档、「…」、圆形按钮。它和上方的批准条叠在
  *  StageChat 的同一块玻璃里，玻璃给模糊和落影，色带只铺自己的底色，没有外框、没有阴影。
- *  hero（新会话页）：放在页面自己的玻璃卡里，根不铺底色；输入框至少三行高，控件排在底下靠右。
+ *  hero（新会话页）：放在页面自己的玻璃卡里，根不铺底色；输入框至少三行高，控件排在底下靠右；
+ *  模型名是按钮，点开默认模型菜单（ModelBar）。
  *  不常用的控件（添加图片、引用文件、MCP、思考档位、补充、排队）收进「…」，输入行只留常看的。
  *
  *  逻辑全部复用既有纯模块：rowsFor（自适应行数）、histStep（↑↓ 输入历史）、
@@ -20,9 +21,12 @@ import type { ThinkingLevel } from '@shared/types';
 import { assistantToApply, applyStateOf, previewBinding } from '../lib/welcome/assistant';
 import UiIcon from './UiIcon.vue';
 import InputQueue from './InputQueue.vue';
+import ModelBar from './ModelBar.vue';
 import type {InputMode} from '@shared/inputs';
 
 const props = withDefaults(defineProps<{ variant?: 'hero' | 'chat' }>(), { variant: 'chat' });
+/** manage：默认模型菜单里的「添加模型」。去哪个页面由外面定，输入卡只往上传。 */
+const emit = defineEmits<{ (e: 'manage'): void }>();
 const chat = useChat();
 
 const text = ref('');
@@ -57,6 +61,9 @@ const cardError = computed(() => (props.variant === 'hero' ? chat.lastError : ''
  *  （会话绑的助手、会话的绑定）谎就回来了，而 .vue 既不过 typecheck、守卫也只认得调用形态。 */
 const effectiveBinding = computed(() => previewBinding(applyStateOf(chat), chat.assistants));
 const modelView = computed(() => describeBinding(effectiveBinding.value, chat.providers, chat.modelGroups, chat.defaultProviderId));
+/** 新会话页的模型按钮只写模型名：跟随默认时 describeBinding 给的是「默认 · X」，这里去掉前缀。
+ *  「跟随默认」还是「已绑定」仍写在按钮的 title 里；会话页的胶囊照旧带前缀。 */
+const heroModelText = computed(() => (modelView.value.kind === 'default' ? modelView.value.label.replace(/^默认 · /, '') : modelView.value.label));
 /** 与模型胶囊使用同一绑定预览；模型组取首个仍存在的槽位，降级时由后台重新裁决。 */
 const thinkingProvider = computed(() => {
   const b = normalizeBinding(effectiveBinding.value);
@@ -284,15 +291,23 @@ async function toggleSessionMcp(name: string): Promise<void> {
   await chat.setSessionMcpDisabled(chat.activeId, next);
 }
 
-// ---- 「…」菜单与 MCP 面板：都是从输入行向上弹的浮层，点外面或按 Esc 收起 ----
+// ---- 「…」菜单、默认模型菜单与 MCP 面板：都是从输入行向上弹的浮层，点外面或按 Esc 收起 ----
 const moreOpen = ref(false);
 const moreBtn = ref<HTMLButtonElement | null>(null);
 const moreBox = ref<HTMLElement | null>(null);
+/** 默认模型菜单只在新会话页（hero）有：模型按钮点开，里面是 ModelBar。 */
+const modelOpen = ref(false);
+const modelBtn = ref<HTMLButtonElement | null>(null);
+const modelBox = ref<HTMLElement | null>(null);
 function dismissPops(event: Event): void {
   const t = event.target as Element;
+  if (!modelBox.value?.contains(t)) modelOpen.value = false;
   if (moreBox.value?.contains(t) || t.closest?.('.mcpanel')) return;
   moreOpen.value = false; mcpOpen.value = false;
 }
+/** 两个菜单同一时间只开一个。「点外面收起」管不到键盘：从一个按钮 Tab 到另一个再按回车，没有 pointerdown。 */
+watch(modelOpen, (open) => { if (open) { moreOpen.value = false; mcpOpen.value = false; } });
+watch(moreOpen, (open) => { if (open) modelOpen.value = false; });
 /** 点了菜单里的动作就收起；思考档位是下拉框，点它只是展开选项，菜单要留着。 */
 function onMoreClick(event: MouseEvent): void {
   if (!(event.target as Element).closest('select')) moreOpen.value = false;
@@ -303,6 +318,19 @@ function closeMore(event: KeyboardEvent): void {
   event.stopPropagation();
   moreOpen.value = false;
   moreBtn.value?.focus();
+}
+/** 点了菜单里的一行（设为默认、去添加模型）就收起，焦点回到模型按钮；点在「默认模型」那行说明上不算。 */
+function onModelClick(event: MouseEvent): void {
+  if (!(event.target as Element).closest('button')) return;
+  modelOpen.value = false;
+  modelBtn.value?.focus();
+}
+/** 同「…」：收起、焦点回到模型按钮、拦下这次 Esc。 */
+function closeModel(event: KeyboardEvent): void {
+  if (!modelOpen.value) return;
+  event.stopPropagation();
+  modelOpen.value = false;
+  modelBtn.value?.focus();
 }
 onMounted(() => { if (typeof window !== 'undefined') window.addEventListener('pointerdown', dismissPops); });
 onBeforeUnmount(() => { if (typeof window !== 'undefined') window.removeEventListener('pointerdown', dismissPops); });
@@ -510,8 +538,19 @@ defineExpose({
       ></textarea>
 
       <div class="tools">
-        <!-- 模型与权限档常驻：用户随时看得见「谁在跑、能做多狠」。模型只读，完整交代在 title 里 -->
-        <span class="cap model" role="img" :class="{ bad: modelView.missing }" :title="modelView.label + '；' + modelView.title" :aria-label="modelView.label + '；' + modelView.title"><UiIcon class="cap-ic" :name="modelView.kind === 'group' ? 'link' : 'robot'" :size="16" /><span class="pill-text">{{ modelView.label }}</span></span>
+        <!-- 模型与权限档常驻：用户随时看得见「谁在跑、能做多狠」。完整交代在 title 里。
+             新会话页上模型名是按钮，点开默认模型菜单；会话页上只读 -->
+        <span v-if="props.variant === 'hero'" ref="modelBox" class="model-pick" @keydown.esc="closeModel">
+          <button ref="modelBtn" class="cap model pick" type="button" :class="{ bad: modelView.missing }" aria-haspopup="true" :aria-expanded="modelOpen" :title="heroModelText + '；' + modelView.title" :aria-label="heroModelText + '；' + modelView.title" @click="modelOpen = !modelOpen"><span>{{ heroModelText }}</span></button>
+          <div v-if="modelOpen" class="model-menu" @click="onModelClick">
+            <!-- 按钮上写的是绑定的那个模型，菜单改的却是默认模型：不说明的话，用户会以为换了默认就换了这次用的。
+                 绑定可能是选中的助手带来的，也可能是这个空会话自己的（左栏会话菜单里绑的、接力时抄来的），两样都提：
+                 只说「选中的助手」的话，一个助手都没选时这句就是假的 -->
+            <p v-if="modelView.kind !== 'default'" class="mnote">这个会话或选中的助手绑定了自己的模型；下面改的是默认模型，对它不起作用。</p>
+            <ModelBar @manage="emit('manage')" />
+          </div>
+        </span>
+        <span v-else class="cap model" role="img" :class="{ bad: modelView.missing }" :title="modelView.label + '；' + modelView.title" :aria-label="modelView.label + '；' + modelView.title"><UiIcon class="cap-ic" :name="modelView.kind === 'group' ? 'link' : 'robot'" :size="16" /><span class="pill-text">{{ modelView.label }}</span></span>
         <!-- 看得见的是一段文字（窄时是盾牌图标），下拉框透明地盖在上面：下拉框自己的宽度按最长的选项算，
              直接露出来会在「每次确认」后面空出一截 -->
         <span ref="permControl" class="perm-control">
@@ -607,10 +646,12 @@ defineExpose({
   font-size: var(--t-body-size); line-height: var(--t-body-lh);
   max-height: 200px; overflow-y: auto;
 }
-.field::placeholder { color: var(--c-ink-3); }
+/* 占位字不折行：窄的时候输入框只有一百多宽，折下去的半行会从底边露出一截 */
+.field::placeholder { color: var(--c-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 新会话页的输入框照定稿：字和对话正文一样大（16），行高 26，空着时留三行 */
 .hero .field {
-  flex: 0 0 auto; padding: 0 var(--sp-3) 0 0; min-height: calc(var(--t-h2-lh) * 3); max-height: 240px;
-  font-size: var(--t-h2-size); line-height: var(--t-h2-lh);
+  flex: 0 0 auto; padding: 0 var(--sp-3) 0 0; min-height: 78px; max-height: 240px;
+  font-size: var(--t-chat-size); line-height: 26px;
 }
 
 .tools {
@@ -629,7 +670,10 @@ defineExpose({
 .cap > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model { font-family: var(--f-mono); }
 .cap-ic, .perm-icon { display: none; }
-/* Z5：绑定对象已删——发送会报错，模型名必须变色，不能照常显示 */
+/* 新会话页：模型名是按钮，默认模型菜单挂在这一格上。这一格和工具行等高，菜单才和「…」菜单弹在同一条线上 */
+.model-pick { position: relative; display: inline-flex; align-self: stretch; align-items: center; flex: 0 1 auto; min-width: 0; }
+.pick:hover, .pick[aria-expanded="true"] { background: var(--c-bg-1); color: var(--c-ink); }
+/* Z5：绑定对象已删——发送会报错，模型名必须变色，不能照常显示。写在按钮的悬停态之后：悬停时也不变回墨色 */
 .cap.bad { color: var(--c-warn); font-weight: var(--w-md); }
 .perm-control { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; }
 .perm-select {
@@ -659,7 +703,7 @@ defineExpose({
 .go.stop:hover { background: var(--c-bg-3); filter: none; }
 
 /* ---- 浮层：一种样子，从输入行向上弹 ---- */
-.menu, .more-menu, .perm-confirm, .mcpanel {
+.menu, .more-menu, .model-menu, .perm-confirm, .mcpanel {
   position: absolute; bottom: calc(100% + var(--sp-2)); z-index: 20;
   padding: var(--sp-1); border-radius: var(--r-m);
   background: var(--c-bg); box-shadow: var(--sh-pop);
@@ -672,6 +716,14 @@ defineExpose({
 .hero .menu { left: var(--sp-3); width: min(560px, 100% - var(--sp-3) * 2); }
 /* 挂在控件那一侧，右缘对齐圆形按钮 */
 .more-menu, .perm-confirm, .mcpanel { right: 0; width: max-content; max-width: min(400px, 100cqw - var(--sp-3) * 2); }
+/* 默认模型菜单：右缘对齐模型按钮，向左展开；行的样子归 ModelBar。按钮右边还排着权限档、「…」和发送键
+   （触屏上最宽约 182px），宽度让出这一截，左缘才不会伸到卡片外面。模型配得多了在菜单里滚 */
+.model-menu {
+  right: 0; width: max-content; min-width: 200px; max-width: min(400px, 100cqw - 190px);
+  max-height: 280px; overflow-y: auto;
+}
+/* 说明不参与撑宽菜单：宽度跟着下面的模型名走，放不下就折行 */
+.model-menu .mnote { width: 0; min-width: 100%; }
 
 .mitem {
   display: flex; align-items: center; gap: var(--sp-3);
@@ -734,17 +786,23 @@ defineExpose({
 .chat .atts, .chat .cerr { padding: var(--sp-3) var(--sp-3) 0 var(--pad-pane); }
 .hidden { display: none; }
 
-/* 窄（360 宽的窗口、分栏里的对话列）：模型与权限档各收成一枚图标，当前值写在 title 与读屏文字里 */
+/* 窄（360 宽的窗口、分栏里的对话列）：会话页的输入框和控件挤在同一行，模型与权限档各收成一枚图标，
+   当前值写在 title 与读屏文字里。新会话页的控件自己占一行，写得下字就不收：模型名是默认模型菜单
+   唯一的入口，没配模型时「未配置模型」这几个字也只在这里；名字太长就省略 */
 @container (max-width: 460px) {
-  .cap > .pill-text {
+  .chat .cap > .pill-text {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip-path: inset(50%); white-space: nowrap;
   }
-  .cap-ic { display: block; flex: 0 0 auto; }
-  .model { flex: 0 0 auto; width: var(--h-ctl); padding: 0; }
-  .perm-control { width: var(--h-ctl); height: var(--h-ctl); }
-  .perm-label { display: none; }
-  .perm-icon { display: block; color: var(--c-ink-2); }
-  .perm-select:hover { background: var(--c-bg-1); }
+  .chat .cap-ic { display: block; flex: 0 0 auto; }
+  .chat .model { flex: 0 0 auto; width: var(--h-ctl); padding: 0; }
+  .chat .perm-control { width: var(--h-ctl); height: var(--h-ctl); }
+  .chat .perm-label { display: none; }
+  .chat .perm-icon { display: block; color: var(--c-ink-2); }
+  .chat .perm-select:hover { background: var(--c-bg-1); }
+  /* 新会话页窄到这一档，模型按钮左边留给菜单的不到 270，稍长的模型名就要截断：
+     菜单改挂在整行控件上，和「…」菜单同位、同样的宽度上限 */
+  .model-pick { position: static; }
+  .model-menu { max-width: calc(100cqw - var(--sp-3) * 2); }
 }
 </style>

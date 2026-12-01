@@ -1,11 +1,11 @@
 <script setup lang="ts">
-/** 新会话页：问候 → 输入卡 → 一行安静的选择（工作目录、助手、默认模型）→ 试试这些开场。
+/** 新会话页：问候 → 输入卡 → 一行安静的选择（工作目录、助手）→ 试试这些开场。
  *  一列居中，直接落在光场上；只有输入卡是一块玻璃。会话列表在左栏，这里不再列一遍。
+ *  默认模型在输入卡里选：卡上的模型按钮点开菜单，菜单里的「添加模型」经输入卡传上来，这里带去设置页。
  *  点助手名只写选择态，会话在发送首条消息时才建（选中再输入流）。 */
 import { computed, ref } from 'vue';
 import { useChat } from '../stores/chat';
 import Composer from './Composer.vue';
-import ModelBar from './ModelBar.vue';
 import UiIcon from './UiIcon.vue';
 
 const chat = useChat();
@@ -53,10 +53,14 @@ const SAMPLES = [
       <h2 class="hero t-hero">你好，今天想做点什么？</h2>
 
       <div class="card glass">
-        <Composer ref="composer" variant="hero" />
+        <Composer ref="composer" variant="hero" @manage="emit('view', 'settings')" />
       </div>
 
       <div class="picks">
+        <!-- 一个模型都没配时什么都发不出去：这句要直接看得见，不能只藏在模型按钮点开的菜单里 -->
+        <button v-if="chat.providersLoaded && !chat.providers.length" class="tb need" type="button" @click="emit('view', 'settings')">
+          <span class="sig-dot" aria-hidden="true"></span><span>先添加一个模型，才能开始对话</span>
+        </button>
         <button
           class="tb" type="button" :title="chat.workspaceRoot || '选择工作目录'"
           :aria-label="`工作目录：${dirLabel}，点按选目录`" @click="pickDir"
@@ -74,8 +78,6 @@ const SAMPLES = [
             >{{ a.name }}</button>
           </div>
         </div>
-
-        <ModelBar @manage="emit('view', 'settings')" />
       </div>
 
       <section v-if="picked && picked.prompts.length" class="samples">
@@ -105,10 +107,12 @@ const SAMPLES = [
 /* 问候、选择行、开场都从 24px 起排，和输入卡里文字的左缘对齐（卡里的留白归 Composer 的 hero 态） */
 .hero, .picks, .samples { padding-left: var(--sp-6); }
 .card { margin-top: var(--sp-5); box-shadow: var(--sh-dock); }
+/* 输入框掐掉了全局焦点环：焦点在卡里时给整张卡描一道淡线（和批准条同一种做法） */
+.card:focus-within { outline: 1px solid var(--c-line-2); outline-offset: -1px; }
 
 /* 选择行：几组文字按钮，组与组隔 32，放不下就折行；都向第一行看齐 */
 .picks {
-  margin-top: var(--sp-3);
+  margin-top: 14px;
   display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: var(--sp-8);
 }
 /* 一组：领头的图标 + 几个名字。名字多了在组内折行，折下去的和第一个名字对齐，图标留在第一行 */
@@ -125,9 +129,10 @@ const SAMPLES = [
 .tb > svg { flex: 0 0 auto; }
 .tb:hover { color: var(--c-ink); }
 .tb.on { color: var(--c-ink); font-weight: var(--w-bd); }
+.tb.need { color: var(--c-ink); font-weight: var(--w-md); }
 
-.samples { margin-top: var(--sp-4); display: flex; flex-direction: column; align-items: flex-start; }
-.shead { padding: var(--sp-1) 0; color: var(--c-ink-3); }
+.samples { margin-top: 18px; display: flex; flex-direction: column; align-items: flex-start; }
+.shead { padding: 5px 0; color: var(--c-ink-3); }
 /* 一条开场一行；窄窗口里放不下就折行，不截断——用户要读完才知道点下去会填进什么 */
 .sample {
   min-height: var(--h-round); padding: calc((var(--h-round) - var(--t-body-lh)) / 2) 0; border-radius: var(--r-s);

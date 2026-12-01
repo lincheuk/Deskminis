@@ -43,8 +43,8 @@ describe('T6e — 输入区形态：根上不另叠影，会话态聚焦时顶�
    *  会话态由 theme.css 的 .glass-dock 给，新会话页由 StageWelcome 的 .card 给），「输入区静止时没有投影」已不成立，这里不再这样声称。
    *  还守着的意图：这道落影只在外面那块玻璃上画一次，Composer 的根不再自己叠一层（根上只许有会话态那条内描的顶线）；
    *  会话态焦点在输入区里时有看得见的变化，取值走令牌不写死。
-   *  没守住、待补的一处：新会话页（.wrap.hero）聚焦时没有任何可见变化——.field 掐了全局焦点环（outline: none），
-   *  旧 .card:focus-within 两种形态都管，现在只剩 .wrap.chat:focus-within 这一条。Composer / StageWelcome 补上替代环之后在这里加一条钉住。 */
+   *  新会话页（.wrap.hero）的那一半：.field 掐了全局焦点环（outline: none），根上又不画影，聚焦的变化画在页面那块玻璃卡上——
+   *  StageWelcome 的 .card:focus-within 沿卡的边描一圈 --c-line-2（见最后一例）。 */
   const style = (/<style scoped>([\s\S]*)<\/style>/.exec(c)?.[1] ?? '').replace(/\/\*[\s\S]*?\*\//g, '');
   /** 根 .wrap 及其变体（.wrap / .wrap.chat / .wrap.hero…）各条规则里的 box-shadow 取值；focus 传真取聚焦态，否则取静止态。 */
   const ROOT = /^\.wrap(?:\.[\w-]+)*(:focus-within)?$/;
@@ -61,6 +61,12 @@ describe('T6e — 输入区形态：根上不另叠影，会话态聚焦时顶�
   it('会话态聚焦时顶线加深一档（走 --c-line-2，不写死值）', () => {
     expect(rootShadows(true)).toEqual(['inset 0 1px 0 var(--c-line-2)']);
     expect(c).toMatch(/\.wrap\.chat:focus-within\s*\{[^}]*box-shadow:\s*inset 0 1px 0 var\(--c-line-2\)/s);
+  });
+  it('新会话页聚焦时玻璃卡描一圈（走 --c-line-2；输入卡就装在这块卡里）', () => {
+    const w = read('ui/StageWelcome.vue');
+    // 描边画在卡上才有用：输入卡得是这块 .card 的孩子，焦点进了输入框 :focus-within 才成立
+    expect(w).toMatch(/<div class="card[^"]*">\s*<Composer ref="composer" variant="hero"/);
+    expect(w).toMatch(/\.card:focus-within\s*\{\s*outline:\s*1px solid var\(--c-line-2\);\s*outline-offset:\s*-1px;\s*\}/);
   });
 });
 
