@@ -16,6 +16,8 @@ const P: Record<string, string> = {
   chevronUp: '<path d="M6 14.5l6-6 6 6"/>',
   // 实体
   chat: '<path d="M20 15a2.5 2.5 0 01-2.5 2.5H8L4 21V6a2.5 2.5 0 012.5-2.5h11A2.5 2.5 0 0120 6z"/>',
+  // 助手行的「用它开一个会话」：气泡尾巴在底边，和定稿图一致
+  bubble: '<path d="M6.5 5h11A2.5 2.5 0 0120 7.5v7a2.5 2.5 0 01-2.5 2.5H12l-4.5 3.5V17h-1A2.5 2.5 0 014 14.5v-7A2.5 2.5 0 016.5 5z"/>',
   clock: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
   robot: '<rect x="4.5" y="8" width="15" height="11" rx="3"/><path d="M12 8V4.5M9.5 13v1.5M14.5 13v1.5"/>',
   grid: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/><path d="M16.75 4.5v5.5M14 7.25h5.5"/>',
