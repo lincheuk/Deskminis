@@ -25,6 +25,31 @@ const providers = [
 ];
 const modelGroups = [{ id: 'grp-main', name: '主力 + 兜底', memberIds: ['prov-anthropic', 'prov-local'] }];
 
+/** 设置 → 模型：编辑表单里那张规格卡要的 RuntimeModel（形状照 shared/runtime-model.ts）。
+ *  四种结论各摆一行（可用、未确认、不可用、不支持），好看能力表在每种情况下的样子。 */
+const cap = (state, extra = {}) => ({ state, catalog: { value: state !== 'unsupported', source: 'endpoint' }, endpoint: 'confirmed', transport: 'implemented', ...extra });
+const runtimeModel = (p) => ({
+  modelId: p?.modelId ?? 'claude-sonnet-4-5', kind: 'anthropic', protocol: 'anthropic',
+  endpoint: { class: 'official', host: 'api.anthropic.com', catalogProviderId: 'anthropic' },
+  catalog: { record: 'endpoint', name: 'Claude Sonnet 4.5', fetchedAt: Date.now() - 3 * 3600_000, stale: false },
+  limits: {
+    contextWindow: { value: 200000, source: 'endpoint', declared: 1000000, note: '目录写的是 1,000,000；官方端点要另开测试头才有，这里按 200,000 计。' },
+    maxInputTokens: { source: 'none' },
+    maxOutputTokens: { value: 64000, source: 'endpoint' },
+  },
+  requestMaxTokens: 64000,
+  input: {
+    text: cap('supported'), image: cap('supported'), audio: cap('unsupported'), video: cap('unsupported'),
+    pdf: cap('unavailable', { transport: 'app-missing', reason: '模型支持，DeskMinis 还没有接入 PDF 原生输入；先转成文本或图片再发' }),
+  },
+  output: { text: cap('supported'), image: cap('unsupported'), audio: cap('unsupported'), video: cap('unsupported') },
+  toolCall: cap('supported'),
+  structuredOutput: cap('unknown', { endpoint: 'unconfirmed', reason: '目录说支持，当前端点没有确认' }),
+  reasoning: { ...cap('supported'), param: 'budget', control: { budget: { min: 1024, max: 64000 } } },
+  overrides: { invalid: [] },
+});
+const catalogStatus = () => ({ primarySource: 'models.dev', apiUrl: 'https://models.dev/api.json', source: 'models.dev', fetchedAt: Date.now() - 3 * 3600_000, stale: false, modelCount: 2318 });
+
 const assistants = [
   { id: 'as-code', name: '代码助手', avatar: '代', rules: '先读后改；每次改动前说明方案，改完跑一遍测试。', prompts: ['帮我读懂这个项目：从入口开始，讲清核心模块和它们的关系', '看一下当前工作区的目录结构，告诉我这个项目怎么跑起来'], skillIds: [], modelBinding: 'provider:prov-anthropic' },
   { id: 'as-write', name: '写作助手', avatar: '写', rules: '用简洁的中文书面语；先给提纲再展开。', prompts: ['把这段话改得更简洁'], skillIds: [] },
@@ -53,7 +78,7 @@ const sandbox = {
 };
 
 const cronJobs = [
-  { id: 'cron-1', name: '每日站会摘要', prompt: '读取 ~/notes/standup 目录下今天的笔记，汇总成三条要点，写到 summary.md。', scheduleKind: 'cron', scheduleValue: '0 9 * * 1-5', enabled: true, nextRunAt: NOW + 3600, lastRunAt: NOW - DAY, lastStatus: 'ok', createdAt: NOW - 9 * DAY, updatedAt: NOW - DAY },
+  { id: 'cron-1', name: '每日站会摘要', prompt: '读取 ~/notes/standup 目录下今天的笔记，汇总成三条要点，写到 summary.md。', scheduleKind: 'cron', scheduleValue: '0 9 * * 1-5', enabled: true, nextRunAt: NOW + 3600, lastRunAt: NOW - DAY, lastSessionId: 'sess-weekly', lastStatus: 'ok', createdAt: NOW - 9 * DAY, updatedAt: NOW - DAY },
   { id: 'cron-2', name: '检查磁盘空间', prompt: '运行磁盘占用检查，超过 85% 的盘列出最大的十个目录。', scheduleKind: 'interval', scheduleValue: '120', enabled: true, nextRunAt: NOW + 1800, lastRunAt: NOW - 5400, lastStatus: 'error: 命令超时', createdAt: NOW - 5 * DAY, updatedAt: NOW - 5400 },
   { id: 'cron-3', name: '月底导出账单', prompt: '把本月账单导出为 CSV 并放到 exports 目录。', scheduleKind: 'once', scheduleValue: String(NOW + 2 * DAY), enabled: false, lastStatus: '', createdAt: NOW - 2 * DAY, updatedAt: NOW - 2 * DAY },
 ];
@@ -61,7 +86,8 @@ const cronJobs = [
 const text = (value) => ({ type: 'text', value });
 const use = (toolUseId, name, input) => ({ type: 'toolUse', value: { toolUseId, name, input: JSON.stringify(input) } });
 const result = (toolUseId, output, success = true) => ({ type: 'toolResult', value: { toolUseId, output, success } });
-const T0 = todayAt(8, 47);
+// 这一轮从 72 秒前开始：批准中的画面里「已用」读作 1 分 12 秒，不随截图的钟点变
+const T0 = NOW - 72;
 
 /** 排查 nginx 502 这个会话落库的消息：一句提问、三步工具、一段结论。 */
 const nginxMessages = [
@@ -164,25 +190,46 @@ export function startEngine(opts) {
     'chat.input.list': (p) => ({ sessionId: p?.sessionId, inputs: [] }),
     'provider.instances.list': () => providers,
     'provider.getDefault': () => ({ id: 'prov-anthropic' }),
-    'provider.runtime.resolve': () => ({ runtime: { reasoning: { state: 'supported' } }, status: {}, thinkingPreview: {} }),
-    'provider.catalog.get': () => ({}),
-    'provider.catalog.providers': () => ({ providers: [] }),
+    'provider.runtime.resolve': (p) => ({ runtime: runtimeModel(p), status: catalogStatus(), thinkingPreview: {} }),
+    'provider.catalog.get': catalogStatus,
+    'provider.catalog.providers': () => ({ providers: [{ id: 'anthropic', api: 'https://api.anthropic.com' }, { id: 'openrouter', api: 'https://openrouter.ai/api/v1' }] }),
     'modelgroup.list': () => modelGroups,
     'assistants.list': () => assistants,
     'skills.list': () => skills,
     'cron.list': () => cronJobs,
     'control.status': () => ({ paused: false }),
     'permission.getPreset': () => ({ preset: 'ask' }),
-    'mcp.servers.list': () => ({ servers: [{ name: 'filesystem', enabled: true, transport: 'stdio', command: 'npx' }], statuses: [{ name: 'filesystem', status: 'connected', toolCount: 11 }] }),
+    // 设置 → 权限：点档位要这句应答才会真的换过去（看「完全访问」那行提醒用）
+    'permission.setPreset': () => ({ ok: true }),
+    // 设置 → MCP：连上、连不上、停用三种各一台
+    'mcp.servers.list': () => ({
+      servers: [
+        { name: 'filesystem', enabled: true, transport: 'stdio', command: 'npx', args: ['-y', '@modelcontextprotocol/server-filesystem', 'D:\\Docs'] },
+        { name: 'fetch', enabled: true, transport: 'stdio', command: 'uvx', args: ['mcp-server-fetch'] },
+        { name: 'github', enabled: false, transport: 'streamable-http', url: 'https://api.githubcopilot.com/mcp/' },
+      ],
+      statuses: [
+        { name: 'filesystem', status: 'connected', toolCount: 11 },
+        { name: 'fetch', status: 'error', toolCount: 0, lastError: '找不到命令 uvx' },
+        { name: 'github', status: 'idle', toolCount: 0 },
+      ],
+    }),
     'workspace.get': () => ({ root: 'C:\\Users\\veron\\AppData\\Roaming\\DeskMinis\\sessions\\sess-nginx\\workspace', isDefault: true }),
     'files.list': (p) => (p?.dir ? [] : files),
     'attachments.status': () => ({ attachments: [] }),
     // 定稿图里这一轮还没有改动（改动 0）
     'checkpoints.list': () => ({ groups: [], coveredToolUseIds: [], truncated: false, usage: checkpointUsage }),
     'checkpoints.usage': () => checkpointUsage,
-    'remote.status': () => ({ devices: [{ fingerprint: 'A1B2C3D4E5F6', name: '办公室台式机', online: true, authenticated: true }], pairing: null, policy: 'authenticated' }),
+    // 形状照 shared/pairing.ts 的 PairedDeviceView。pairing 照现行引擎报告策略（默认 legacy）：定稿图没画认证配对的策略行，
+    // 但真实产品里它在，截图要看它排在同步开关下面的样子
+    'remote.status': () => ({ devices: [{ peerFingerprint: 'A1B2C3D4E5F6', peerName: '办公室台式机', roomId: 'room-office', createdAt: NOW - 30 * DAY, online: true, lastSeenAt: NOW, pairingProtocol: 2, canUpgradePairing: false }], pairing: { policy: 'legacy', defaultPolicy: 'legacy' } }),
+    // 设备页点开「生成配对码」、拨同步开关时要的应答，截图用 --click 看这几个状态
+    'remote.pair.begin': () => ({ pairingCode: '0K7M2Q9X4R8T', myFingerprint: 'F0E1D2C3B4A5', expiresIn: 300, protocol: 2, attempts: 5 }),
+    'remote.pair.cancel': () => ({ ok: true }),
+    'control.pause': () => ({ syncPaused: true }),
+    'control.resume': () => ({ syncPaused: false }),
     'sandbox.status': () => sandbox,
-    'search.provider.get': () => ({ kind: 'none', hasKey: false }),
+    'search.provider.get': () => ({ kind: 'tavily', hasKey: true }),
     'market.sources.list': () => ({ sources: marketSources }),
     'market.installed': (p) => ({ items: p?.kind === 'skill' ? [{ id: 'clawhub:docx-report' }] : [] }),
     'market.search': (p) => ({
@@ -200,8 +247,35 @@ export function startEngine(opts) {
       updates: [{ id: 'clawhub:docx-report', kind: 'skill', name: 'docx-report', current: '1.2.0', latest: '1.3.1', verdict: 'ok' }],
       unsupported: [], errors: 0,
     }),
-    'audit.list': () => ({ rows: [], total: 0 }),
-    'proc.trees.snapshot': () => ({ trees: [] }),
+    // 设置 → 诊断：三块进页就取的状态，加上点「运行自检」才取的那一块
+    'audit.list': () => ({ total: 132, rows: [
+      { id: 'au-132', eventType: 'permission.denied', sessionId: SESSION, payload: { req: { tool: 'shell', command: 'systemctl restart nginx' }, outcome: 'timeout', origin: 'tool' } },
+      { id: 'au-131', eventType: 'context.compacted', sessionId: 'sess-invoice', payload: { trigger: 'auto', before: 182400, after: 41200 } },
+      { id: 'au-130', eventType: 'proc.recovered', sessionId: null, payload: { epoch: 3, trees: 1, unverified: 0 } },
+    ] }),
+    'proc.trees.snapshot': () => ({
+      epoch: 3, takenAt: NOW, ownership: { state: 'active' },
+      trees: [
+        { id: 'pt-3', epoch: 3, kind: 'shell', sessionId: SESSION, root: { pid: 18244 }, protection: 'job', startedAt: NOW - 120 },
+        { id: 'pt-2', epoch: 3, kind: 'mcp', ownerRef: 'filesystem', root: { pid: 9120 }, protection: 'job', startedAt: NOW - 3600 },
+        { id: 'pt-1', epoch: 3, kind: 'terminal', sessionId: 'sess-dl', root: { pid: 7736 }, protection: 'job', startedAt: NOW - 5400, endedAt: NOW - 4800, endKind: 'exited', exitCode: 0 },
+      ],
+    }),
+    'diagnostics.dryRun': () => ({
+      overall: 'warning', estimatedTokens: 3180,
+      promptPreview: '你是 DeskMinis，运行在用户 Windows 电脑上的桌面 agent。\n工作区：C:\\Users\\veron\\AppData\\Roaming\\DeskMinis\\sessions\\sess-nginx\\workspace\n…',
+      checks: {
+        providers: { status: 'ready', detail: '2 个模型配置可用' },
+        defaultProvider: { status: 'ready', detail: 'Anthropic · claude-sonnet-4-5' },
+        fallbackChain: { status: 'ready', detail: '主力 + 兜底：2 个成员' },
+        modelCatalog: { status: 'ready', detail: 'models.dev，3 小时前更新' },
+        bridgeNode: { status: 'warning', detail: 'windows 桥不可用：未找到 node.exe 且随包垫片缺失。windows 桥不可用，主流程不受影响' },
+        syncState: { status: 'ready', detail: '同步正常' },
+        processOwnership: { status: 'ready', detail: '作业对象已生效' },
+        skills: [{ status: 'ready', detail: 'pdf-toolkit' }, { status: 'ready', detail: 'docx-report' }],
+        pairing: [{ peerFingerprint: 'A1B2C3D4E5F6', peerName: '办公室台式机', address: '192.168.1.24' }],
+      },
+    }),
     'state.outcomes': () => ({ outcomes: [] }),
     'terminal.attach': () => ({ cols: 80, rows: 12 }),
   };

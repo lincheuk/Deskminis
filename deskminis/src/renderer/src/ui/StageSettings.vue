@@ -94,6 +94,8 @@ const picked = ref(false);
   .cols { flex-direction: column; align-items: stretch; }
   .secnav { flex: 0 0 auto; }
   .cols:not(.picked) .secbody, .cols.picked .secnav { display: none; }
+  /* 单栏时面板也只包住内容（不然短小节下面是一大块空玻璃），内容长了才顶到底、在里面滚 */
+  .secbody { flex: 0 1 auto; min-height: 0; }
   .back { display: inline-flex; }
 }
 </style>
