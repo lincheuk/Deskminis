@@ -20,6 +20,7 @@ import { officeReadTool, officeWriteTool } from '../src/minisd/tools/office';
 import { fileGlobTool, fileGrepTool, fileListTool } from '../src/minisd/tools/search';
 import { memoryGetTool, memoryWriteTool } from '../src/minisd/tools/memory';
 import { planUpdateTool } from '../src/minisd/tools/plan';
+import { subagentRunTool } from '../src/minisd/tools/subagent';
 import { makeWebFetchTool } from '../src/minisd/tools/web';
 import { makeWebSearchTool } from '../src/minisd/tools/web-search';
 import { ShellManager, makeShellTool } from '../src/minisd/tools/shell';
@@ -86,6 +87,7 @@ const BUILTINS: Record<string, ToolExecutor> = {
   makeWebFetchTool: makeWebFetchTool(),
   makeWebSearchTool: makeWebSearchTool(() => undefined),
   planUpdateTool,
+  subagentRunTool,
 };
 
 type Expected = {
@@ -118,6 +120,8 @@ const TABLE: Record<string, Expected> = {
   makeWebSearchTool: { name: 'web_search', readOnly: true, concurrencySafe: true, sideEffects: 'network', input: { query: 'q' } },
   // 计划清单只留在对话记录里：不碰本地资源，不声明 resources
   planUpdateTool: { name: 'plan_update', ...R, input: { steps: [{ title: 't', status: 'pending' }] } },
+  // 委派：同批几次委派逐个做（barrier）；'network' 是七个子工具声明的并集；本身不碰本地资源
+  subagentRunTool: { name: 'subagent_run', readOnly: true, concurrencySafe: false, sideEffects: 'network', input: { tool_title: '查一查', task: 't' } },
   makeShellTool: {
     name: 'shell_execute', readOnly: false, concurrencySafe: false, sideEffects: 'unknown', input: { command: 'echo' },
     claims: (p, sid) => [{ kind: 'path', mode: 'write', path: p.workspaceOf(sid) }],
@@ -152,7 +156,8 @@ describe('T1 内置工具与 MCP 执行器都有调度声明，且与声明表�
   const planCtx: ToolPlanContext = { sessionId: sid, paths };
 
   // 改锚（申报）：旧 13 个内置工具；新 14 个（多了 plan_update）；意图不变：注册的内置工具逐个有声明且与声明表一致
-  it('(a) 14 个内置工具逐个与声明表一致；只读工具的 resources() 只给读；只有 shell 是 barrier', () => {
+  // 改锚（申报）：旧 14 个、只有 shell 是 barrier；新 15 个（多了 subagent_run），shell 与委派是 barrier；意图不变：注册的内置工具逐个有声明且与声明表一致，barrier 只给声明了非并发安全的工具
+  it('(a) 15 个内置工具逐个与声明表一致；只读工具的 resources() 只给读；只有 shell 与委派是 barrier', () => {
     expect(Object.keys(TABLE).sort()).toEqual(Object.keys(BUILTINS).sort());
     for (const [key, tool] of Object.entries(BUILTINS)) {
       const want = TABLE[key];
@@ -168,8 +173,8 @@ describe('T1 内置工具与 MCP 执行器都有调度声明，且与声明表�
       } else {
         expect(s!.resources, `${key} 不该声明资源`).toBeUndefined();
       }
-      // 声明落到规划上：只有 shell 按 barrier 排，其余都能与不冲突的调用并行
-      expect(planCall(tool, want.input, planCtx).barrier, key).toBe(key === 'makeShellTool');
+      // 声明落到规划上：只有 shell 与委派按 barrier 排，其余都能与不冲突的调用并行
+      expect(planCall(tool, want.input, planCtx).barrier, key).toBe(key === 'makeShellTool' || key === 'subagentRunTool');
     }
   });
 
@@ -192,13 +197,14 @@ describe('T1 内置工具与 MCP 执行器都有调度声明，且与声明表�
   });
 
   it('(b) 源码守卫：index.ts 的注册点与上面的清单是同一个集合（新注册的工具必须进清单、必须声明）', async () => {
-    // 实际注册的14份执行器与清单同一集合，每次实参就是注册表保存的那份。
+    // 实际注册的15份执行器与清单同一集合，每次实参就是注册表保存的那份。
     // 改锚（申报）：旧 register 调用 13 次；新 14 次（多了 plan_update）；意图不变：注册点与清单是同一个集合
+    // 改锚（申报）：旧 register 调用 14 次；新 15 次（多了 subagent_run）；意图不变：注册点与清单是同一个集合
     const w = watchEngine();
     await qStart();
     const registry = w.made('new ToolRegistry');
     expect(w.count('new ToolRegistry')).toBe(1);
-    expect(w.count('tools.register')).toBe(14);
+    expect(w.count('tools.register')).toBe(15);
     const registered = w.spy('tools.register').mock.calls.map(([tool]) => tool.definition.name);
     expect(registered.sort()).toEqual(Object.values(BUILTINS).map(tool => tool.definition.name).sort());
     expect(registry.definitions().map((d: any) => d.name).sort()).toEqual(registered);
@@ -221,7 +227,8 @@ describe('T1 内置工具与 MCP 执行器都有调度声明，且与声明表�
     const registry = w.made('new ToolRegistry');
     const manager = w.made('new McpManager');
     // 改锚（申报）：旧内置注册 13 次；新 14 次（多了 plan_update）；意图不变：内置集合装配完之后，往表里放工具的只有 MCP 管理器
-    expect(w.count('tools.register')).toBe(14);
+    // 改锚（申报）：旧内置注册 14 次；新 15 次（多了 subagent_run）；意图不变：同上
+    expect(w.count('tools.register')).toBe(15);
     await qRpc(e, 'mcp.servers.upsert', { name: 'Q20A_SRV', command: 'Q20A-NOT-EXECUTED', args: [], enabled: true });
     const from = callMark();
     await manager.ensureForRun();

@@ -265,7 +265,8 @@ describe('W2b-1 StageChat：midRun 时实时块只显示占位', () => {
     const { q11ComponentProbe } = await import('./helpers/q11-probe-loader');
     const p = await q11ComponentProbe();
     expect(p.anchors.liveExists).toBe(true);
-    expect(p.midRun.text).toBe('仍在运行（切换前的输出在本回合结束后显示）' + p.midRun.elapsed);
+    // 改锚（申报）：旧——实时块的字是占位加「已用 X」；新——「已用 X」挪到回合头上那一行（LiveHead），实时块里只剩占位；意图不变：占位是第一项、文案不变，钟照样走。
+    expect(p.midRun.text).toBe('仍在运行（切换前的输出在本回合结束后显示）');
     expect(p.midRun.elapsed).toMatch(/^已用 (?:不到 1 秒|\d+ 秒|\d+ 分(?: \d+ 秒)?|\d+ 小时(?: \d+ 分)?)$/);
   });
 
@@ -273,8 +274,9 @@ describe('W2b-1 StageChat：midRun 时实时块只显示占位', () => {
     const { q11ComponentProbe } = await import('./helpers/q11-probe-loader');
     const p = await q11ComponentProbe();
     expect(p.normal).toEqual({ body: true, thinking: true, steps: true });
-    expect(p.midRun).toEqual({ text: '仍在运行（切换前的输出在本回合结束后显示）' + p.midRun.elapsed, elapsed: expect.stringMatching(/^已用 (?:不到 1 秒|\d+ 秒|\d+ 分(?: \d+ 秒)?|\d+ 小时(?: \d+ 分)?)$/), body: false, thinking: false, steps: false });
-    expect(p.midRunEmpty).toBe('仍在运行（切换前的输出在本回合结束后显示）' + p.midRunEmptyElapsed);
+    // 改锚（申报）：同上一条，「已用 X」不在实时块里了。
+    expect(p.midRun).toEqual({ text: '仍在运行（切换前的输出在本回合结束后显示）', elapsed: expect.stringMatching(/^已用 (?:不到 1 秒|\d+ 秒|\d+ 分(?: \d+ 秒)?|\d+ 小时(?: \d+ 分)?)$/), body: false, thinking: false, steps: false });
+    expect(p.midRunEmpty).toBe('仍在运行（切换前的输出在本回合结束后显示）');
     expect(p.midRunEmptyElapsed).toMatch(/^已用 (?:不到 1 秒|\d+ 秒|\d+ 分(?: \d+ 秒)?|\d+ 小时(?: \d+ 分)?)$/);
   });
 });

@@ -89,6 +89,36 @@ describe('collectAgents：父会话记录里的每次委派是一行', () => {
     }
   });
 
+  it('toolUseId 逐轮重复、或是空串：结果按位置配——只在紧跟那条 assistant 消息的结果消息里找，后一次委派不会拿到前一次的结果', () => {
+    for (const id of ['call_0', '']) {
+      const twoRounds = [
+        user('u1', '查两件事'),
+        asst('a1', delegate(id, '第一件')), carrier('r1', result(id, true, '第一件的要点')),
+        asst('a2', delegate(id, '第二件')),
+      ];
+      // 第二件的结果还没到：回合在跑是「结果还没到」，不在跑是中断；都不是第一件的「完成」
+      expect(collectAgents(twoRounds, [], true).map(r => [r.key, r.status, r.output])).toEqual([['a1:0', 'ok', '第一件的要点'], ['a2:0', 'pending', null]]);
+      expect(collectAgents(twoRounds, [], false).map(r => [r.key, r.status, r.output])).toEqual([['a1:0', 'ok', '第一件的要点'], ['a2:0', 'interrupted', null]]);
+      // 第二件也有了结果：各配各的
+      const both = [...twoRounds, carrier('r2', result(id, false, '已达最大回合数 30'))];
+      expect(collectAgents(both, [], false).map(r => [r.key, r.status, r.output])).toEqual([['a1:0', 'ok', '第一件的要点'], ['a2:0', 'failed', '已达最大回合数 30']]);
+    }
+  });
+
+  it('同一条消息里几个调用同 id（空串）：按先后对上结果消息里同 id 的第几条；不只委派，别的调用也占自己那一条', () => {
+    const messages = [
+      user('u1', '一起做'),
+      asst('a1', tool('', '读'), delegate('', '甲'), delegate('', '乙')),
+      carrier('r1', result('', true, '读到了'), result('', true, '甲的要点'), result('', false, '乙没做完')),
+    ];
+    expect(collectAgents(messages, [], false).map(r => [r.key, r.status, r.output])).toEqual([['a1:1', 'ok', '甲的要点'], ['a1:2', 'failed', '乙没做完']]);
+  });
+
+  it('结果未知（引擎重启后补的 status: unknown）照样按位置配，按中断画', () => {
+    const messages = [user('u1', '查'), asst('a1', delegate('S1', '甲')), carrier('r1', result('S1', false, '[工具执行被中断，结果未知]', { status: 'unknown' }))];
+    expect(collectAgents(messages, [], false).map(r => [r.status, r.output])).toEqual([['interrupted', '[工具执行被中断，结果未知]']]);
+  });
+
   it('任务为空被引擎退回的调用也是一行（点开看到的是那句退回的话）；没起标题的叫「子代理」', () => {
     const messages = [
       user('u1', '查一下'),
@@ -321,6 +351,21 @@ describe('buildTurns：委派单独成块，不并进步骤组', () => {
       const rows = collectAgents(messages, [], live).map(({ planStep: _planStep, ...call }) => call);
       expect(blocks).toHaveLength(3);
       expect(blocks).toEqual(rows);
+    }
+  });
+
+  it('toolUseId 逐轮重复、或是空串：对话流的委派块也按位置配结果，与 collectAgents 一致，后一次不会拿到前一次的结果', () => {
+    for (const id of ['call_0', '']) {
+      const messages = [
+        user('u1', '查两件事'),
+        asst('a1', delegate(id, '第一件')), carrier('r1', result(id, true, '第一件的要点')),
+        asst('a2', tool(id, '读'), delegate(id, '第二件')),
+      ];
+      for (const live of [false, true]) {
+        const blocks = cut(messages, live).flatMap(t => t.blocks).filter(b => b.kind === 'agent').map(b => b.agent);
+        expect(blocks.map(b => [b?.key, b?.status, b?.output])).toEqual([['a1:0', 'ok', '第一件的要点'], ['a2:1', live ? 'pending' : 'interrupted', null]]);
+        expect(blocks).toEqual(collectAgents(messages, [], live).map(({ planStep: _planStep, ...call }) => call));
+      }
     }
   });
 

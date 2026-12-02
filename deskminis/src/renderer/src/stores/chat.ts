@@ -1808,7 +1808,9 @@ export const useChat = defineStore('chat', {
       // F06 尾巴模式：一条消息落库了——重取历史，并把缓冲里已落库的那一段切掉。普通模式不消费这个事件（与以前相同）
       else if (e.kind === 'messagePersisted') { if (this.joinedTail) void this.refreshJoinedHistory(); }
       else if (e.kind === 'toolStart') this.toolCards.push({ toolUseId: e.toolUseId, name: e.name, title: e.title, startedAt: Date.now(), input: e.input, messageId: e.messageId, index: e.index });
-      else if (e.kind === 'toolEnd') { const c = this.toolCards.find(x => x.toolUseId === e.toolUseId); if (c) { c.output = e.output; c.success = e.success; c.endedAt = Date.now(); } }
+      // 记到最早一张还没有结果的同 id 卡上：toolUseId 逐轮重复的端点上，同一回合里第二次 call_0 的结果不能盖掉第一张卡；
+      // 一批的 toolStart 先全部发出、toolEnd 再按调用顺序到，同一批里同 id 的几张卡也是这样逐张对上
+      else if (e.kind === 'toolEnd') { const c = this.toolCards.find(x => x.toolUseId === e.toolUseId && x.success === undefined); if (c) { c.output = e.output; c.success = e.success; c.endedAt = Date.now(); } }
       // 子代理的事件包在父运行的事件里（shared/subagent 的 AgentFrame）：它落了一条消息、它做完了。只记进 agentNow，
       // 不碰 streamingText / toolCards / running——那些是主代理这个回合的，子代理结束不是回合结束。
       // 结束可以先于任何一条落库通知被本窗口看到（重载、切回来之后才收到），所以条目不一定已经在；

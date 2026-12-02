@@ -8,19 +8,28 @@ import { SUBAGENT_TOOL_NAME } from '@shared/subagent';
 import type { MdNode } from '../markdown/parse';
 import type { createHistoryMarkdownCache } from '../markdown/history-cache';
 import { isReasoningPlaceholder } from '../reasoning';
-import { agentCall, type AgentCall } from '../agents/collect';
+import { agentCall, resultsAfter, type AgentCall } from '../agents/collect';
 import { isResultCarrier, lastTurnStart, listedInFlow, stepStatus, toolResultsById, type StepStatus } from './status';
 
 /** 与 chat store 的 UiMessage、引擎的 RawMessage 都对得上的最小契约。 */
-interface TurnMessage { id: string; role: string; parts?: unknown; createdAt?: number; reasoningContent?: string }
+interface TurnMessage { id: string; role: string; parts?: unknown; createdAt?: number; reasoningContent?: string; streamInterruptCount?: number }
 
 interface Step { name: string; title: string; status: StepStatus; output?: string | null; input?: string }
 /** 块上带 mid（这条块来自哪条消息）：注释锚点按消息 id 定位，没有它锚不住。
  *  四种块各用各的字段：text 用 text 与 nodes，think 用 text，steps 用 steps，agent 用 agent。 */
 interface TurnBlock { kind: 'text' | 'steps' | 'think' | 'agent'; mid?: string; text?: string; nodes?: MdNode[]; steps?: Step[]; agent?: AgentCall }
-export interface Turn<M> { id: string; user: M | null; endedAt?: number; blocks: TurnBlock[] }
+/** stopped：这个回合的回复流到一半被中止（对话流据此写「已停止」而不是「已完成」，见 lib/steps/summary 的 turnEndText）。 */
+export interface Turn<M> { id: string; user: M | null; endedAt?: number; stopped?: boolean; blocks: TurnBlock[] }
 
 const isRec = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object';
+
+/** 回复流到一半被中止：那半截回复落库时带 streamInterruptCount（loop.ts 的 cancelWithPartialReply）。
+ *  按停止、退出应用都会这样收尾，库里分不出是哪一种，所以界面只说「停了」，不说「你按了停止」。
+ *  工具结果的 status 'cancelled' 不算：崩溃或重启后的收口（run-recovery 的 classifyOrphan）也把没开始、审批过期、
+ *  被打断的只读调用写成 cancelled，拿它推断会把引擎崩了说成「已停止」。 */
+function stoppedBy(m: TurnMessage): boolean {
+  return (m.streamInterruptCount ?? 0) > 0;
+}
 
 /** 工具载荷在库里是 JSON 字符串（`minisd/agent/loop.ts` 落 `input: c.input`，provider 侧也是 `JSON.parse(v.input)`），不是对象。
  *  标题要解析出来取：直接在字符串上读 `.tool_title` 恒为空，历史回放的标题会回落成裸工具名（`file_edit`），
@@ -54,7 +63,10 @@ export function buildTurns<M extends TurnMessage>(
       out.push({ id: m.id, user: m, blocks: [] });
       continue;
     }
-    if (out.length) out[out.length - 1].endedAt = m.createdAt;
+    if (out.length) {
+      out[out.length - 1].endedAt = m.createdAt;
+      if (stoppedBy(m)) out[out.length - 1].stopped = true;
+    }
     if (m.role !== 'assistant') continue;
     if (!out.length) out.push({ id: m.id, user: null, blocks: [] });
     const t = out[out.length - 1];
@@ -64,15 +76,20 @@ export function buildTurns<M extends TurnMessage>(
     }
     // 这条消息里已经数过几个 toolUse：委派的身份是「这条消息的第几个工具调用」，不列的步骤也占一个位置
     let uses = 0;
+    // 委派的结果按位置配（与 collectAgents 同一个取法）：toolUseId 逐轮重复的端点上，按 id 的那张表会把前一次的结果配给后一次。
+    // 每个调用都按先后取走自己那条，同一条消息里别的调用与委派同 id 时位置才对得上
+    const take = resultsAfter(messages[i + 1]);
     for (const p of (Array.isArray(m.parts) ? m.parts : []) as ({ type?: unknown; value?: unknown } | null)[]) {
       if (p?.type === 'text' && typeof p.value === 'string' && p.value) {
         t.blocks.push({ kind: 'text', mid: m.id, text: p.value, nodes: markdown.nodes(m.id, p.value) });
       } else if (p?.type === 'toolUse' && isRec(p.value)) {
         const index = uses++;
-        const r = typeof p.value.toolUseId === 'string' ? results.get(p.value.toolUseId) : undefined;
+        const id = typeof p.value.toolUseId === 'string' ? p.value.toolUseId : undefined;
+        const own = id === undefined ? undefined : take(id);
+        const r = id === undefined ? undefined : results.get(id);
         const ti = toolInput(p.value.input);
         if (p.value.name === SUBAGENT_TOOL_NAME) {
-          t.blocks.push({ kind: 'agent', agent: agentCall(m.id, index, ti.parsed, r, i >= liveFrom, false) });
+          t.blocks.push({ kind: 'agent', agent: agentCall(m.id, index, ti.parsed, own, i >= liveFrom, false) });
           continue;
         }
         // 配不到结果不等于成功：回合不在跑还没有结果，就是被打断了

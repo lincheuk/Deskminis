@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /** T 波：会话视图（设计稿 §3）。回合之间靠间距分隔而非分隔线，没有气泡：
- *  用户消息是左对齐的一行粗体加时间，助手输出**文档式**正文，工具调用收进 StepGroup。 */
+ *  用户消息是左对齐的一行粗体加时间，助手输出**文档式**正文，工具调用收进 StepGroup。
+ *  做完的回合只露出结论：结论之前的过程收在一行「已完成 · 用时 X」下面，点开才看（Veron 12-01：过程不要全部丢出来占用对话）。 */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useChat } from '../stores/chat';
 import { createHistoryMarkdownCache } from '../lib/markdown/history-cache';
@@ -10,7 +11,9 @@ import { formatDuration } from '../lib/time/duration';
 import { fmtHHMM } from '../lib/time/hhmm';
 import { permsOf, waitingElsewhere } from '../lib/perm/scope';
 import { buildTurns, type Turn as TurnOf } from '../lib/steps/turns';
+import { countsText, processStatuses, splitTurn, turnEndText } from '../lib/steps/summary';
 import { useLastTurnLive } from '../lib/steps/live';
+import { agentState, type AgentCall } from '../lib/agents/collect';
 import { ATTACHMENT_GUEST_PREFIX, ATTACHMENT_MODEL_HINT } from '@shared/attachments';
 import { chipOf, CHIP_ACTION_TEXT, type AttachmentChip } from '../lib/attach/status';
 import MarkdownView from '../components/MarkdownView.vue';
@@ -22,9 +25,16 @@ import EventNotes from './EventNotes.vue';
 import ThinkBlock from './ThinkBlock.vue';
 import UiIcon from './UiIcon.vue';
 import LiveTurn from './LiveTurn.vue';
+import LiveHead from './LiveHead.vue';
+import AgentRow from './AgentRow.vue';
+import TitleLine from './TitleLine.vue';
 
-const props = withDefaults(defineProps<{ narrow?: boolean }>(), { narrow: false });
+/** agent：分栏里正开着的子代理（agentKey），那一行要标出来。agent 事件：点了一行委派，交给外壳在分栏里打开它。 */
+const props = withDefaults(defineProps<{ narrow?: boolean; agent?: string | null }>(), { narrow: false, agent: null });
+const emit = defineEmits<{ (e: 'agent', key: string): void }>();
 const chat = useChat();
+/** 会话标题，画在对话列顶部、气泡上方（标题在气泡外面，Veron 12-01）。还没起名的会话与外壳的顶栏一样叫「新会话」。 */
+const title = computed(() => chat.sessions.find(x => x.id === chat.activeId)?.title || '新会话');
 const scroller = ref<HTMLElement | null>(null);
 /** V9 注释层：手势与高亮都归它，StageChat 只负责把 mouseup 转过去 + 标好正文根。 */
 const anno = ref<InstanceType<typeof AnnoLayer> | null>(null);
@@ -94,6 +104,46 @@ function elapsed(t: Turn): string {
   return typeof start === 'number' && typeof t.endedAt === 'number' ? formatDuration(t.endedAt - start) : '';
 }
 
+/** 收起的那一行：做完的回合里结论之前有过程才有（普通问答只有一段正文，没有这一行）。
+ *  正在做的回合不收：它头上是 LiveHead 的「正在处理 · 已用 X」，做完后由这一行接过去，默认收起。
+ *  hidden：收起时藏掉的块的下标——过程的块排在结论前面，就是前 hidden 块。 */
+interface Fold { end: string; counts: string[]; hidden: number }
+const folds = computed(() => {
+  const out = new Map<string, Fold>();
+  turns.value.forEach((t, i) => {
+    if (lastTurnLive.value && i === turns.value.length - 1) return;
+    const { process, conclusion } = splitTurn(t.blocks);
+    if (!process.length) return;
+    out.set(t.id, { end: turnEndText(process, conclusion, !!t.stopped), counts: countsText(processStatuses(process)).map(c => c.text), hidden: process.length });
+  });
+  return out;
+});
+/** 点开了哪些回合的过程。回合 id 是消息 id，换会话不会撞上，不用清。 */
+const opened = ref(new Set<string>());
+function toggleFold(id: string): void {
+  const next = new Set(opened.value);
+  if (!next.delete(id)) next.add(id);
+  opened.value = next;
+}
+/** 点开、收起对话流里的东西（收起的那一行、步骤组、思考块，都是带 aria-expanded 的按钮）：点的那个按钮留在屏幕上原来的位置。
+ *  展开的内容往下长，贴底跟随会把刚点的那一行顶出视口、下一下就点空，所以先停下跟随、摆回原位；
+ *  摆好之后内容底部仍整个露在视口里（没有东西被挤到下面）才恢复跟随。挂在捕获阶段：要在按钮自己改状态之前量位置。
+ *  摆位放在下一帧开头：nextTick 不行，点击事件的每个监听器之间都会清一次微任务，它会赶在按钮自己的处理器之前跑，量到的还是没展开的样子；
+ *  下一帧开头 Vue 已经把展开画进 DOM，又赶在 ResizeObserver（它见到在跟随就贴底）之前。 */
+function holdToggle(e: MouseEvent): void {
+  const head = (e.target as HTMLElement | null)?.closest('button[aria-expanded]');
+  const el = scroller.value;
+  if (!head || !el) return;
+  const before = head.getBoundingClientRect().top;
+  const wasFollowing = following.value;
+  following.value = false;
+  requestAnimationFrame(() => {
+    el.scrollTop += head.getBoundingClientRect().top - before;
+    if (wasFollowing && el.scrollHeight - el.scrollTop - el.clientHeight < 1) following.value = true;
+    else measureBackButton();
+  });
+}
+
 // 整条回复复制：只在完整历史回合显示，同一时刻只给一个回合反馈。
 const copiedTurn = ref<string | null>(null);
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -129,6 +179,12 @@ const permsHere = computed(() => permsOf(chat.pendingPerms, chat.activeId));
 /** 其余在等批准的会话（最早在等的排第一）。它们的卡不在这里渲染，得有句话告诉用户：
  *  NavRail 收起、或打开预览变成图标条时看不到行上的「等你批准」，没人去批的话那张卡 90 秒后会被自动拒绝。 */
 const elsewhere = computed(() => waitingElsewhere(chat.pendingPerms, chat.activeId));
+
+/** 这个会话里有卡在等的子代理（卡上的 agent.key）。 */
+const waitingAgents = computed(() => new Set(permsHere.value.map(p => p.agent?.key)));
+function agentRowState(call: AgentCall) {
+  return agentState(call, chat.agentNow[call.key], waitingAgents.value.has(call.key));
+}
 /** 点提示切到最早在等的那个会话：它的卡离超时最近。 */
 function openWaiting(): void {
   const id = elsewhere.value[0];
@@ -320,6 +376,8 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
   <!-- .col 同时裹住对话面板与输入区：两处共用一个宽度，才不会各走各的 -->
   <div class="stage" :class="{ 'pad-tight': props.narrow }">
    <div class="col">
+    <!-- 标题在气泡外面：对话列顶上一行，左缘与气泡里的正文对齐 -->
+    <TitleLine class="ttlrow" :title="title" />
     <!-- W2b-2：别的会话的回合正卡在权限卡上（卡只在它自己的会话里渲染）。钉在对话流顶部、放在滚动区外面——
          放进滚动区的话，贴底跟随时它在视野上方，用户看不见 -->
     <div v-if="elsewhere.length" class="waitrow">
@@ -329,14 +387,14 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
         <span class="waitgo">去批准<UiIcon name="chevronRight" :size="13" /></span>
       </button>
     </div>
-    <!-- 对话面板只包住内容、贴着输入区往上长；内容多到顶了才在面板里滚。面板上方露出光场。 -->
+    <!-- 对话面板不随内容伸缩：从标题下面一直占到输入区上方，内容从面板顶上往下排，多了在面板里滚（Veron 12-01） -->
     <div class="convo">
     <div class="pane glass">
     <!-- keyup 与 mouseup 同接：键盘用户靠 Shift+方向键选中，只认 mouseup 等于对他们关门 -->
     <div ref="scroller" class="scroll" tabindex="0" @scroll="onScroll"
       @wheel.passive="onWheel" @keydown="onScrollKey" @pointerdown="onScrollPointer"
       @touchstart.passive="onTouchStart" @touchmove.passive="onTouchMove" @mouseup="anno?.onMouseUp($event)" @keyup="anno?.onMouseUp($event)">
-      <div class="flow">
+      <div class="flow" @click.capture="holdToggle">
         <section v-for="t in turns" :key="t.id" class="turn" :data-turn-id="t.id">
           <div v-if="t.user" class="urow">
             <div v-if="attsOf(t.user).length" class="uatts">
@@ -363,22 +421,42 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
               <time class="umeta">{{ typeof t.user.createdAt === 'number' ? fmtHHMM(t.user.createdAt) : '' }}</time>
             </p>
           </div>
-          <div v-for="(b, i) in t.blocks" :key="i" class="ablock" :class="`k-${b.kind}`">
+          <!-- 正在做的回合：过程展开，头上一行「正在处理 · 已用 X」 -->
+          <LiveHead v-if="lastTurnLive && t === turns[turns.length - 1]" />
+          <!-- 收起的那一行：点它原地展开、再点收回。过程的块收起时只是藏起来（k-hidden）：正文根还在，注释照样锚得住 -->
+          <button
+            v-if="folds.get(t.id)" type="button" class="fold-head" :aria-expanded="opened.has(t.id)"
+            @click="toggleFold(t.id)"
+          >
+            <span>{{ folds.get(t.id)!.end }}</span>
+            <span v-if="elapsed(t)" class="turn-elapsed tnum">用时 {{ elapsed(t) }}</span>
+            <span v-for="c in folds.get(t.id)!.counts" :key="c">{{ c }}</span>
+            <UiIcon :name="opened.has(t.id) ? 'chevronUp' : 'chevronDown'" :size="12" />
+          </button>
+          <div
+            v-for="(b, i) in t.blocks" :key="i" class="ablock"
+            :class="[`k-${b.kind}`, folds.get(t.id) && (opened.has(t.id) ? { 'k-concl': i === folds.get(t.id)!.hidden } : { 'k-hidden': i < folds.get(t.id)!.hidden })]"
+          >
             <MarkdownView
               v-if="b.kind === 'text'" class="t-chat"
               :nodes="b.nodes!" data-anno-root :data-mid="b.mid"
             />
             <ThinkBlock v-else-if="b.kind === 'think'" :text="b.text!" />
+            <AgentRow
+              v-else-if="b.kind === 'agent'" class="arow" :title="b.agent!.title" :state="agentRowState(b.agent!)"
+              :current="b.agent!.key === props.agent" @open="emit('agent', b.agent!.key)"
+            />
             <StepGroup v-else :steps="b.steps!" />
           </div>
-          <div v-if="(t.blocks.some(b => b.kind === 'text') || elapsed(t)) && !(lastTurnLive && t === turns[turns.length - 1])" class="turn-actions">
+          <!-- 「用时」有收起的那一行时写在那一行里，不在这里重复 -->
+          <div v-if="(t.blocks.some(b => b.kind === 'text') || (elapsed(t) && !folds.get(t.id))) && !(lastTurnLive && t === turns[turns.length - 1])" class="turn-actions">
             <button v-if="t.blocks.some(b => b.kind === 'text')" type="button" class="turn-copy" aria-label="复制这条回复" @click="copyTurn(t)">{{ copiedTurn === t.id ? '已复制' : '复制' }}</button>
-            <span v-if="elapsed(t)" class="turn-elapsed tnum">用时 {{ elapsed(t) }}</span>
+            <span v-if="elapsed(t) && !folds.get(t.id)" class="turn-elapsed tnum">用时 {{ elapsed(t) }}</span>
           </div>
         </section>
 
         <!-- 实时回合 -->
-        <LiveTurn v-if="hasLive" @content="stickBottom" />
+        <LiveTurn v-if="hasLive" :agent="props.agent" @content="stickBottom" @agent="key => emit('agent', key)" />
 
         <!-- V2：事件条（降级/压缩/卸载/修剪/重试/出错/同步）——出错这条带重试入口 -->
         <EventNotes />
@@ -438,10 +516,12 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
   width: min(var(--w-stage), 100%); margin: 0 auto; flex: 1; min-height: 0;
   display: flex; flex-direction: column; gap: var(--gap);
 }
-.convo { flex: 1; min-height: 0; display: flex; flex-direction: column; justify-content: flex-end; }
+.convo { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* 玻璃画在不滚动的 .pane 上，里面的 .scroll 才滚：玻璃层是绝对定位的，放在滚动容器里会跟着内容跑掉 */
-.pane { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-.scroll { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 26px var(--pad-pane) 24px; }
+.pane { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 26px var(--pad-pane) 24px; }
+/* 标题行：高度与上沿和左栏的「DeskMinis」同一行（NavRail 的 .brand：上留 6px、高 30px），左缘让出面板的内留白 */
+.ttlrow { flex: 0 0 auto; height: 30px; margin-top: 6px; padding-left: var(--pad-pane); }
 .flow { display: flex; flex-direction: column; gap: var(--sp-8); }
 
 /* 回合之间靠间距分隔，不画线——线会把对话切成表格。
@@ -462,6 +542,20 @@ onBeforeUnmount(() => layoutObserver?.disconnect());
 
 .ablock { color: var(--c-ink); }
 .ablock :deep(.md) { font-size: var(--t-chat-size); line-height: var(--t-chat-lh); }
+/* 委派的那一行：悬停的底伸进左右留白，行里的字与正文左缘对齐 */
+.ablock > .arow { margin-inline: calc(-1 * var(--sp-3)); width: calc(100% + 2 * var(--sp-3)); max-width: calc(var(--w-measure) + 2 * var(--sp-3)); }
+/* 收起的那一行：小字，几段之间一个间隔点，下面一条细线；展开后结论上面再有一条，把过程和结论分开 */
+.fold-head {
+  display: flex; flex-wrap: wrap; align-items: center; align-self: stretch; max-width: var(--w-measure);
+  min-height: var(--h-mini); padding: 0 0 var(--sp-2); text-align: left; cursor: pointer;
+  border-bottom: 1px solid var(--c-line); color: var(--c-ink-3); white-space: nowrap;
+  font-size: var(--t-aux-size); line-height: var(--t-aux-lh);
+}
+.fold-head:hover { color: var(--c-ink); }
+.fold-head > span + span::before { content: '·'; margin: 0 var(--sp-2); }
+.fold-head :deep(svg) { margin-left: var(--sp-1); }
+.turn > .k-hidden { display: none; }
+.turn > .k-concl { padding-top: var(--sp-5); border-top: 1px solid var(--c-line); max-width: var(--w-measure); }
 /* 回合末尾的「复制」「用时」只是两段小字 */
 .turn-actions {
   display: flex; align-items: center; gap: var(--sp-3); -webkit-user-select: none; user-select: none;

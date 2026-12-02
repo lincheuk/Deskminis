@@ -19,7 +19,8 @@ const composer = read('Composer.vue');
 /** 设备页的模板与脚本，各自剥掉注释：这一页模板里的注释原样引着页面上的句子（「不会中断正在执行的任务」「停下当前回合用停止按钮」），
  *  读原文的话，页面上那句删掉了也照样找得到（阶段 2 审查实测：删掉整句，提到这一页的 11 个测试文件全绿）。 */
 const devices = sfcBlocks(read('StageDevices.vue'), 'StageDevices.vue');
-const topbar = read('TopBar.vue');
+// 改锚（申报）：旧——标题与同步状态点写在 TopBar.vue；新——它们搬进 TitleLine.vue（会话标题挪到气泡上方，顶栏、对话列、新会话页共用这一个组件）；意图不变：状态点认 paused、四态不靠语义色。
+const topbar = read('TitleLine.vue');
 const assistants = read('StageAssistants.vue');
 const chatv = read('StageChat.vue');
 /** 取某个 class 的 scoped 样式块（不含嵌套花括号的简单规则）。 */

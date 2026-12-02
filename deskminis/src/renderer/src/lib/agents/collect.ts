@@ -2,8 +2,9 @@
  *  行不单独存（契约见 shared/subagent）：标题与任务在那次调用的入参里，交回的要点（或没做完的原因）在它的结果里，
  *  所以从历史 messages 的 toolUse 与实时 toolCards 还原——重开会话、重载、同步到别的设备，行都自然还在。
  *
- *  配结果、定状态与对话流（lib/steps/turns）、计划（lib/plan/collect）、改动清单（lib/artifacts/collect）用同一套判据：
- *  toolResultsById、stepStatus、lastTurnStart（lib/steps/status），「最后一个回合还在不在跑」由调用方经 useLastTurnLive 传进来。
+ *  定状态与对话流（lib/steps/turns）、计划（lib/plan/collect）、改动清单（lib/artifacts/collect）用同一套判据：
+ *  stepStatus、lastTurnStart（lib/steps/status），「最后一个回合还在不在跑」由调用方经 useLastTurnLive 传进来；
+ *  历史里委派的结果按位置配（见 collectAgents）。
  *
  *  身份是「哪条 assistant 消息的第几个工具调用」（agentKey），不是 toolUseId：OpenAI 兼容端点的 id 逐轮重复或为空串是常态。
  *  历史里消息 id 就在手上，下标数它是那条消息的第几个 toolUse；实时回合里父那条 assistant 还不在 messages 里，
@@ -11,7 +12,7 @@
 import { PLAN_TOOL_NAME, type PlanStep } from '@shared/plan';
 import { agentKey, readSubagentTask, SUBAGENT_TOOL_NAME } from '@shared/subagent';
 import { countedPlan } from '../plan/collect';
-import { lastTurnStart, stepStatus, toolResultsById, type StepStatus } from '../steps/status';
+import { isResultCarrier, lastTurnStart, stepStatus, toolResultsById, type StepResult, type StepStatus } from '../steps/status';
 
 /** 一次委派画成一行所需的全部。 */
 export interface AgentCall {
@@ -61,7 +62,10 @@ interface ToolCardLike { name: string; input?: string; success?: boolean; output
  *  模型不为此多填参数。哪次 plan_update 算数与右栏「计划」同一句判据（countedPlan），所以同一条回复里先更新计划再委派，
  *  归的是新计划里的那一步——那次更新的结果要等整批跑完才到，这段时间它按「结果还没到」算数。
  *
- *  入参是合法 JSON 对象由引擎保证（落库和发 toolStart 之前都过 safeToolInput），这里与 collectPlan 一样直接解析。 */
+ *  入参是合法 JSON 对象由引擎保证（落库和发 toolStart 之前都过 safeToolInput），这里与 collectPlan 一样直接解析。
+ *
+ *  委派的结果按位置配（resultsAfter），不用全会话按 id 建的那张表：toolUseId 逐轮重复的端点上，那张表认最早那条，
+ *  后一次委派的行会配到前一次的结果。计划仍用那张表，与右栏「计划」同一句判据。 */
 export function collectAgents(messages: MsgLike[], toolCards: ToolCardLike[], lastTurnLive: boolean): AgentRow[] {
   const rows: AgentRow[] = [];
   let plan: PlanStep[] = [];
@@ -74,12 +78,14 @@ export function collectAgents(messages: MsgLike[], toolCards: ToolCardLike[], la
   const liveFrom = lastTurnLive ? lastTurnStart(messages) : Infinity;
   for (const [i, m] of messages.entries()) {
     let index = 0;
+    const take = resultsAfter(messages[i + 1]);
     for (const p of m.parts as { type?: unknown; value: { toolUseId: string; name?: unknown; input: string } }[]) {
       if (p.type !== 'toolUse') continue;
       const at = index++;
-      const result = results.get(p.value.toolUseId);
-      if (p.value.name === PLAN_TOOL_NAME) plan = countedPlan(stepStatus(result, i >= liveFrom), p.value.input) ?? plan;
-      else if (p.value.name === SUBAGENT_TOOL_NAME) add(agentCall(m.id, at, JSON.parse(p.value.input), result, i >= liveFrom, false));
+      // 每个调用都按先后取走自己那条，不只委派：同一条消息里别的调用与委派同 id 时，位置才对得上
+      const own = take(p.value.toolUseId);
+      if (p.value.name === PLAN_TOOL_NAME) plan = countedPlan(stepStatus(results.get(p.value.toolUseId), i >= liveFrom), p.value.input) ?? plan;
+      else if (p.value.name === SUBAGENT_TOOL_NAME) add(agentCall(m.id, at, JSON.parse(p.value.input), own, i >= liveFrom, false));
     }
   }
   // 实时卡片是正在跑的那个回合的，排在全部历史之后（open() 重取历史时一并清空卡片）；toolEnd 才带 success，还是 undefined 就是结果没到
@@ -89,6 +95,26 @@ export function collectAgents(messages: MsgLike[], toolCards: ToolCardLike[], la
     else if (c.name === SUBAGENT_TOOL_NAME) add(agentCall(c.messageId as string, c.index as number, JSON.parse(c.input as string), result, true, true));
   }
   return rows;
+}
+
+/** 一条 assistant 消息里各个调用的结果：引擎一批跑完，把整批结果按调用顺序落成紧跟着的那一条只装结果的消息，
+ *  所以只在那一条里找，按位置定身份。返回的取法每调一次取走一条：同一个 id 在这条消息里出现几次，就按先后对上那条里同 id 的第几条。
+ *  next 不是结果消息（引擎在这一批执行中停了、还没落结果，或回合还在跑）就什么也取不到。 */
+export function resultsAfter(next: MsgLike | undefined): (toolUseId: string) => StepResult | undefined {
+  const pool = next?.role === 'user' && isResultCarrier(next)
+    ? (next.parts as { value: { toolUseId?: unknown; success?: unknown; output?: unknown; status?: unknown } }[]).map(p => p.value)
+    : [];
+  const used = new Set<number>();
+  return (toolUseId) => {
+    const at = pool.findIndex((v, j) => !used.has(j) && v.toolUseId === toolUseId);
+    if (at < 0) return undefined;
+    used.add(at);
+    const v = pool[at];
+    // 与 toolResultsById 同一种形态：output 只认字符串，status 只在库里有这个字段时带出来
+    const r: StepResult = { success: v.success, output: typeof v.output === 'string' ? v.output : undefined };
+    if (v.status !== undefined) r.status = v.status;
+    return r;
+  };
 }
 
 /** 计划步骤的标题 → 做这一步的子代理的 key。同一步名下派过几个，取最近的那个（点计划的一步打开的是它）。

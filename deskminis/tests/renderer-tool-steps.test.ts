@@ -333,57 +333,51 @@ describe('W2b-11a StageChat：回合落下到历史取回之间（走 store 自�
 });
 
 describe('W2b-11a StepGroup：「已中断」单独计数、单独画', () => {
-  type GroupBindings = { failed: () => number; interrupted: () => number };
+  type GroupBindings = { counts: vue.Ref<{ kind: string; text: string }[]> };
   const steps = (...st: string[]) => st.map((status, i) => ({ name: 'web_fetch', title: `第 ${i + 1} 步`, status, output: null }));
 
+  // 改锚（申报）：旧——setup 里的 failed()、interrupted() 两个计数函数；新——计数的措辞在 lib/steps/summary 的 countsText，组件里是 counts；意图不变。
   it('失败只数 failed，中断另数；pending 与成功都不计（真跑 setup）', async () => {
-    const { bindings: g } = await runSetup<GroupBindings>(GROUP_FILE, { steps: steps('ok', 'failed', 'interrupted', 'interrupted', 'pending'), live: false }, scope);
-    expect(g.failed()).toBe(1);
-    expect(g.interrupted()).toBe(2);
+    const { bindings: g } = await runSetup<GroupBindings>(GROUP_FILE, { steps: steps('ok', 'failed', 'interrupted', 'interrupted', 'pending') }, scope);
+    expect(vue.unref(g.counts)).toEqual([{ kind: 'failed', text: '1 步失败' }, { kind: 'interrupted', text: '2 步已中断' }]);
   });
 
   const { style: gcss } = sfcBlocks(group, 'StepGroup.vue');
-  const seen = async (...st: string[]) => visibleText(await renderSfc(GROUP_FILE, { steps: steps(...st), live: false }));
+  const seen = async (...st: string[]) => visibleText(await renderSfc(GROUP_FILE, { steps: steps(...st) }));
 
-  it('收起时（默认状态）就看得见哪几步中断了，与失败分开：步数少逐步标出，步数多给「N 步已中断」「N 步失败」两个计数（真渲染，只看看得见的字）', async () => {
+  it('收起时（默认状态）就看得见哪几步中断了，与失败分开：一行摘要后面「N 步失败」「N 步已中断」两个计数（真渲染，只看看得见的字）', async () => {
     // 这条原先在整段模板上认写法、不看位置：审查实测，把计数挪进 v-if="open" 的展开区，收起时就看不见了，照样绿。
     // 步骤组默认收起，那一刻悬空的几步看上去与成功没有两样——本步要去掉的假话又回来了。
-    // 改为按默认状态真渲染（tests/sfc-setup.ts 的 renderSfc），只看用户看得见的字：计数挪进展开区、展开区改 v-show 再挪进去，
-    // 这里都看不到它；组头以后怎么重排，只要收起时还看得见，就不误报。
-    // 改锚（申报，阶段 2 新界面）：旧组头收起时永远只有一行摘要，这里钉摘要里的两个计数，并以「步骤标题不出现」作前提；
-    // 新设计步数不超过 5 步时收起也逐步列出（标题后面跟状态），超过才收成一行摘要带计数。
-    // 意图不变：默认收起的那一刻，中断的几步不能看上去与成功没有两样，中断与失败各说各的。两种形态都看。
-    // 步数少：逐步列出。失败、中断的那几步后面照实写字；成功是对勾、进行中是小点，后面都没有这两种字
-    const mixed = await seen('ok', 'failed', 'interrupted', 'interrupted', 'pending');
-    expect(mixed).toMatch(/第 2 步\s*失败/);
-    expect(mixed).toMatch(/第 3 步\s*已中断/);
-    expect(mixed).toMatch(/第 4 步\s*已中断/);
-    expect(mixed).not.toMatch(/第 [15] 步\s*(失败|已中断)/);
-    expect(await seen('ok', 'failed')).not.toMatch(/已中断/);
-    expect(await seen('ok', 'interrupted')).not.toMatch(/失败/);
-    // 步数多：收成一行摘要，两个计数
-    const many = await seen('ok', 'failed', 'interrupted', 'interrupted', 'pending', 'ok');
-    expect(many, '前提：超过 5 步时默认收成一行摘要，步骤标题不该出现').not.toMatch(/第 \d 步/);
-    expect(many).toMatch(/(?<!\d)2\s*步已中断/);
-    expect(many).toMatch(/(?<!\d)1\s*步失败/);
+    // 改为按默认状态真渲染（tests/sfc-setup.ts 的 renderSfc），只看用户看得见的字。
+    // 改锚（申报）：旧——不超过 5 步时收起也逐步列出（标题后面跟状态），超过才收成一行摘要带计数；
+    // 新——不论几步，收起时都只有一行按工具种类的摘要（Veron 12-01：过程不要全部丢出来），计数跟在摘要后面。
+    // 意图不变：默认收起的那一刻，中断的几步不能看上去与成功没有两样，中断与失败各说各的。少步、多步都看。
+    for (const st of [['ok', 'failed', 'interrupted', 'interrupted', 'pending'], ['ok', 'failed', 'interrupted', 'interrupted', 'pending', 'ok']]) {
+      const text = await seen(...st);
+      expect(text, '收起时步骤标题不该出现').not.toMatch(/第 \d 步/);
+      expect(text).toMatch(/(?<!\d)2\s*步已中断/);
+      expect(text).toMatch(/(?<!\d)1\s*步失败/);
+    }
     // 两个计数各管各的：没有中断就不说中断，只有中断也不冒出「0 步失败」
+    expect(await seen('ok', 'failed')).not.toMatch(/已中断/);
     expect(await seen('ok', 'failed', 'ok', 'ok', 'ok', 'ok')).not.toMatch(/步已中断/);
     const onlyIntr = await seen('ok', 'interrupted', 'ok', 'ok', 'ok', 'ok');
     expect(onlyIntr).toMatch(/(?<!\d)1\s*步已中断/);
-    expect(onlyIntr).not.toMatch(/步失败/);
+    expect(onlyIntr).not.toMatch(/失败/);
   });
 
   it('步骤行：中断的那一步标「已中断 · 结果未知」（收起时的步骤行与展开后的步骤行都真渲染）', async () => {
     // 改锚（申报，阶段 2 新界面）：旧模板在展开区的步骤标题后面单写一段 v-if="s.status === 'interrupted'" 的小字，这里认的是那段模板写法；
     // 新设计每一步的标题后面都有一个状态位——成功是对勾、进行中是小点，失败与中断直接写字（statusLabel[s.status]），单写的那段没有了。
     // 意图不变：中断的那一步，行上照实写着「已中断 · 结果未知」。改为真渲染，不认模板写法。
-    expect(await seen('ok', 'interrupted')).toBe('第 1 步 第 2 步 已中断 · 结果未知');
+    // 改锚（申报）：旧——收起时也逐步列出，这里看收起时的步骤行；新——收起时只有一行摘要（中断写成计数），步骤行只在展开后有；意图不变：展开后中断的那一行照实写着。
+    expect(await seen('ok', 'interrupted')).toBe('查了网页 1 步已中断');
     // 展开后：点一下组头，每一步各一行（.shead），中断的那一行仍写着
     const flat = (v: unknown): vue.VNode[] => Array.isArray(v) ? v.flatMap(flat) : vue.isVNode(v) ? [v, ...flat(v.children)] : [];
     const text = (v: unknown): string =>
       typeof v === 'string' ? v : Array.isArray(v) ? v.map(text).join(' ') : vue.isVNode(v) && v.type !== vue.Comment ? text(v.children) : '';
     const { bindings: render } = await runSetup<(ctx: object, cache: unknown[]) => vue.VNode>(
-      GROUP_FILE, { steps: steps('ok', 'interrupted'), live: false }, scope, { inlineTemplate: true });
+      GROUP_FILE, { steps: steps('ok', 'interrupted') }, scope, { inlineTemplate: true });
     const rows = () => flat(render({}, [])).filter(n => String(n.props?.class ?? '').split(' ').includes('shead'))
       .map(n => text(n).replace(/\s+/g, ' ').trim());
     expect(rows(), '前提：没点开之前没有展开区').toEqual([]);
@@ -396,9 +390,15 @@ describe('W2b-11a StepGroup：「已中断」单独计数、单独画', () => {
     // 这里认的是 .dot 的 :class 与 .dot.<键> 两条规则；新设计状态靠形状和字：成功是对勾、进行中是闪动的小点，
     // 失败与中断直接写字，各自的类挂在写字的那个状态位上。
     // 意图不变：失败与中断各有自己的画法，中断既不能画成成功，也不能画成失败。类名从真渲染出来的 HTML 里取，不认模板写法。
-    const html = await renderSfc(GROUP_FILE, { steps: steps('ok', 'failed', 'interrupted', 'pending'), live: false });
+    // 改锚（申报）：旧——收起时就逐步列出，类名从默认渲染的 HTML 里取；新——步骤行只在展开后有，点一下组头再从渲染出来的节点上取；意图不变。
+    const flat = (v: unknown): vue.VNode[] => Array.isArray(v) ? v.flatMap(flat) : vue.isVNode(v) ? [v, ...flat(v.children)] : [];
+    const { bindings: render } = await runSetup<(ctx: object, cache: unknown[]) => vue.VNode>(
+      GROUP_FILE, { steps: steps('ok', 'failed', 'interrupted', 'pending') }, scope, { inlineTemplate: true });
+    (flat(render({}, [])).find(n => n.type === 'button')!.props!.onClick as () => void)();
+    await vue.nextTick();
+    const opened = flat(render({}, []));
     const classOf = (label: string): string[] =>
-      (new RegExp(`<span class="([^"]*)"[^>]*>${label}</span>`).exec(html)?.[1] ?? '').split(/\s+/).filter(Boolean);
+      String(opened.find(n => n.children === label)?.props?.class ?? '').split(/\s+/).filter(Boolean);
     const failedCls = classOf('失败');
     const intrCls = classOf('已中断 · 结果未知');
     expect(failedCls, '找不到写着「失败」的状态位').not.toEqual([]);
@@ -412,6 +412,6 @@ describe('W2b-11a StepGroup：「已中断」单独计数、单独画', () => {
     expect(rule(intr[0]), `.${intr[0]} 没有样式`).not.toBe('');
     expect(rule(intr[0])).not.toMatch(/var\(--c-(ok|err)\)/);
     // 成功的记号（带「成功」标签的对勾）只落在成功的那一步上，四步里只有一步成功
-    expect(html.match(/aria-label="成功"/g)).toHaveLength(1);
+    expect(opened.filter(n => n.props?.['aria-label'] === '成功')).toHaveLength(1);
   });
 });

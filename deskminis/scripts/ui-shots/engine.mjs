@@ -89,17 +89,82 @@ const result = (toolUseId, output, success = true) => ({ type: 'toolResult', val
 // 这一轮从 72 秒前开始：批准中的画面里「已用」读作 1 分 12 秒，不随截图的钟点变
 const T0 = NOW - 72;
 
-/** 排查 nginx 502 这个会话落库的消息：一句提问、三步工具、一次计划更新、一段结论。 */
+const SUBAGENT = 'subagent_run';
+/** 已经做完的那次委派：交给它的任务、它交回的要点（父会话里那次调用的结果）。 */
+const AGENT_DONE_TASK = '读 ~/.pm2/logs/orders-api-error.log，找出 orders-api 今天第一次退出的时间和报错。只读，不要重启任何服务。\n交回：第一次退出的时间、报错首行、出处（文件:行）。';
+const AGENT_DONE_RESULT = '子代理「查清 orders-api 为什么崩溃」做完了。它交回的要点：\n\n- 08:14:01 起 orders-api 连不上 Postgres（`ECONNREFUSED 127.0.0.1:5432`），进程退出，pm2 重启 15 次后放弃，标成 errored。出处：`~/.pm2/logs/orders-api-error.log` 第 2207 行。\n- Postgres 在 08:13:58 因为磁盘写满停了，出处：`/var/log/postgresql/postgresql-15-main.log` 第 88 行。\n- 没做完的：没有看磁盘现在还剩多少。';
+/** 还在做的那次委派（「子代理」「子代理批准」「子代理实时」三个画面）：主代理派它时说的话、标题、任务。
+ *  任务写得长一点，好看面板里超过 6 行收起的样子。 */
+const AGENT_LIVE_INTRO = '重启之前，我再派一个子代理把这一周的崩溃记录翻一遍，看是不是每次都是同一个原因。';
+const AGENT_LIVE_TITLE = '翻查 orders-api 近一周的崩溃记录';
+const AGENT_LIVE_TASK = [
+  '翻查 orders-api 近七天的崩溃记录，判断是不是每次都是同一个原因。',
+  '1. 读 ~/.pm2/logs/orders-api-error.log 和 orders-api-out.log，列出每次退出的时间；',
+  '2. 对每次退出，找报错首行；',
+  '3. 在 /var/log/syslog 里看同一分钟内有没有磁盘、内存相关的告警；',
+  '4. 在 /var/log/postgresql/ 下看 Postgres 同一时刻的状态；',
+  '5. 只读，不要重启任何服务，不要改配置。',
+  '交回：每次崩溃一行（时间、报错首行、出处 文件:行），最后一句结论。',
+  '如果日志被轮转过，先说明能看到的最早日期。',
+].join('\n');
+/** 子代理自己的记录（读接口 chat.subagent.messages 的应答），键是 agentKey。消息 id 与时间只要自洽。 */
+const agentRecords = (approving) => ({
+  'ma1:0': [
+    { id: 's1', role: 'user', createdAt: T0 + 13, parts: [text(AGENT_DONE_TASK)] },
+    { id: 's2', role: 'assistant', createdAt: T0 + 14, reasoningContent: '先在 pm2 的错误日志里找第一次退出的那一刻，再顺着报错去看它连的服务。',
+      parts: [use('c1', 'file_grep', { tool_title: '在 ~/.pm2/logs 里搜 Error', pattern: 'Error', path: '~/.pm2/logs' })] },
+    { id: 's3', role: 'user', createdAt: T0 + 15, parts: [result('c1', 'orders-api-error.log:2207: Error: connect ECONNREFUSED 127.0.0.1:5432\norders-api-error.log:2213: Error: connect ECONNREFUSED 127.0.0.1:5432')] },
+    { id: 's4', role: 'assistant', createdAt: T0 + 16, parts: [
+      text('报错都是连不上 5432，也就是 Postgres。再看 Postgres 自己的日志。'),
+      use('c2', 'file_read', { tool_title: '读取 postgresql-15-main.log 第 80–100 行', path: '/var/log/postgresql/postgresql-15-main.log', offset: 80, limit: 20 }),
+    ] },
+    { id: 's5', role: 'user', createdAt: T0 + 17, parts: [result('c2', '2026-11-27 08:13:58 PANIC: could not write to file "pg_wal/xlogtemp.1123": No space left on device')] },
+    { id: 's6', role: 'assistant', createdAt: T0 + 18, parts: [text('- 08:14:01 起 orders-api 连不上 Postgres（`ECONNREFUSED 127.0.0.1:5432`），进程退出，pm2 重启 15 次后放弃，标成 errored。出处：`~/.pm2/logs/orders-api-error.log` 第 2207 行。\n- Postgres 在 08:13:58 因为磁盘写满停了，出处：`/var/log/postgresql/postgresql-15-main.log` 第 88 行。\n- 没做完的：没有看磁盘现在还剩多少。')] },
+  ],
+  'ma2:0': [
+    { id: 'v1', role: 'user', createdAt: T0 + 22, parts: [text(AGENT_LIVE_TASK)] },
+    { id: 'v2', role: 'assistant', createdAt: T0 + 24, reasoningContent: '先列出 pm2 的日志文件，确认轮转到哪天，再按「exited with code」找每次退出。',
+      parts: [
+        use('d1', 'file_list', { tool_title: '列出 ~/.pm2/logs', path: '~/.pm2/logs' }),
+        use('d2', 'file_grep', { tool_title: '搜 exited with code', pattern: 'exited with code', path: '~/.pm2/logs' }),
+      ] },
+    { id: 'v3', role: 'user', createdAt: T0 + 26, parts: [
+      result('d1', 'orders-api-error.log\norders-api-error.log.1\norders-api-out.log'),
+      result('d2', 'orders-api-out.log:88: [PM2] App [orders-api:0] exited with code [1] via signal [SIGINT]\n…共 4 处'),
+    ] },
+    { id: 'v4', role: 'assistant', createdAt: T0 + 30, parts: [
+      text('七天里 orders-api 退出过 4 次。还要看系统日志里同一时刻有没有磁盘或内存告警。'),
+      use('d3', 'file_read', { tool_title: '读取 /var/log/syslog', path: '/var/log/syslog' }),
+    ] },
+    // 「子代理」画面里这一步已经读完；「子代理批准」画面里它在等批准，结果还没有
+    ...(approving ? [] : [{ id: 'v5', role: 'user', createdAt: T0 + 34, parts: [result('d3', 'Nov 27 08:13:57 web-01 kernel: EXT4-fs warning (device sda1): ext4_dx_add_entry: Directory index full!')] }]),
+  ],
+});
+
+/** 排查 nginx 502 这个会话落库的消息：一句提问、三步工具、一次计划更新、一次做完的委派、一段结论。 */
 const nginxMessages = [
   { id: 'm1', role: 'user', createdAt: T0, parts: [text('nginx 一直报 502，帮我查一下原因并恢复服务')] },
   { id: 'm2', role: 'assistant', createdAt: T0 + 4, reasoningContent: '先确认 error.log 的位置，读最近 200 行，再看 upstream 是哪个服务。',
     parts: [use('t1', 'file_read', { tool_title: '读取 /var/log/nginx/error.log 末 200 行', path: '/var/log/nginx/error.log', tail: 200 })] },
   { id: 'm3', role: 'user', createdAt: T0 + 6, parts: [result('t1', '2026/11/27 08:14:02 [error] 1187#0: *4410 connect() failed (111: Connection refused) while connecting to upstream, upstream: "http://127.0.0.1:3001/api/orders"')] },
   { id: 'm4', role: 'assistant', createdAt: T0 + 9, parts: [
-    use('t2', 'shell', { tool_title: 'ss -ltnp | grep 3001', command: 'ss -ltnp | grep 3001' }),
-    use('t3', 'shell', { tool_title: 'pm2 status', command: 'pm2 status' }),
+    use('t2', 'shell_execute', { tool_title: 'ss -ltnp | grep 3001', command: 'ss -ltnp | grep 3001' }),
+    use('t3', 'shell_execute', { tool_title: 'pm2 status', command: 'pm2 status' }),
   ] },
   { id: 'm5', role: 'user', createdAt: T0 + 12, parts: [result('t2', ''), result('t3', '│ 0  │ orders-api │ fork │ 15 │ errored │ 0% │ 0b │')] },
+  // 查原因的那一步交给子代理：委派发出时计划里进行中的是「确认 orders-api 的状态」，右栏「计划」里这一步因此可以点开
+  { id: 'mp0', role: 'assistant', createdAt: T0 + 12, parts: [use('tp0', 'plan_update', { tool_title: '更新计划', steps: [
+    { title: '读日志，找到出错的上游', status: 'completed' },
+    { title: '确认 orders-api 的状态', status: 'in_progress' },
+    { title: '重启 orders-api', status: 'pending' },
+    { title: '验证 502 已消失', status: 'pending' },
+  ] })] },
+  { id: 'mp0r', role: 'user', createdAt: T0 + 12, parts: [result('tp0', '计划已更新：共 4 步，已完成 1 步，进行中的是第 2 步「确认 orders-api 的状态」。')] },
+  { id: 'ma1', role: 'assistant', createdAt: T0 + 13, parts: [
+    text('orders-api 为什么会 errored，我派一个子代理去翻它的日志。'),
+    use('call_0', SUBAGENT, { tool_title: '查清 orders-api 为什么崩溃', task: AGENT_DONE_TASK }),
+  ] },
+  { id: 'ma1r', role: 'user', createdAt: T0 + 13, parts: [result('call_0', AGENT_DONE_RESULT)] },
   // 查清前两步、动手重启之前更新一次计划：右栏「计划」读的是记录里最后一次成功的 plan_update，内容照定稿图那四项
   { id: 'mp1', role: 'assistant', createdAt: T0 + 14, parts: [use('tp1', 'plan_update', { tool_title: '更新计划', steps: [
     { title: '读日志，找到出错的上游', status: 'completed' },
@@ -119,11 +184,19 @@ const longMessages = [
   { id: 'l3', role: 'user', createdAt: T0 - 400, parts: [text('好，按这个改，改完跑测试')] },
   { id: 'l4', role: 'assistant', createdAt: T0 - 395, parts: [use('e1', 'file_edit', { tool_title: '按阶梯计费改写 charge()', path: 'src/billing/charge.ts', old_string: 'return Math.round(usage * LOSS_FACTOR * price * 100) / 100;', new_string: 'return Math.round(tiered(usage) * 100) / 100;' })] },
   { id: 'l5', role: 'user', createdAt: T0 - 390, parts: [result('e1', '已修改 src/billing/charge.ts')] },
-  { id: 'l6', role: 'assistant', createdAt: T0 - 380, parts: [use('e2', 'shell', { tool_title: 'npm test -- billing', command: 'npm test -- billing' })] },
+  { id: 'l6', role: 'assistant', createdAt: T0 - 380, parts: [use('e2', 'shell_execute', { tool_title: 'npm test -- billing', command: 'npm test -- billing' })] },
   { id: 'l7', role: 'user', createdAt: T0 - 360, parts: [result('e2', 'FAIL tests/billing.test.ts > 阶梯边界\n  expected 520 to be 519.99', false)] },
   { id: 'l8', role: 'assistant', createdAt: T0 - 350, parts: [text('测试挂了一条：阶梯边界上多算了一分钱，是先四舍五入再求和造成的。我把求和挪到四舍五入之前，再跑一遍。')] },
   { id: 'l9', role: 'user', createdAt: T0 - 200, parts: [text('继续')] },
   { id: 'l10', role: 'assistant', createdAt: T0 - 190, parts: [text('改好了，`billing` 的 14 条测试全部通过。改动只在 `charge.ts` 一个文件里，对外的函数签名没有变。')] },
+];
+
+/** 「子代理」「子代理批准」两个画面：结论之后又派了一个子代理，回合还在跑，这次委派的结果还没到。 */
+const delegatingMessages = [...nginxMessages,
+  { id: 'ma2', role: 'assistant', createdAt: T0 + 22, parts: [
+    text(AGENT_LIVE_INTRO),
+    use('call_0', SUBAGENT, { tool_title: AGENT_LIVE_TITLE, task: AGENT_LIVE_TASK }),
+  ] },
 ];
 
 const messagesOf = { [SESSION]: nginxMessages, 'sess-invoice': longMessages };
@@ -132,6 +205,15 @@ const PERM = {
   requestId: 'perm-1',
   req: { sessionId: SESSION, kind: 'shell', detail: 'pm2 restart orders-api', toolTitle: '重启 orders 服务', note: '这条命令要在沙箱外运行，所以需要你批准' },
   meta: { timeoutMs: 90_000, toolUseId: 't4' },
+  origin: 'tool',
+};
+
+/** 子代理要读工作区外的文件：卡仍在父会话名下，带着是哪个子代理要的。 */
+const AGENT_PERM = {
+  requestId: 'perm-agent-1',
+  req: { sessionId: SESSION, kind: 'file-read', detail: '/var/log/syslog', toolTitle: '读取 /var/log/syslog', note: '这个文件在工作区外，所以需要你批准',
+    agent: { key: 'ma2:0', title: '翻查 orders-api 近一周的崩溃记录' } },
+  meta: { timeoutMs: 90_000, toolUseId: 'd3' },
   origin: 'tool',
 };
 
@@ -168,31 +250,52 @@ const contextInfo = {
 
 /**
  * @param {{ scene: () => string }} opts scene() 返回当前要摆的画面：
- *   'idle'（会话没在跑）、'approve'（回合卡在一张权限卡上）、'empty'（一个会话也没有）。
+ *   'idle'（会话没在跑）、'approve'（回合卡在一张权限卡上）、'empty'（一个会话也没有）、
+ *   'agent'（回合在等一个还在做的子代理）、'agent-approve'（那个子代理卡在一张权限卡上）、
+ *   'agent-live'（会话没在跑；界面发一条消息之后，这里像真引擎一样推出流式正文、委派的 toolStart 和子代理的落库通知）。
+ *   'agent'、'agent-approve' 是重载或重连接上的回合（快照带着 live 尾巴，委派那一行由历史画出）；
+ *   'agent-live' 是本窗口发起的回合（普通模式，委派那一行由 toolStart 建的卡画出，走 LiveTurn）。
  */
 export function startEngine(opts) {
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   const unknown = new Set();
   const approving = () => opts.scene() === 'approve';
+  const delegating = () => opts.scene() === 'agent' || opts.scene() === 'agent-approve';
+  /** 回合在跑的画面：批准中、两个子代理画面。 */
+  const running = () => approving() || delegating();
+  const pending = () => (approving() ? [PERM] : opts.scene() === 'agent-approve' ? [AGENT_PERM] : []);
+  const messages = (id) => (id === SESSION && delegating() ? delegatingMessages : messagesOf[id] ?? []);
   const run = () => ({
     runId: RUN, sessionId: SESSION, generation: 1, epoch: 1, state: 'running', step: 'tools', toolBatches: 3,
     origin: { kind: 'user' }, promptId: 'p1', userMessageId: 'm1', createdAt: Date.now() - 72_000, updatedAt: Date.now(),
   });
+  /** 'agent-live'：收下 chat.prompt 之后推的事件，与真引擎同序：先流出这一轮的正文，带工具调用的消息落库后发 toolStart，
+   *  子代理起跑后每落一条消息发一次落库通知。不带 ev 戳与 run 戳：界面直接交给处理器、不按代次过滤。 */
+  const delegateLive = (ws) => {
+    const send = (event) => ws.send(JSON.stringify({ jsonrpc: '2.0', method: 'chat.event', params: { sessionId: SESSION, event } }));
+    send({ kind: 'textDelta', text: AGENT_LIVE_INTRO });
+    send({ kind: 'toolStart', toolUseId: 'call_0', name: SUBAGENT, title: AGENT_LIVE_TITLE, input: JSON.stringify({ tool_title: AGENT_LIVE_TITLE, task: AGENT_LIVE_TASK }), messageId: 'ma2', index: 0 });
+    for (const m of agentRecords(false)['ma2:0']) send({ kind: 'agent', agent: 'ma2:0', event: { kind: 'messagePersisted', messageId: m.id } });
+  };
   const methods = {
     'state.attach': (p) => ({
       protocol: 1, epoch: 1, instanceId: 'ui-shots', lastSeq: 0, revision: 1, mode: 'snapshot', reason: 'no-cursor',
       snapshot: {
         epoch: 1, instanceId: 'ui-shots', revision: 1, lastSeq: 0, takenAt: Date.now(),
         sessions: opts.scene() === 'empty' ? [] : sessions,
-        runs: approving() ? [run()] : [], executions: [], artifacts: [], inputs: [],
-        live: approving() ? [{ runId: RUN, sessionId: SESSION, generation: 1, epoch: 1, text: '', thinking: '', seq: 0 }] : [],
-        pendingPermissions: approving() ? [{ ...PERM, askedAt: Date.now() - 1000, remainingMs: 89_000 }] : [],
-        ...(p?.sessionId ? { session: { sessionId: p.sessionId, exists: sessions.some(s => s.id === p.sessionId), messages: messagesOf[p.sessionId] ?? [] } } : {}),
+        runs: running() ? [run()] : [], executions: [], artifacts: [], inputs: [],
+        live: running() ? [{ runId: RUN, sessionId: SESSION, generation: 1, epoch: 1, text: '', thinking: '', seq: 0 }] : [],
+        pendingPermissions: pending().map(x => ({ ...x, askedAt: Date.now() - 1000, remainingMs: 89_000 })),
+        ...(p?.sessionId ? { session: { sessionId: p.sessionId, exists: sessions.some(s => s.id === p.sessionId), messages: messages(p.sessionId) } } : {}),
       },
     }),
     'chat.sessions.list': () => (opts.scene() === 'empty' ? [] : sessions),
     'chat.sessions.listRetained': () => [{ id: 'ret-1', title: '旅行预算表', deletedBy: 'A1B2C3D4E5F6', deletedAt: NOW - 7200, retainedAt: NOW - 7000, messageCount: 14, unseenCount: 3, annotationCount: 1 }],
-    'chat.messages.list': (p) => messagesOf[p?.sessionId] ?? [],
+    'chat.messages.list': (p) => messages(p?.sessionId),
+    // 只有 'agent-live' 画面会发消息：应答照桩的形状（不带 run 身份），随后推这一轮的事件
+    'chat.prompt': (p, ws) => { if (opts.scene() === 'agent-live') setTimeout(() => delegateLive(ws), 100); return { ok: true }; },
+    // 子代理自己的过程：本机有记录的两次给出记录，别的（别处发起的、没起跑的）是 null
+    'chat.subagent.messages': (p) => ({ messages: p?.sessionId === SESSION ? agentRecords(opts.scene() === 'agent-approve')[`${p.messageId}:${p.index}`] ?? null : null }),
     'chat.contextInfo': () => contextInfo,
     'chat.annotations.list': () => [],
     'chat.input.list': (p) => ({ sessionId: p?.sessionId, inputs: [] }),
@@ -292,7 +395,7 @@ export function startEngine(opts) {
       const msg = JSON.parse(String(raw));
       const fn = methods[msg.method];
       if (!fn) { unknown.add(msg.method); ws.send(JSON.stringify({ id: msg.id, error: { message: `未知方法: ${msg.method}` } })); return; }
-      ws.send(JSON.stringify({ id: msg.id, result: fn(msg.params) }));
+      ws.send(JSON.stringify({ id: msg.id, result: fn(msg.params, ws) }));
     });
   });
   return new Promise((resolve) => wss.on('listening', () => resolve({

@@ -18,6 +18,7 @@ import { permTitle, permTriggerLabel } from '../lib/perm/copy';
 import { remainSeconds, countdownTone } from '../lib/perm/countdown';
 import { diffLines, countAddDel } from '../lib/diff/lcs';
 import UiDiff from './UiDiff.vue';
+import type { AgentRef } from '@shared/subagent';
 
 const props = defineProps<{
   perm: {
@@ -25,6 +26,8 @@ const props = defineProps<{
     timeoutMs?: number; riskClass?: string; bridgeTriggers?: string[]; deadlineMs?: number;
     preview?: { oldText: string; newText: string };
     note?: string;
+    /** 子代理要的卡：是哪个子代理。标题前写明，读屏与三个按钮的说明跟着带上；授权照旧落在父会话名下。 */
+    agent?: AgentRef;
   };
 }>();
 const chat = useChat();
@@ -48,7 +51,7 @@ function onEscape(e: KeyboardEvent): void {
   e.preventDefault(); e.stopPropagation();
   void chat.respondPerm(props.perm.requestId, 'deny');
 }
-const title = computed(() => permTitle(props.perm.kind));
+const title = computed(() => (props.perm.agent ? `子代理「${props.perm.agent.title}」` : '') + permTitle(props.perm.kind));
 const isDanger = computed(() => props.perm.riskClass === 'danger');
 
 const nowMs = ref(Date.now());
@@ -73,7 +76,7 @@ const counts = computed(() => countAddDel(lines.value));
     <div class="h">
       <!-- 命令跟在标题后面；放不下就整块换到标题下面一行，再长才在块里折行 -->
       <div class="lead">
-        <span class="head">
+        <span class="head" :class="{ who: perm.agent }">
           <span class="sig-dot halo" aria-hidden="true"></span>
           <span :id="titleId" class="title">{{ title }}</span>
           <span v-if="perm.toolTitle" class="why">{{ perm.toolTitle }}</span>
@@ -127,6 +130,9 @@ const counts = computed(() => countAddDel(lines.value));
 /* 信号点落在文字左侧的留白里，离文字 10px；留白窄时往里收，离条边至少 10px */
 .head > .sig-dot { margin-left: calc(-1 * min(18px, var(--pad-pane) - 10px)); }
 .title { font-size: var(--t-h2-size); line-height: var(--t-body-lh); font-weight: var(--w-bd); color: var(--c-ink); white-space: nowrap; }
+/* 带子代理标题的那种可能很长：标题占满信号点后面那一行、在里面折行，不撑出条外，信号点也不会被挤到上面单独一行；原因换到下一行 */
+.head.who .title { flex: 1 1 0; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.head.who .why { flex: 1 1 100%; }
 .why { font-size: var(--t-body-size); line-height: var(--t-body-lh); color: var(--c-ink-2); }
 /* ① 逐字完整、可换行、绝不截断：看不全就没法判断该不该批准 */
 .cmd {

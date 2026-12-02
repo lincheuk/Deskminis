@@ -115,8 +115,10 @@ describe('历史回合（StageChat）', () => {
       if (i <= 4) { parts.push(plan(`P${i}`)); rs.push([`P${i}`, true]); }
     }
     const text = await groupText([user('u1', '六步的任务'), assistant('a1', ...parts), results('r1', ...rs)]);
-    expect(text).toContain('已执行 6 步');
-    expect(text).not.toMatch(/失败|中断/);
+    // 改锚（申报）：旧——组头写步数「已执行 6 步」；新——组头是按工具种类的一句话（lib/steps/summary），这里的 shell 不是引擎内置的工具名，归「其他工具」；
+    // 意图不变：成功的 plan_update 不进组、不计数。
+    expect(text).toContain('调用了 6 次其他工具');
+    expect(text).not.toMatch(/计划|失败|中断/);
   });
 
   it('失败的那次照常列成失败的一步，排在它被调用的位置', async () => {
@@ -134,7 +136,8 @@ describe('历史回合（StageChat）', () => {
     const rs: [string, boolean][] = [['P1', false]];
     for (let i = 1; i <= 6; i++) { parts.push(tool(`T${i}`, `第 ${i} 步`)); rs.push([`T${i}`, true]); }
     const text = await groupText([user('u1', '六步的任务'), assistant('a1', ...parts), results('r1', ...rs)]);
-    expect(text).toContain('已执行 7 步');
+    // 改锚（申报）：旧——「已执行 7 步」「1 步失败」；新——失败的那次以「更新计划」（没有成功，不写「更新了」）进组头的那句话，失败数照写；意图不变：失败的 plan_update 计入、失败数看得见。
+    expect(text).toContain('更新计划，调用了 6 次其他工具');
     expect(text).toContain('1 步失败');
   });
 

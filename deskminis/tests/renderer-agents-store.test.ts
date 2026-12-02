@@ -107,6 +107,26 @@ describe('一批两个委派，按引擎的事件顺序走到底', () => {
     expect(chat.agentNow).toEqual({ 'a2:0': { rev: 1 } });
   });
 
+  it('toolEnd 记到最早一张还没有结果的同 id 卡上：逐轮重复的 id，第二次委派的结果不盖掉第一张卡', async () => {
+    chat.running = true;
+    await start('a1', 0, 'call_0', '第一件');
+    await emit({ kind: 'toolEnd', toolUseId: 'call_0', success: true, output: '第一件的要点' });
+    await start('a2', 0, 'call_0', '第二件');
+    await emit({ kind: 'toolEnd', toolUseId: 'call_0', success: false, output: '第二件没做完' });
+    expect(chat.toolCards.map(c => [c.messageId, c.success, c.output])).toEqual([['a1', true, '第一件的要点'], ['a2', false, '第二件没做完']]);
+    expect(collectAgents(chat.messages, chat.toolCards, true).map(r => [r.key, r.status, r.output])).toEqual([['a1:0', 'ok', '第一件的要点'], ['a2:0', 'failed', '第二件没做完']]);
+  });
+
+  it('同一批里两张同 id 的卡：toolStart 先全部到、toolEnd 按调用顺序到，逐张对上', async () => {
+    chat.running = true;
+    await start('a1', 0, '', '甲');
+    await start('a1', 1, '', '乙');
+    await emit({ kind: 'toolEnd', toolUseId: '', success: true, output: '甲的要点' });
+    expect(chat.toolCards.map(c => [c.index, c.success])).toEqual([[0, true], [1, undefined]]);
+    await emit({ kind: 'toolEnd', toolUseId: '', success: false, output: '乙没做完' });
+    expect(chat.toolCards.map(c => [c.index, c.success, c.output])).toEqual([[0, true, '甲的要点'], [1, false, '乙没做完']]);
+  });
+
   it('经快照接上的回合（尾巴模式）不建步骤卡，子代理的进展照记；那一行来自历史，没看到它开始也说进行中', async () => {
     chat.running = true; chat.joinedTail = true;
     chat.messages = [

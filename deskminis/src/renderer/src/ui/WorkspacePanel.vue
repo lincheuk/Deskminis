@@ -8,6 +8,7 @@ import { rpc } from '../rpc';
 import { useChat } from '../stores/chat';
 import { collectArtifacts } from '../lib/artifacts/collect';
 import { collectPlan } from '../lib/plan/collect';
+import { agentByPlanStep, agentState, collectAgents } from '../lib/agents/collect';
 import { permsOf } from '../lib/perm/scope';
 import { useLastTurnLive } from '../lib/steps/live';
 import type { PlanStepStatus } from '@shared/plan';
@@ -15,10 +16,12 @@ import UiFileTree from './UiFileTree.vue';
 import TaskPanel from './TaskPanel.vue';
 import ChangeList from './ChangeList.vue';
 import UiIcon from './UiIcon.vue';
+import AgentRow from './AgentRow.vue';
 
 // reviewing（F08）：正在审阅的检查点 id（高亮用）。review 事件：点了一条有检查点的改动，交给外壳打开审阅面板
-const props = defineProps<{ selected: string | null; reviewing?: string | null }>();
-const emit = defineEmits<{ (e: 'open', path: string): void; (e: 'review', id: string): void }>();
+// agent：分栏里正开着的子代理（agentKey，高亮用）。agent 事件：点了一行子代理、或计划里归到子代理的那一步，交给外壳打开它
+const props = defineProps<{ selected: string | null; reviewing?: string | null; agent?: string | null }>();
+const emit = defineEmits<{ (e: 'open', path: string): void; (e: 'review', id: string): void; (e: 'agent', key: string): void }>();
 const chat = useChat();
 
 // ---- T6b 工作区绑定。换壳时这块入口整个丢了：后端与 store 都通，ui/ 下零引用，
@@ -103,8 +106,21 @@ const changes = computed(() => collectArtifacts(chat.messages, chat.toolCards, l
 const plan = computed(() => collectPlan(chat.messages, chat.toolCards, lastTurnLive.value));
 /** 步骤状态的读法。行首的对勾、实心点、空心圈只是图形，读屏要靠这几个词。 */
 const STEP_STATE: Record<PlanStepStatus, string> = { completed: '已完成', in_progress: '进行中', pending: '待做' };
-/** 当前会话有批准请求在等：回合卡在进行中的那一步上，那一行要说「等你批准」。只看当前会话的卡，取法同 TaskPanel。 */
-const awaitingYou = computed(() => permsOf(chat.pendingPerms, chat.activeId).length > 0);
+/** 当前会话在等的卡，只看当前会话的，取法同 TaskPanel。右栏不数个数（个数只在 TaskPanel 里数一次），只问两件事：
+ *  有没有——回合卡在进行中的那一步上，那一行要说「等你批准」；是哪个子代理要的——子代理那几行按卡上的 agent.key 对。 */
+const cardsHere = computed(() => permsOf(chat.pendingPerms, chat.activeId));
+const awaitingYou = computed(() => cardsHere.value.length > 0);
+
+/** 子代理：这个会话里的每一次委派，按发出的顺序（lib/agents/collect），与对话流里那几行是同一份。
+ *  「有没有卡在等」按卡上的 agent.key 对到行，进展取 store 的 agentNow。 */
+const agentRows = computed(() => collectAgents(chat.messages, chat.toolCards, lastTurnLive.value));
+const agents = computed(() => {
+  const waiting = new Set(cardsHere.value.map(p => p.agent?.key));
+  return agentRows.value.map(r => ({ key: r.key, title: r.title, state: agentState(r, chat.agentNow[r.key], waiting.has(r.key)) }));
+});
+/** 计划的一步 → 做这一步的子代理（同一步派过几个取最近的）。归得上的那一步可以点开。 */
+const planAgents = computed(() => agentByPlanStep(agentRows.value));
+const agentsOpen = ref(true);
 
 /** 分组的折叠只是本地状态，不持久化。「计划」「改动」在用户动手之前跟着有没有内容走：
  *  历史是异步取回来的，挂载那一刻的数作不了准。 */
@@ -126,7 +142,7 @@ const changesOpen = computed(() => changesPicked.value ?? changes.value.length >
     </div>
     <template v-if="planOpen">
       <ol v-if="plan.length" class="gb" aria-label="计划步骤">
-        <li v-for="(s, i) in plan" :key="i" class="step" :class="{ now: s.status === 'in_progress' }">
+        <li v-for="(s, i) in plan" :key="i" class="step" :class="{ now: s.status === 'in_progress', linked: planAgents.has(s.title) }">
           <!-- 状态靠形状：对勾、实心点、空心圈。等批准时也是墨色的点（定稿图如此）：信号点在批准条和面板底部那一行上，这里只添一句字 -->
           <span class="ic" role="img" :aria-label="STEP_STATE[s.status]">
             <UiIcon v-if="s.status === 'completed'" name="check" :size="12" />
@@ -135,9 +151,32 @@ const changesOpen = computed(() => changesPicked.value ?? changes.value.length >
           </span>
           <span class="stitle" :title="s.title">{{ s.title }}</span>
           <span v-if="s.status === 'in_progress' && awaitingYou" class="swait">等你批准</span>
+          <!-- 这一步交给过子代理：行尾小字是按钮，它的点击区铺满整行（.sgo::after），点哪儿都打开那个子代理。
+               盖住了标题，悬停拿到的是按钮，所以截断的标题全文也挂在按钮上 -->
+          <button
+            v-if="planAgents.has(s.title)" type="button" class="sgo" :aria-label="'子代理：' + s.title" :title="s.title"
+            @click="emit('agent', planAgents.get(s.title)!)"
+          >子代理</button>
         </li>
       </ol>
       <div v-else class="hint t-aux">还没有计划<br />步骤多的任务，模型会把计划列在这里</div>
+    </template>
+
+    <!-- 子代理：一个都没有时整组不出现（计划、文件、改动是常驻的分组，它不是） -->
+    <template v-if="agents.length">
+      <div class="gh">
+        <button class="gt" type="button" :aria-expanded="agentsOpen" @click="agentsOpen = !agentsOpen">
+          <UiIcon :name="agentsOpen ? 'chevronDown' : 'chevronRight'" :size="14" />
+          <span class="gname">子代理</span>
+          <span class="gn tnum">{{ agents.length }}</span>
+        </button>
+      </div>
+      <div v-if="agentsOpen" class="gb" role="group" aria-label="子代理">
+        <AgentRow
+          v-for="a in agents" :key="a.key" class="ws-agent" bare :title="a.title" :state="a.state"
+          :current="a.key === props.agent" @open="emit('agent', a.key)"
+        />
+      </div>
     </template>
 
     <div class="gh">
@@ -273,6 +312,17 @@ const changesOpen = computed(() => changesPicked.value ?? changes.value.length >
 .stitle { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-ink-2); }
 .step.now .stitle { color: var(--c-ink); font-weight: var(--w-bd); }
 .swait { flex: 0 0 auto; font-size: var(--t-aux-size); color: var(--c-ink-2); }
+
+/* 计划里交给过子代理的那一步：行尾「子代理」是按钮，点击区铺满整行；悬停时它加深、带下划线，别的样子与其余步骤相同 */
+.linked { position: relative; }
+.sgo { flex: 0 0 auto; font-size: var(--t-aux-size); color: var(--c-ink-2); cursor: pointer; }
+.sgo::after { content: ''; position: absolute; inset: 0; }
+.linked:hover .sgo { color: var(--c-ink); text-decoration: underline; }
+
+/* ---- 子代理分组的行：与文件行同一条左缘（图标位对齐），行本身（含窄档把状态词换到标题下面）在 AgentRow 里。
+        分组头已经写着「子代理」，行里不再重复那两个字（bare），把宽度留给标题 ---- */
+.ws .gb > .ws-agent { padding-left: var(--sp-6); }
+@media (pointer: fine) { .ws .gb > .ws-agent { min-height: 30px; } }
 
 /* F08：改动清单的行样式在 ChangeListView.vue 里（scoped 样式管不到子组件里面） */
 

@@ -3,7 +3,7 @@ import {readFileSync,mkdtempSync,mkdirSync,writeFileSync} from 'node:fs';import 
 import {McpManager} from '../src/minisd/mcp/manager';import {McpServersStore} from '../src/minisd/mcp/config';import {McpStdioClient} from '../src/minisd/mcp/stdio';
 import {MinisPaths} from '../src/minisd/paths';import {ToolRegistry} from '../src/minisd/tools/registry';import {ChatStore} from '../src/minisd/store/chat-store';import {openDb} from '../src/minisd/store/db';
 import {ModelCatalog} from '../src/minisd/providers/model-catalog';import {buildAnthropicBody} from '../src/minisd/providers/anthropic';import {OpenAIProvider} from '../src/minisd/providers/openai';import {startCapturedEngine,probeConnection} from './engine-assembly';
-import {PLAN_GUIDANCE,TOOL_USE_GUIDANCE,WINDOWS_COMMAND_SAFETY} from '../src/minisd/agent/system-prompt';
+import {PLAN_GUIDANCE,SUBAGENT_GUIDANCE,TOOL_USE_GUIDANCE,WINDOWS_COMMAND_SAFETY} from '../src/minisd/agent/system-prompt';
 import {onHost} from './host-prompt';
 const info=(name:string)=>({name,inputSchema:{type:'object',properties:{}}});
 afterEach(()=>vi.restoreAllMocks());
@@ -37,7 +37,8 @@ it('actual engine request keeps pristine empty prompts; omitted names are capped
  const e=await startCapturedEngine();const call=(m:string,p:any)=>e.methods[m](p,probeConnection('local'));
  const original=JSON.parse(readFileSync(join(__dirname,'fixtures/w3-before-prompts.json'),'utf8')).rows;
  // 改锚（申报）：旧 工具使用段后直接接命令安全段；新 两段之间多一段计划指引；意图不变：没有 MCP 遗漏时带工具的提示逐字等于夹具加固定的指引段
- const guidance='\n\n'+TOOL_USE_GUIDANCE+'\n\n'+PLAN_GUIDANCE+'\n\n'+WINDOWS_COMMAND_SAFETY;
+ // 改锚（申报）：旧 计划指引后直接接命令安全段；新 两段之间多一段委派指引；意图不变：同上
+ const guidance='\n\n'+TOOL_USE_GUIDANCE+'\n\n'+PLAN_GUIDANCE+'\n\n'+SUBAGENT_GUIDANCE+'\n\n'+WINDOWS_COMMAND_SAFETY;
  // 夹具是 Windows 上的提示；别的平台上身份段、命令安全段换成这台宿主的，没有桥段落（host-prompt.ts）
  const baseline=onHost({...original,tools:{systemPrompt:original.tools.systemPrompt+guidance,systemPromptParts:{...original.tools.systemPromptParts,stable:original.tools.systemPromptParts.stable+guidance}}});
  try{

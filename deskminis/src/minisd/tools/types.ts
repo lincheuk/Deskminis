@@ -3,6 +3,7 @@ import type { PermissionAllowed, PermissionDenied, PermissionOutcome } from '../
 import type { MinisPaths } from '../paths';
 import type { FileIo } from '../checkpoints/fs';
 import type { DataGateOptions } from './data-gate';
+import type { AgentRef } from '../../shared/subagent';
 
 export type { PermissionOutcome, PermissionAllowed, PermissionDenied, PermissionDenyReason, PermissionDenyCause } from '../../shared/permission';
 
@@ -40,7 +41,10 @@ export interface PermissionRequest { kind: 'shell' | 'file-write' | 'file-read' 
   /** 执行隔离第 3 步：这次操作在命令隔离的沙箱之外（只在开了命令隔离时才有）。三种：shell_execute 的 sandbox: false；
    *  windows-open 桥打开本机文件（bridge/handlers.ts）；文件工具读写沙箱里的命令同样读不到、写不了的位置（data-gate.ts 的 outside）。
    *  任何档位都要人点头（完全访问也弹卡；沙箱外的命令规划档直接拒），「本会话允许」也只放这一次；会话授权键与沙箱内的同一个请求分开。 */
-  outsideSandbox?: true }
+  outsideSandbox?: true;
+  /** 这次询问是哪个子代理发起的（agent/subagent.ts 的转发层盖上，工具不填）。只用于显示与审计：随请求原样进权限卡广播、
+   *  补发与审计；不进会话授权键——「本会话允许」对主代理和子代理一起生效，sessionId 仍是父会话。 */
+  agent?: AgentRef }
 /** 粗决定（F04 的 SchedulerEvent 用它）。带原因的结果是 PermissionOutcome（F13，shared/permission.ts）。 */
 export type PermissionDecision = 'allow' | 'deny';
 
@@ -138,7 +142,13 @@ export interface ToolContext {
   /** F08：生产由 index.ts 传入。不传时 commitFileWrite 照常原子写入、不建检查点（旧调用方与单测）；
    *  带了 call.executionId 却没有它 = 接线漏了，拒绝写入。 */
   checkpoints?: FileCheckpointer;
+  /** subagent_run 的执行入口（agent/subagent.ts 的 runSubagent，绑定到这次运行）。生产由 index.ts 在主代理的运行里传入；
+   *  子代理自己的上下文不带它（白名单里也没有 subagent_run），不嵌套是结构上的。 */
+  runSubagent?(call: SubagentCall): Promise<ToolOutcome>;
 }
+
+/** 一次委派：父会话里「哪条 assistant 消息的第几个工具调用」（shared/subagent.ts 的 agentKey 由这两个值算出），加标题与任务说明。 */
+export interface SubagentCall { messageId: string; index: number; title: string; task: string }
 
 /** F04：副作用范围。'unknown' = 说不清会动什么（shell、MCP、没声明的工具），调度按 barrier 处理。
  *  'network' = 只向外发请求、不写本地文件。F05 只把 readOnly && sideEffects === 'none' 的调用当作可安全重查。 */

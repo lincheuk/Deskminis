@@ -39,7 +39,8 @@ describe('M3c UI 源文本守卫', () => {
   it('TopBar：同步状态点三态（syncing / idle / 未连接）+ 人话 title', () => {
     // T6e-3 重指：syncdot → syncDot，pulse 动画退场（改用颜色区分三态，title 说人话）。
     // ⚠️ 我先前把这条误判成「没搬」——按 syncdot 小写去搜自然零命中。守卫重指前要按**意图**搜，不按旧名。
-    const src = readFileSync(join(root, 'ui/TopBar.vue'), 'utf8').replace(/\r\n/g, '\n');
+    // 改锚（申报）：旧——状态点写在 TopBar.vue；新——标题与状态点搬进 TitleLine.vue（顶栏的页名、对话列顶上的会话标题、新会话页共用）；意图不变。
+    const src = readFileSync(join(root, 'ui/TitleLine.vue'), 'utf8').replace(/\r\n/g, '\n');
     expect(src).toContain('syncDot');
     expect(src).toMatch(/syncState === 'syncing'/);
     expect(src).toMatch(/syncState === 'idle'/);

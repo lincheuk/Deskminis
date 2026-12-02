@@ -317,6 +317,10 @@ describe('接线（源码守卫）', () => {
   it('引擎把命令隔离的实际状态交给桥分发器和文件工具（不交就等于没开）', () => {
     const idx = readFileSync(resolve(__dirname, '..', 'src', 'minisd', 'index.ts'), 'utf8');
     expect(idx).toContain('sandboxed: () => shells.sandboxed');
-    expect(idx).toContain('sandboxNoRead: () => shells.sandboxed ? wantedSensitive(sensitiveListing(), true) : undefined');
+    // 改锚（申报）：旧——主代理 toolContext 里内联的 `sandboxNoRead: () => shells.sandboxed ? …`；新——抽成同一个常量，主代理的 toolContext 与子代理（runSubagent 的 deps）都交它；意图不变：引擎把命令隔离的实际状态交给文件工具，子代理也不例外
+    expect(idx).toContain('const sandboxNoRead = (): readonly string[] | undefined => shells.sandboxed ? wantedSensitive(sensitiveListing(), true) : undefined');
+    const ctx = /toolContext: \{([\s\S]*?)\n {12}\},/.exec(idx)?.[1] ?? '';
+    expect(ctx).toMatch(/^\s*sandboxNoRead,$/m);
+    expect(/runSubagent: call => runSubagent\(\{([\s\S]*?)\}, call\)/.exec(ctx)?.[1] ?? '').toMatch(/\bsandboxNoRead\b/);
   });
 });
