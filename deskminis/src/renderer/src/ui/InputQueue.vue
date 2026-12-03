@@ -96,7 +96,7 @@ async function steer(i:InputView){const current=runId.value;if(current)await ope
           <textarea v-model="editing.text" aria-label="编辑这条排队消息" rows="3" @keydown="editorKey"></textarea>
           <div class="input-controls"><button type="button" :disabled="!!busy || (!editing.text.trim()&&!editing.attachments)" @click="saveEdit">保存</button><button type="button" :disabled="!!busy" @click="cancelEdit">取消</button></div>
         </template>
-        <p v-else class="input-text">{{input.text || '图片消息'}}<span v-if="input.attachments.length"> · {{input.attachments.length}} 张图片</span></p>
+        <p v-else class="input-text">{{input.text || '附件消息'}}<span v-if="input.attachments.length"> · {{input.attachments.length}} 个附件</span></p>
         <p v-if="input.reason">{{input.reason}}</p>
         <p v-if="errors[input.messageId]" class="input-error" role="alert">{{errors[input.messageId]}}</p>
         <div v-if="(input.state==='pending' || input.state==='held') && editing?.messageId!==input.messageId" class="input-controls">

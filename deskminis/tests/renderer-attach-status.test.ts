@@ -219,7 +219,11 @@ describe('F11A 渲染端接线（源码守卫）', () => {
     expect(row).not.toContain('附件文件与设置不同步');
     const changelog = readFileSync(join(ROOT, '..', 'CHANGELOG.md'), 'utf8');
     const known = changelog.slice(changelog.indexOf('### 已知边界'), changelog.indexOf('## 0.2.0'));
-    expect(known).toContain('界面只能添加图片附件');
+    // 改锚（申报，文件附件）：以前这里认「界面只能添加图片附件」这条边界。输入框现在什么文件都收，那句话不再成立，
+    // 换成现在如实要说的两条：PDF 没有内置的读取工具；带文件附件的会话同步到旧版本设备上会被当成图片
+    expect(known).not.toContain('界面只能添加图片附件');
+    expect(known).toContain('PDF 没有内置的读取工具');
+    expect(known).toContain('带文件附件的会话同步到旧版本的设备上时，那边发给模型时会把文件当成图片');
     expect(known).toContain('真实双机验证待做');
   });
 });

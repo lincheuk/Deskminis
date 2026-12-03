@@ -1,6 +1,6 @@
 /**
  * W2b-4 · 欢迎页选助手不再撒谎（止血设计稿 §2「渲染端」、§4 W2b-4；侦察 renderer.md「W2b-welcome」与 open_questions 4、5；
- * cross.md S22 及 corrections「不再含 newSession 的守卫只限定在 saveImages 内」）。
+ * cross.md S22 及 corrections「不再含 newSession 的守卫只限定在 saveImages 内」；saveImages 后来改名 saveFiles）。
  *
  * 谎在哪：有活动会话但它是空的时候（NavRail「新建会话」最常走到这里），界面显示的也是欢迎页，
  * 副标题承诺「已选 X——直接输入即以该预设开始」（阶段 2 新界面去掉了副标题，这层意思现在由选中名字加粗和
@@ -407,7 +407,8 @@ describe('applyStateOf 吃真 store：字段名与 stores/chat.ts 对得上', ()
 describe('Composer / WorkspacePanel 接线', () => {
   const composer = script('ui/Composer.vue');
   const sendBody = bodyOf(composer, 'async function send(');
-  const saveBody = bodyOf(composer, 'async function saveImages(');
+  // 改名（申报，文件附件）：saveImages 现在什么文件都收，叫 saveFiles；隐式建会话那一段没动
+  const saveBody = bodyOf(composer, 'async function saveFiles(');
 
   it('三个纯函数都从 lib/welcome/assistant 原名导入，组件里没有同名的本地定义把它们顶掉', () => {
     const imp = /import \{([^}]*)\} from '\.\.\/lib\/welcome\/assistant'/.exec(composer)?.[1] ?? '';
@@ -450,7 +451,7 @@ describe('Composer / WorkspacePanel 接线', () => {
     expect(sendBody).toMatch(/if \(chat\.welcomeAssistantId\) await chat\.newSessionWithAssistant\(chat\.welcomeAssistantId\);\s*else await chat\.newSession\(\);/);
   });
 
-  it('saveImages：贴图隐式建会话走 ensureSession（按选择建），不再直接 newSession；catch 体不变', () => {
+  it('saveFiles：贴图、放文件隐式建会话走 ensureSession（按选择建），不再直接 newSession；catch 体不变', () => {
     expect(saveBody).toMatch(/await chat\.ensureSession\(\)/);
     expect(saveBody).not.toMatch(/chat\.newSession\(/);
     expect(saveBody).toMatch(/catch \(e\) \{\s*attErr\.value = `新建会话失败：\$\{[^}]+\}`;\s*return;/);

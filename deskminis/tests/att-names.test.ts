@@ -83,12 +83,12 @@ describe('F11A 名字校验', () => {
     for (const p of bad) expect(attachmentNameOf(p), String(p)).toBeUndefined();
   });
 
-  it('本机单层文件名（比同步的规则宽一档）：chat.prompt 的白名单收、同步不收的名字它认；分隔符、盘符、全是点、设备名仍不认', async () => {
-    // chat.prompt 的白名单原样抄在这里，并钉住源码里确实是这一条：两处规则要一起看
-    const PROMPT_RE = /^attachments\/[A-Za-z0-9._-]+\.(png|jpe?g|gif|webp)$/i;
-    const promptOnly = ['_shot.png', '-a.png', '.hidden.png', 'a..b.png', '...png', `${'x'.repeat(200)}.png`];
+  it('本机单层文件名（比同步的规则宽一档）：chat.prompt 收、同步不收的名字它认；分隔符、盘符、全是点、设备名仍不认', async () => {
+    // 改锚（申报，文件附件）：chat.prompt 以前另有一条只收四种图片扩展名的正则（ATTACHMENT_REL_RE），原样抄在这里对照；
+    // 现在 chat.prompt 收什么名字就是 localAttachmentNameOf 说了算（什么类型的文件都能当附件），不再有第二条规则可抄。
+    // 意图不变：这些同步不收的名字，本机认，chat.prompt 也收（下半段真起引擎发一遍）。
+    const promptOnly = ['_shot.png', '-a.png', '.hidden.png', 'a..b.png', '...png', `${'x'.repeat(200)}.png`, '_notes.txt', '.env', '-Makefile'];
     for (const n of promptOnly) {
-      expect(PROMPT_RE.test(`attachments/${n}`), n).toBe(true);
       expect(validateAttachmentName(n), n).toBeUndefined(); // 不同步
       expect(localAttachmentName(n), n).toBe(n); // 但它是本机桶里的一个文件名
       expect(localAttachmentNameOf(`attachments/${n}`), n).toBe(n);
@@ -106,35 +106,42 @@ describe('F11A 名字校验', () => {
       'C:\\Users\\x\\attachments\\_a.png', '/var/minis/attachments/_a.png', 42, null]) {
       expect(localAttachmentNameOf(p), String(p)).toBeUndefined();
     }
-    // 引擎实际采用此白名单；合规名字已跨过附件校验并落user消息，坏名字拒在非法路径断言上。
+    // 引擎实际采用这条规则；合规名字已跨过附件校验并落 user 消息，坏名字拒在非法路径断言上。
+    // 图片以外的文件（x.bmp、没有扩展名的、.env）现在也收：落库的是一枚类型为 application/octet-stream 的引用
     const w = watchEngine();
     const e = await qStart();
     const paths = w.args('new CheckpointService')[0].paths;
     const chat = w.made('new ChatStore');
-    for (const rel of ['attachments/_shot.png', 'Attachments/.hidden.GIF', 'ATTACHMENTS/a..b.webp', 'attachments/a-b.jpeg', 'attachments/x.jpg']) {
+    for (const rel of ['attachments/_shot.png', 'Attachments/.hidden.GIF', 'ATTACHMENTS/a..b.webp', 'attachments/a-b.jpeg', 'attachments/x.jpg',
+      'attachments/x.bmp', 'attachments/paste-1-0a1b2c3d', 'attachments/.env', 'Attachments/report.PDF']) {
       const { id } = await qRpc(e, 'chat.sessions.create');
       paths.ensureSessionDirs(id);
       const filename = rel.slice('attachments/'.length);
       writeFileSync(join(paths.sessionBucket(id, 'attachments'), filename), Buffer.from('Q20A'));
       await qRpc(e, 'chat.prompt', { sessionId: id, text: '附件', providerId: '__fake__', attachments: [rel] });
-      expect(chat.listMessages(id).filter((m: any) => m.role === 'user')).toHaveLength(1);
+      const users = chat.listMessages(id).filter((m: any) => m.role === 'user');
+      expect(users, rel).toHaveLength(1);
+      expect(users[0].parts.at(-1).value, rel).toMatchObject({
+        relativePath: rel, mimeType: /\.(png|jpe?g|gif|webp)$/i.test(rel) ? expect.stringMatching(/^image\//) : 'application/octet-stream',
+      });
     }
     const { id } = await qRpc(e, 'chat.sessions.create');
-    for (const rel of ['attachments/x.bmp', 'attachments/a/b.png', 'attachments\\x.png', 'attachments/../x.png', 'attachments/x.png:ads', 'attachmentſ/x.png', 'attachments/.png']) {
-      await expect(qRpc(e, 'chat.prompt', { sessionId: id, text: '附件', providerId: '__fake__', attachments: [rel] }), rel).rejects.toThrow('非法附件路径');
+    for (const rel of ['attachments/a/b.png', 'attachments\\x.png', 'attachments/../x.png', 'attachments/x.png:ads', 'attachmentſ/x.png',
+      'attachments/..', 'attachments/x.', 'attachments/CON.png', 'attachments/', '/etc/passwd', 'x.txt', 7, null]) {
+      await expect(qRpc(e, 'chat.prompt', { sessionId: id, text: '附件', providerId: '__fake__', attachments: [rel] }), String(rel)).rejects.toThrow('非法附件路径');
     }
   }, 60000);
 
-  it('本机引用的前缀不分大小写：chat.prompt 的白名单整条带 /i，Attachments/x.png 它照收；同步侧仍只认全小写的前缀', () => {
-    // 与上一条用的是同一条白名单（源码里确实是它，上一条已钉住）
-    const PROMPT_RE = /^attachments\/[A-Za-z0-9._-]+\.(png|jpe?g|gif|webp)$/i;
+  it('本机引用的前缀不分大小写：Attachments/x.png 本机照收（chat.prompt 用的就是这条规则）；同步侧仍只认全小写的前缀', () => {
+    // 改锚（申报，文件附件）：以前这里抄着 chat.prompt 自己的那条正则（整条带 /i、只收四种图片扩展名）逐个对照；
+    // 那条正则没有了，chat.prompt 直接用 localAttachmentNameOf（上一条真起引擎钉住了 Attachments/、ATTACHMENTS/ 它照收）。
+    // 意图不变：前缀大小写放宽的只有本机这一侧，同步侧不跟着放。
     const prefixes = ['Attachments/', 'ATTACHMENTS/', 'aTtAcHmEnTs/', 'attachmentS/'];
-    // 名字合规的、只有 chat.prompt 收的，都要认：chat.prompt 收下的引用原样落库，请求构建按 basename 读桶里的这个文件
-    const names = ['x.png', 'paste-1700000000000-0a1b2c3d.PNG', '_shot.jpg', '-a.jpeg', '.hidden.gif', 'a..b.webp', `${'x'.repeat(200)}.png`];
+    // chat.prompt 收下的引用原样落库，请求构建按 basename 读桶里的这个文件
+    const names = ['x.png', 'paste-1700000000000-0a1b2c3d.PNG', '_shot.jpg', '-a.jpeg', '.hidden.gif', 'a..b.webp', `${'x'.repeat(200)}.png`, 'report.pdf', 'Makefile'];
     for (const pre of prefixes) {
       for (const n of names) {
         const rel = `${pre}${n}`;
-        expect(PROMPT_RE.test(rel), rel).toBe(true);
         expect(localAttachmentNameOf(rel), rel).toBe(n);                 // 本机：桶里的这个文件名
         expect(attachmentNameOf(rel), rel).toBeUndefined();              // 同步：不认，不登记、不上线路
       }
@@ -143,7 +150,7 @@ describe('F11A 名字校验', () => {
     expect(localAttachmentNameOf('attachments/x.png')).toBe('x.png');
     expect(attachmentNameOf('attachments/x.png')).toBe('x.png');
     // 放宽的只有前缀里 ASCII 字母的大小写。分隔符、多层目录、别的前缀、保留设备名照旧不认；
-    // 非 ASCII 的「大小写」不算（ſ 的大写是 S、全角 Ａ）：chat.prompt 的正则也不收它们
+    // 非 ASCII 的「大小写」不算（ſ 的大写是 S、全角 Ａ）
     const still = [
       'Attachments\\x.png', 'Attachments//x.png', 'Attachments/a/x.png', 'Attachments/../x.png', 'Attachments/', 'Attachments', 'Attachments/CON.png',
       'xAttachments/x.png', ' Attachments/x.png', '/Attachments/x.png', 'Attachment/x.png', 'C:\\Attachments\\x.png',
@@ -153,13 +160,9 @@ describe('F11A 名字校验', () => {
       expect(localAttachmentNameOf(p), p).toBeUndefined();
       expect(attachmentNameOf(p), p).toBeUndefined();
     }
-    for (const p of ['attachment\u017f/x.png', '\uff21ttachments/x.png']) expect(PROMPT_RE.test(p), p).toBe(false);
-    // chat.prompt \u7684\u6b63\u5219\u6536\u3001\u8fd9\u91cc\u4ecd\u4e0d\u8ba4\u7684\u53ea\u5269\u4e24\u79cd\uff1aWindows \u4fdd\u7559\u8bbe\u5907\u540d\u3001\u8d85\u8fc7 255 \u5b57\u7b26\u7684\u540d\u5b57\uff08\u89c4\u683c\u6587\u6863\u5df2\u77e5\u9650\u5236\u7b2c 10 \u6761\u7167\u6b64\u5199\uff09
-    for (const p of ['attachments/CON.png', 'Attachments/nul.jpg', `attachments/${'x'.repeat(252)}.png`, `ATTACHMENTS/${'x'.repeat(252)}.png`]) {
-      expect(PROMPT_RE.test(p), p).toBe(true);
+    // Windows 保留设备名、超过 255 字符的名字不认（chat.prompt 以前的正则收这两种，现在同这里一样不收）；恰好 255 字符的认
+    for (const p of ['attachments/CON.png', 'Attachments/nul.jpg', `attachments/${'x'.repeat(252)}.png`, `ATTACHMENTS/${'x'.repeat(252)}.png`])
       expect(localAttachmentNameOf(p), p).toBeUndefined();
-    }
-    // \u6070\u597d 255 \u5b57\u7b26\u7684\u540d\u5b57\u8ba4
     expect(localAttachmentNameOf(`Attachments/${'x'.repeat(251)}.png`)).toBe(`${'x'.repeat(251)}.png`);
   });
 

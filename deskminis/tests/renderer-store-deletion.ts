@@ -8,6 +8,7 @@ export const deletionSentinels = {
   streamingText: '正文', streamingThinking: '思考', toolCards: [{ toolUseId: 'T', name: 'tool', title: '工具' }],
   pendingPerms: [{ requestId: 'P', sessionId: 'B', detail: '审批', kind: 'file-write', toolTitle: '写文件' }],
   permFocusRequestId: 'P', pendingFilePreview: 'file.txt', draft: { text: '草稿', attachments: [] },
+  attachmentNames: { 'attachments/paste-1-0a1b2c3d.txt': '原名.txt' },
   relayDraft: { sessionId: 'B', text: '接力' }, relaySource: { sessionId: 'B', text: '来源' },
   providers: [{ id: 'P', name: '模型', kind: 'openai', modelId: 'm', hasApiKey: true }], providersLoaded: true, modelGroups: [{ id: 'G', name: '组', memberIds: ['P'] }],
   assistants: [{ id: 'AS', name: '助手', avatar: 'a', rules: 'r', skillIds: [], prompts: [], sortOrder: 1 }],

@@ -3,6 +3,7 @@ import { defineStore } from 'pinia';
 import { toRaw } from 'vue';
 import { rpc } from '../rpc';
 import { mimeFromPath } from '@shared/parts';
+import { attachmentNamesFor } from '@shared/attachments';
 import type { ModelCatalogStatus } from '@shared/model-metadata';
 import type { CapabilityOverrides, RuntimeModel, ThinkingPreview } from '@shared/runtime-model';
 import type { PairStatus, PairingPolicy } from '@shared/pairing';
@@ -97,13 +98,18 @@ const recallActive = (): string => {
 interface UiMessage { id: string; role: string; parts: any[]; createdAt?: number; tokenUsage?: TokenUsage; originDeviceId?: string; reasoningContent?: string }
 /** F06：把「没有送达」的那一条重新画成乐观气泡，沿用原来的 id。气泡只活在 messages 里——切走再切回、open() 重取历史
  *  都会把它换掉，只能按记下的文本与附件重建。形态与 send() 推的那条相同（文本 + 每附件一枚 mediaRef）。 */
-function undeliveredBubble(u: { optimisticId: string; text: string; attachments: string[] }): UiMessage {
+function undeliveredBubble(u: { optimisticId: string; text: string; attachments: string[] }, names: Record<string, string>): UiMessage {
+  return { id: u.optimisticId, role: 'user', parts: optimisticParts(u.text, u.attachments, names), createdAt: Date.now() / 1000 };
+}
+/** 乐观消息的 parts，与后端落库形态同构：文本 + 每附件一枚 mediaRef（chip 渲染靠它；turnEnd 后 open() 重取的消息
+ *  会带后端生成的正式 mediaRef 把乐观版换掉）。文件名先取原文件名，没有（粘贴的截图）才用落盘的名字——和引擎落库时同一个取法。 */
+function optimisticParts(text: string, attachments: string[], names: Record<string, string>): any[] {
   const parts: any[] = [];
-  if (u.text.trim() !== '') parts.push({ type: 'text', value: u.text });
-  for (const rel of u.attachments) {
-    parts.push({ type: 'mediaRef', value: { id: crypto.randomUUID().toUpperCase(), relativePath: rel, mimeType: mimeFromPath(rel) ?? 'application/octet-stream', originalFileName: rel.split('/').pop() } });
+  if (text.trim() !== '') parts.push({ type: 'text', value: text });
+  for (const rel of attachments) {
+    parts.push({ type: 'mediaRef', value: { id: crypto.randomUUID().toUpperCase(), relativePath: rel, mimeType: mimeFromPath(rel) ?? 'application/octet-stream', originalFileName: names[rel] ?? rel.split('/').pop() } });
   }
-  return { id: u.optimisticId, role: 'user', parts, createdAt: Date.now() / 1000 };
+  return parts;
 }
 /**
  * Q14：取这个会话历史的那一问怎么问、应答怎么用。手里已经有它的历史时（_histOf）只问引擎要排在最后一条之后的（have），
@@ -192,6 +198,10 @@ export const useChat = defineStore('chat', {
      *  必须放 store 而不是组件里：首条消息乐观入列的一瞬欢迎页换成会话页，发它的那个输入卡实例已卸载，
      *  拒绝回来时欢迎页新建的实例只能从这里拿。与 pendingFilePreview 同款「一处写、消费即清」。 */
     draft: null as null | { text: string; attachments: { path: string; dataUrl: string }[] },
+    /** 文件附件的原文件名：会话相对路径 → 用户选的那个文件叫什么。输入卡落盘成功时记一笔，发送时按路径取出来带给引擎
+     *  （chat.prompt / chat.input.send 的 attachmentNames），乐观气泡和待发的小条也读它。放在 store 而不跟着草稿走：
+     *  草稿、没送达的记录、排队的重试各处只存路径数组，从哪条路重发都要能把名字找回来。只在内存里，粘贴的截图没有名字。 */
+    attachmentNames: {} as Record<string, string>,
     /** W2a-6 接力草稿（设计稿 §2「渲染端」、§3 第 5 条）：「新建会话接力」建好新会话后、open() 之前写在这里，
      *  由新会话欢迎页新挂载的输入卡在 setup 时取走，且只取 sessionId === activeId 的——
      *  open() 的 await 期间旧会话页的输入卡还挂着，它的 setup 早已跑完，拿不到；换成 watch 消费的话它会先抢走，
@@ -990,7 +1000,9 @@ export const useChat = defineStore('chat', {
       const epoch = this.engineEpoch, old = this.inputRetryBySession[sessionId];
       const reuse = old && old.mode === mode && old.text === text && (old.runId ?? '') === (mode === 'steer' ? run!.runId : '')
         && (old.attachments ?? []).length === attachments.length && (old.attachments ?? []).every((a,i)=>a === attachments[i]);
+      const attachmentNames = attachmentNamesFor(attachments, this.attachmentNames);
       const p: InputSend = reuse ? {...old,attachments:[...attachments]} : {sessionId, messageId: crypto.randomUUID(), mode, text, attachments,
+        ...(attachmentNames ? {attachmentNames} : {}),
         ...(mode === 'steer' ? {runId: run!.runId} : {}),
         ...(this.thinkingLevel === 'off' ? {} : {thinkingLevel: this.thinkingLevel})};
       this.lastError = '';
@@ -1114,24 +1126,10 @@ export const useChat = defineStore('chat', {
       contextInfoSeq++;
       // 乐观消息用唯一 id：一次会话内连发多条时 'local' 会造成 :key 重复
       const optimisticId = `local-${++localSeq}`;
-      // 乐观消息与后端落库形态同构：文本 + 每附件一枚 mediaRef（chip 渲染靠它；
-      // turnEnd 后 open() 重取的消息会带后端生成的正式 mediaRef 把乐观版换掉）
       const atts = attachments ?? [];
-      const parts: any[] = [];
-      if (text.trim() !== '') parts.push({ type: 'text', value: text });
-      for (const rel of atts) {
-        parts.push({
-          type: 'mediaRef',
-          value: {
-            id: crypto.randomUUID().toUpperCase(),
-            relativePath: rel,
-            mimeType: mimeFromPath(rel) ?? 'application/octet-stream',
-            originalFileName: rel.split('/').pop(),
-          },
-        });
-      }
+      const attachmentNames = attachmentNamesFor(atts, this.attachmentNames);
       _bubbleIds.add(optimisticId);
-      this.messages.push({ id: optimisticId, role: 'user', parts, createdAt: Date.now() / 1000 });
+      this.messages.push({ id: optimisticId, role: 'user', parts: optimisticParts(text, atts, this.attachmentNames), createdAt: Date.now() / 1000 });
       this.running = true;
       // W2b-1：本窗口发起的回合是从头看着的，不算中途接上。流式缓冲上面已清空，这里不清 midRun 的话，
       // 残留的占位会把这一回合整段挡到 turnEnd。可达路径：EventNotes 的重试钮不看 running，
@@ -1148,7 +1146,7 @@ export const useChat = defineStore('chat', {
         // F05：每次发送一个新的 promptId（标识这一次提交）。引擎按它持久去重：同一个 id 重复到达——
         // 重连后的重发、另一个窗口的同一次提交——不会起第二个 run、不会落第二条消息
         // F06：promptId 在函数开头取（重发「没有送达」的那一条时沿用原来的）
-        const r = await rpc.call('chat.prompt', { sessionId: this.activeId, text, attachments: atts, promptId, ...thinking });
+        const r = await rpc.call('chat.prompt', { sessionId: this.activeId, text, attachments: atts, ...(attachmentNames ? { attachmentNames } : {}), promptId, ...thinking });
         if (!this.goneSessions.includes(sid)) _lastThinking.set(sid, { text, level: thinkingLevel });
         _sending.delete(optimisticId);
         // F06：记下本窗口跟踪的是哪一次 run（带 promptId 的提交应答里都有；桩与旧引擎回 { ok: true } 时跳过）。
@@ -1366,7 +1364,7 @@ export const useChat = defineStore('chat', {
     showUndelivered() {
       const u = this.undelivered;
       if (!u || !this.activeId || u.sessionId !== this.activeId) return;
-      if (!this.messages.some(m => m.id === u.optimisticId)) this.messages = [...this.messages, undeliveredBubble(u)];
+      if (!this.messages.some(m => m.id === u.optimisticId)) this.messages = [...this.messages, undeliveredBubble(u, this.attachmentNames)];
       if (!this.eventNotes.some(n => n.short === UNDELIVERED_NOTE)) this.linkNote(UNDELIVERED_NOTE, { retryable: true, ...(u.error ? { detail: u.error } : {}) });
     },
     /** 终态横幅上的「重新连接」：引擎还活着而自动重连用尽时，不必重启整个应用。 */

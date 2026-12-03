@@ -13,5 +13,6 @@ contextBridge.exposeInMainWorld('deskminis', {
   onMenuOpenSettings: () => () => {},
   onMenuToggleRight: () => () => {},
   saveAttachment: async () => '',
+  saveAttachmentFile: async () => '',
   relaunchApp: async () => {},
 });

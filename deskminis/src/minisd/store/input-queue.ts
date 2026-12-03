@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import {createHash, randomUUID} from 'node:crypto';
 import {INPUT_ID_RE, INPUT_TEXT_MAX, INPUTS_OPEN_MAX, type InputSend, type InputResult, type InputView, type InputState} from '../../shared/inputs';
+import {attachmentNamesFor} from '../../shared/attachments';
 
 interface Row {
   position: number | null; seq: number; session_id: string; input_id: string; mode: string; text: string;
@@ -24,6 +25,7 @@ export function normalizeInput(p: InputSend): InputSend {
   if (typeof p.text!=='string' || p.text.length>INPUT_TEXT_MAX) throw Error('输入正文不能超过128Ki字符');
   if (p.attachments!==undefined && (!Array.isArray(p.attachments)||p.attachments.some(a=>typeof a!=='string'))) throw Error('非法附件列表');
   const attachments=[...(p.attachments??[])];
+  const attachmentNames=attachmentNamesFor(attachments,p.attachmentNames);
   if (!p.text.trim() && !attachments.length) throw Error('消息内容不能为空');
   if (p.mode==='steer' && attachments.length) throw Error('带附件的消息只能排队');
   if (p.mode==='steer' && (typeof p.runId!=='string'||!INPUT_ID_RE.test(p.runId))) throw Error('补充指示需要当前runId');
@@ -31,7 +33,7 @@ export function normalizeInput(p: InputSend): InputSend {
   for (const k of ['providerId','modelGroupId'] as const) if (p[k]!==undefined && (typeof p[k]!=='string'||!p[k])) throw Error('非法模型选择');
   if (p.thinkingLevel!==undefined && !['off','low','medium','high','xhigh','max'].includes(p.thinkingLevel)) throw Error('非法推理档位');
   if (p.maxOutputTokens!==undefined && (!Number.isSafeInteger(p.maxOutputTokens)||p.maxOutputTokens<=0)) throw Error('maxOutputTokens 必须是正整数');
-  return {sessionId:p.sessionId, messageId:p.messageId, mode:p.mode, text:p.text, attachments,
+  return {sessionId:p.sessionId, messageId:p.messageId, mode:p.mode, text:p.text, attachments, ...(attachmentNames?{attachmentNames}:{}),
     ...(p.mode==='steer'?{runId:p.runId}:{}), ...(p.providerId!==undefined?{providerId:p.providerId}:{}),
     ...(p.modelGroupId!==undefined?{modelGroupId:p.modelGroupId}:{}), ...(p.thinkingLevel!==undefined?{thinkingLevel:p.thinkingLevel}:{}),
     ...(p.maxOutputTokens!==undefined?{maxOutputTokens:p.maxOutputTokens}:{})};

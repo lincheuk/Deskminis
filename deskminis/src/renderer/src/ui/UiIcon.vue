@@ -54,6 +54,9 @@ const P: Record<string, string> = {
   key: '<circle cx="8" cy="14" r="3.8"/><path d="M10.8 11.2L19 3h2.5v2.5L20 7l-1.5-1.5"/>',
   puzzle: '<path d="M9.5 4.5h5v2a2 2 0 104 0v2h2v5h-2a2 2 0 100 4h2v2h-5v-2a2 2 0 10-4 0v2h-5v-5h2a2 2 0 100-4h-2v-6z"/>',
   at: '<circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 006 0v-1a10 10 0 10-4 8"/>',
+  // 「+」菜单：回形针（添加文件或照片）、方框里一道斜线（斜杠命令）
+  paperclip: '<path d="M20 11.5l-7.8 7.8a5 5 0 01-7.1-7.1l8.2-8.2a3.4 3.4 0 014.8 4.8l-8.1 8.1a1.8 1.8 0 01-2.5-2.5l7.4-7.4"/>',
+  slash: '<rect x="4" y="4" width="16" height="16" rx="3.5"/><path d="M14 8.5l-4 7"/>',
 };
 
 const props = withDefaults(defineProps<{ name: string; size?: number }>(), { size: 16 });

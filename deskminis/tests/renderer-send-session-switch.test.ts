@@ -39,6 +39,8 @@ import * as atFilesModule from '../src/renderer/src/lib/composer/at-files';
 import * as downsampleModule from '../src/renderer/src/lib/attach/downsample';
 import * as bindingModule from '../src/renderer/src/lib/models/binding';
 import * as welcomeAssistantModule from '../src/renderer/src/lib/welcome/assistant';
+import * as sharedPartsModule from '../src/shared/parts';
+import * as sharedAttachmentsModule from '../src/shared/attachments';
 import { stripComments } from './strip-comments';
 
 const { useChat } = chatModule;
@@ -218,6 +220,8 @@ const COMPOSER_DEPS: Record<string, unknown> = {
   '../lib/attach/downsample': downsampleModule,
   '../lib/models/binding': bindingModule,
   '../lib/welcome/assistant': welcomeAssistantModule, // W2b-4 起 send() 按欢迎页选择套用助手
+  '@shared/parts': sharedPartsModule, // 文件附件：分图片与别的文件（isImageMime）
+  '@shared/attachments': sharedAttachmentsModule, // 文件附件：读文件之前按大小上限拦
   './InputQueue.vue': { default: {} }, // This harness executes setup; child rendering is covered by the browser fixture.
   './UiIcon.vue': { default: {} }, // 只跑 setup、不渲染，子组件用空壳
   './ModelBar.vue': { default: {} }, // 阶段 2 新界面：默认模型菜单从欢迎页挪进输入卡（hero 形态的模型按钮点开）。同上，只跑 setup，空壳即可

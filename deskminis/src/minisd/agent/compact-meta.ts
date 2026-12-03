@@ -17,6 +17,7 @@ import {
 import { anchorIndexOf, carriedUserTurns, isUselessSummary, isUserTurn } from './compact-turns';
 import { sanitizeLiteral } from './sanitize';
 import { PLAN_TOOL_NAME, readPlanSteps, type PlanStep } from '../../shared/plan';
+import { isFileRef, isImageMime } from '../../shared/parts';
 
 // ───────────────────────── 提示词 ─────────────────────────
 
@@ -212,15 +213,21 @@ export function latestPlan(history: RawMessage[], toIdx: number): PlanStep[] | n
   return null;
 }
 
-/** 一条用户回合的文字：各 text 段以换行相连；纯图片消息写「[图片 文件名]」。 */
+/** 一条用户回合的文字：各 text 段以换行相连；只有附件的消息写「[图片 文件名]」「[附件 文件名]」。 */
 export function userTurnText(m: RawMessage): string {
   const texts = m.parts.filter(p => p.type === 'text').map(p => String(p.value ?? '')).filter(t => t.trim());
   if (texts.length > 0) return texts.join('\n');
-  return m.parts.filter(p => p.type === 'mediaRef').map(p => `[图片 ${mediaName(p.value)}]`).join(' ');
+  return m.parts.filter(p => p.type === 'mediaRef').map(p => `[${mediaLabel(p.value)}]`).join(' ');
 }
+/** 附件叫什么：有原文件名用原文件名，没有就用落盘的名字。原文件名是用户给的（也可能是别的设备同步来的），
+ *  会写进请求，先按单行值消毒：换行、零宽与双向控制字符不带进去。 */
 export function mediaName(v: unknown): string {
   const x = v as { relativePath?: string; originalFileName?: string };
-  return x.originalFileName || basename(String(x.relativePath ?? ''));
+  return (x.originalFileName && sanitizeLiteral(x.originalFileName)) || basename(String(x.relativePath ?? ''));
+}
+/** 「图片 文件名」或「附件 文件名」：能当图片块发的四种类型叫图片，其余都是附件。 */
+export function mediaLabel(v: unknown): string {
+  return `${isImageMime((v as { mimeType?: unknown }).mimeType) ? '图片' : '附件'} ${mediaName(v)}`;
 }
 
 /**
@@ -239,7 +246,7 @@ export function collectEvidence(history: RawMessage[], toIdx: number, toolKindOf
     const clipped = full.length > max;
     // 头尾两个切点都不切半个代理对（见 clipTo / tailOf）
     const text = clipped ? `${clipTo(full, COMPACT_CAPS.instructionHead)}…${tailOf(full, COMPACT_CAPS.instructionTail)}` : full;
-    return { messageId: m.id, text, clipped, images: m.parts.filter(p => p.type === 'mediaRef').length };
+    return { messageId: m.id, text, clipped, images: m.parts.filter(p => p.type === 'mediaRef' && !isFileRef(p)).length };
   });
 
   const changes = new Map<string, FileChange>();
