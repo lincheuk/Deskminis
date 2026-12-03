@@ -225,8 +225,18 @@ describe('计划的一步归到哪个子代理：按委派发出时计划里进�
 describe('agentState：一行此刻的状态', () => {
   const row = (status: StepStatus, fromCard = false) => ({ status, fromCard });
 
-  it('六个状态词', () => {
-    expect(AGENT_STATE_TEXT).toEqual({ queued: '待开始', running: '进行中', waiting: '等你批准', ok: '完成', failed: '失败', interrupted: '已中断 · 结果未知' });
+  it('七个状态词', () => {
+    expect(AGENT_STATE_TEXT).toEqual({ queued: '待开始', running: '进行中', waiting: '等你批准', ok: '完成', failed: '失败', stopped: '已停止', interrupted: '已中断 · 结果未知' });
+  });
+
+  it('用户按了停止：委派的结果落成 cancelled，这一行是「已停止」，不是「失败」', () => {
+    const messages = [user('u1', '查'), asst('a1', delegate('S1', '甲')), carrier('r1', result('S1', false, '[已取消]', { status: 'cancelled' }))];
+    const [r] = collectAgents(messages, [], false);
+    expect(r.status).toBe('stopped');
+    expect(AGENT_STATE_TEXT[agentState(r, {}, false)]).toBe('已停止');
+    // 实时卡：toolEnd 带来同一个 status
+    const live = collectAgents([user('u1', '查')], [{ name: SUBAGENT_TOOL_NAME, input: JSON.stringify({ tool_title: '甲', task: '查' }), messageId: 'a1', index: 0, success: false, status: 'cancelled', output: '[已取消]' }], true);
+    expect(live.map(x => x.status)).toEqual(['stopped']);
   });
 
   it('结果已经在父会话记录里：按结果说话，不看别的', () => {
@@ -374,6 +384,11 @@ describe('buildTurns：委派单独成块，不并进步骤组', () => {
       expect(listedInFlow(SUBAGENT_TOOL_NAME, status)).toBe(false);
       expect(listedInFlow('file_read', status)).toBe(true);
       expect(listedInFlow(PLAN_TOOL_NAME, status)).toBe(status === 'failed');
+    }
+    // 被停下的 plan_update 也列，写「已停止」
+    for (const status of ['stopped'] as const) {
+      expect(listedInFlow(SUBAGENT_TOOL_NAME, status)).toBe(false);
+      expect(listedInFlow(PLAN_TOOL_NAME, status)).toBe(true);
     }
   });
 });

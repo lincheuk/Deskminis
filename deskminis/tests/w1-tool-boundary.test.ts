@@ -141,7 +141,8 @@ describe('W1 provider request boundary', () => {
     const f = fixture(testTool(async () => ({ output: raw, success: true })));
     const p = new Capture(n => n === 1 ? call() : answer);
     const events = await f.run(p, { offloadEngine: new OffloadEngine(f.paths) });
-    expect(events.find(e => e.kind === 'toolEnd')).toEqual({ kind: 'toolEnd', toolUseId: 'T', output: raw, success: true });
+    // 改锚（申报）：旧——toolEnd 只有 toolUseId / success / output；新——多带 status（与这一步落库的 toolResult.status 同一个值，界面靠它认出被停下的）；意图不变：事件里的 output 是原样的、不带包装
+    expect(events.find(e => e.kind === 'toolEnd')).toEqual({ kind: 'toolEnd', toolUseId: 'T', output: raw, success: true, status: 'success' });
     const offload = join(f.paths.sessionBucket(f.sessionId, 'offloads'), 'T.txt');
     expect(readFileSync(offload)).toEqual(Buffer.from(raw));
     const stored = f.outputs()[0];

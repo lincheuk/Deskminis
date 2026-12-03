@@ -16,7 +16,7 @@ import { countsText, stepsSummary } from '../lib/steps/summary';
 interface Step { name: string; title: string; status: StepStatus; output?: string | null; input?: string }
 const props = defineProps<{ steps: Step[] }>();
 const open = ref(false);
-const statusLabel: Record<StepStatus, string> = { pending: '进行中', ok: '成功', failed: '失败', interrupted: '已中断 · 结果未知' };
+const statusLabel: Record<StepStatus, string> = { pending: '进行中', ok: '成功', failed: '失败', stopped: '已停止', interrupted: '已中断 · 结果未知' };
 const summary = computed(() => stepsSummary(props.steps));
 /** W2b-11a：没等到结果、回合已经不在跑的步骤（引擎崩溃、强退时正在执行的那几步）单独计数：
  *  它不是失败（工具可能已经做完了，只是结果没落库），更不是成功。失败与中断收起时也要看得见。 */

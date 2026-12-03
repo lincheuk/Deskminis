@@ -5,8 +5,9 @@
  *  模型那一侧 pairToolResults 早就给它们补了「[工具执行被中断，结果未知]」，只有界面还说它们成功了
  *  （OpenCode V2 研读报告 §2「历史回合里没有结果的工具」）。
  *
- *  四种状态：
+ *  五种状态：
  *  - ok / failed：配到了结果，按 success 分。只有 success === false 才算失败——与原判据一致，老库里没有 success 字段的结果照旧算成功；
+ *  - stopped：用户按了停止，这一步被停下或没轮到（落库与 toolEnd 的 status 都是 cancelled）。它没有出错，不写成失败；
  *  - interrupted：没配到结果，而它所在的回合已经不在跑了——执行被打断，工具可能做完了也可能没做，结果不知道；
  *  - pending：没配到结果，所在回合还在跑——结果还没到是正常的。N25 起用品牌色脉冲点与成功区分；
  *    回合结束后 open() 重取历史就有结果了。
@@ -18,7 +19,7 @@
 import { PLAN_TOOL_NAME } from '@shared/plan';
 import { SUBAGENT_TOOL_NAME } from '@shared/subagent';
 
-export type StepStatus = 'ok' | 'failed' | 'interrupted' | 'pending';
+export type StepStatus = 'ok' | 'failed' | 'stopped' | 'interrupted' | 'pending';
 
 /** 一步配到的工具结果：success 原样带回（交给 stepStatus 判，只有 === false 算失败），output 给展开区显示。
  *  status（F05）：落库的 toolResult.status 原样带回。'unknown' = 引擎在这一步执行期间停了，重启后补的结果——
@@ -50,8 +51,12 @@ export function toolResultsById(messages: readonly { role?: unknown; parts?: unk
  *  turnLive：这一步所在的回合是否还在跑。 */
 export function stepStatus(result: { success?: unknown; status?: unknown } | null | undefined, turnLive: boolean): StepStatus {
   // F05：结果未知的一步（重启后补的结果）与「没配到结果」同一种呈现——已中断 · 结果未知，与回合是否在跑无关。
-  // 右栏「改动」清单沿用同一判定：结果未知的写入不列。其余 status（cancelled、failed、没有这个字段的老结果）照旧只看 success
-  if (result) return result.status === 'unknown' ? 'interrupted' : result.success === false ? 'failed' : 'ok';
+  // 右栏「改动」清单沿用同一判定：结果未知、被停下的写入都不列。其余 status（failed、没有这个字段的老结果）只看 success
+  if (result) {
+    if (result.status === 'unknown') return 'interrupted';
+    if (result.status === 'cancelled') return 'stopped';
+    return result.success === false ? 'failed' : 'ok';
+  }
   return turnLive ? 'pending' : 'interrupted';
 }
 
@@ -62,13 +67,12 @@ export function stepStatus(result: { success?: unknown; status?: unknown } | nul
  *
  *  plan_update 成功的不列：模型每做完一步就调一次，五步的任务会多出六七行「更新计划」，把真正做事的步骤冲散；
  *  计划本身在右栏「计划」里（lib/plan/collect 直接读消息，不经过这里）。
- *  失败的照常列，判据和别的工具一样是 success === false。多数是模型给的清单引擎没认——出了错，不该藏；
- *  没执行就落了失败结果的也在内：同一批里排在 shell 之后、还没轮到用户就按了停止（落库 status 是 cancelled），被拒，等锁超时。
- *  被取消的不另外藏：实时回合的 toolEnd 只带 success、认不出取消，只在历史里藏的话这一行会先出现、重取历史后又消失。
+ *  失败的照常列，多数是模型给的清单引擎没认——出了错，不该藏；被拒、等锁超时也在内。
+ *  被停下的（stopped）也列：用户按了停止，那一步写「已停止」，和别的工具一样交代清楚。
  *  结果没到的（pending、interrupted）不列：先列出来、成功了再撤掉，行会闪一下；它没有副作用，中断了也没有要交代的。 */
 export function listedInFlow(name: unknown, status: StepStatus): boolean {
   if (name === SUBAGENT_TOOL_NAME) return false;
-  return name !== PLAN_TOOL_NAME || status === 'failed';
+  return name !== PLAN_TOOL_NAME || status === 'failed' || status === 'stopped';
 }
 
 /** 仅承载工具结果的合成 user 消息（后端用它回传 toolResult）：不是用户说的话，不开新回合。 */

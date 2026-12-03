@@ -25,7 +25,7 @@ export function sessionMarkdown(messages: readonly Message[], title: string, exp
   const out = ['# ' + (title || '新会话'), '> 由 DeskMinis 导出 · ' + localMinute(exportedAt)];
   if (!messages.length) return (out.concat('（这个会话还没有消息）').join('\n\n') + '\n').replace(/\r\n?/g, '\n');
   const results = toolResultsById(messages), turns: Turn[] = [];
-  const labels = { ok: '成功', failed: '失败', interrupted: '已中断', pending: '已中断' };
+  const labels = { ok: '成功', failed: '失败', stopped: '已停止', interrupted: '已中断', pending: '已中断' };
   for (const m of messages) {
     if (m.role === 'user' && !isResultCarrier(m)) { turns.push({ user: m, blocks: [] }); continue; }
     if (turns.length) turns[turns.length - 1].endedAt = m.createdAt;

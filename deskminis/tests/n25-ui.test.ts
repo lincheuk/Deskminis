@@ -115,6 +115,13 @@ describe('N25 step states and thought lifecycle', () => {
     expect(marks()).toEqual([['dot', '进行中'], ['dot', '进行中'], ['st', '成功']]);
     expect(words()).toEqual([['st bad', '失败'], ['st intr', '已中断 · 结果未知']]);
   });
+  it('stopped step (user pressed stop): counted apart from failures when collapsed, written as 已停止 when expanded', async () => {
+    const v = await view('StepGroup', { steps: ['failed', 'stopped'].map(status => ({ status, name: 'tool', title: status })) });
+    const words = () => v.render().filter(n => cls(n, 'st') && typeof n.children === 'string').map(n => [n.props!.class, n.children]);
+    expect(v.render().filter(n => (cls(n, 'bad') || cls(n, 'intr')) && typeof n.children === 'string').map(n => [cls(n, 'bad') ? 'bad' : 'intr', n.children])).toEqual([['bad', '1 步失败'], ['intr', '1 步已停止']]);
+    v.render().find(n => n.type === 'button')!.props!.onClick();
+    expect(words()).toEqual([['st bad', '失败'], ['st intr', '已停止']]);
+  });
   it('live thought stays open and aria disabled, history freely opens with original body then cleans without events', async () => {
     const live = await view('ThinkBlock', { text: 'live body', live: true });
     const button = () => live.render().find(n => n.type === 'button')!;

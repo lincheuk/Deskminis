@@ -148,8 +148,11 @@ describe('F05：结果未知的步骤（引擎在它执行期间停了，重启�
     expect(stepStatus({ success: false, status: 'unknown' }, true)).toBe('interrupted');
   });
 
-  it("status 是 'cancelled' / 'failed'：照旧按 success 判成失败；'success' 是成功", () => {
-    expect(stepStatus({ success: false, status: 'cancelled' }, false)).toBe('failed');
+  // 改锚（申报）：旧——'cancelled' 照旧按 success 判成失败；新——'cancelled' 判成 stopped（用户按了停止，写「已停止」，Veron 12-03 定）；
+  // 意图不变：status 决定的只有它自己那一种，'failed' / 'success' 判定不变
+  it("status 是 'cancelled'：已停止，不算失败；'failed' 是失败；'success' 是成功", () => {
+    expect(stepStatus({ success: false, status: 'cancelled' }, false)).toBe('stopped');
+    expect(stepStatus({ success: false, status: 'cancelled' }, true)).toBe('stopped');
     expect(stepStatus({ success: false, status: 'failed' }, true)).toBe('failed');
     expect(stepStatus({ success: true, status: 'success' }, false)).toBe('ok');
   });
@@ -173,6 +176,7 @@ describe('F05：结果未知的步骤（引擎在它执行期间停了，重启�
     expect(results.get('OLD')).toEqual({ success: true, output: '旧结果' });
     // 配到的结果交给 stepStatus：结果未知的一步在历史里显示为「已中断 · 结果未知」
     expect(stepStatus(results.get('U'), false)).toBe('interrupted');
-    expect(stepStatus(results.get('C'), false)).toBe('failed');
+    // 改锚（申报）：旧——被取消的一步判成 failed；新——判成 stopped；意图不变：配到的结果交给 stepStatus 判
+    expect(stepStatus(results.get('C'), false)).toBe('stopped');
   });
 });

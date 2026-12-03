@@ -4,7 +4,7 @@
  *  面板里没有批准条（批准条挂载就抢焦点，焦点在卡里时 Esc 就是拒绝），等批准时只在状态行说一句批准条在哪。
  *
  *  过程没有本机记录（messages 为 null）分三种，不说假话：
- *  做完了——过程只保存在发起它的设备上，给出交回的要点；没做完（失败、取消、中断）——只有那条结果的文字，
+ *  做完了——过程只保存在发起它的设备上，给出交回的要点；被停下的——没有过程记录（头部已写「已停止」）；没做完（失败、中断）——只有那条结果的文字，
  *  任务为空被退回、没轮到就被取消的委派本来就没有过程；结果还没到——还没开始，「待开始」。 */
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { RawMessage } from '@shared/types';
@@ -86,6 +86,8 @@ onBeforeUnmount(() => taskObserver?.disconnect());
         <!-- 结果还没到、本机也没有记录：头部的状态词已经说了它在哪一步（重载后分不清在做还是排队，统一写「进行中」），
              这里只说事实，不另写一个状态，免得和头部打架 -->
         <p v-else-if="props.call.status === 'pending'" class="anote">还没有过程记录</p>
+        <!-- 被停下的：头部已经写了「已停止」，结果的文字只是「[已取消]」，不再抄一遍 -->
+        <p v-else-if="props.call.status === 'stopped'" class="anote">没有过程记录</p>
         <p v-else-if="props.call.output" class="aresult">{{ props.call.output }}</p>
       </template>
       <section v-else class="asec">
@@ -97,8 +99,8 @@ onBeforeUnmount(() => taskObserver?.disconnect());
             <StepGroup v-else-if="b.kind === 'steps'" :steps="b.steps!" />
           </template>
           <p v-if="working" class="anote pulse">正在进行</p>
-          <!-- 没做完：过程停在哪是上面那些，为什么停在这一句（如「已达最大回合数 30」） -->
-          <p v-else-if="props.call.status !== 'ok' && props.call.status !== 'pending' && props.call.output" class="aresult">{{ props.call.output }}</p>
+          <!-- 没做完：过程停在哪是上面那些，为什么停在这一句（如「已达最大回合数 30」）。被停下的不写：头部的「已停止」就是原因 -->
+          <p v-else-if="props.call.status !== 'ok' && props.call.status !== 'pending' && props.call.status !== 'stopped' && props.call.output" class="aresult">{{ props.call.output }}</p>
         </div>
       </section>
     </div>

@@ -175,7 +175,9 @@ describe('历史回合（StageChat）', () => {
 });
 
 describe('被取消的 plan_update（同一批里排在 shell 之后，还没轮到用户就按了停止）', () => {
-  it('和别的工具一样列成失败的一步；实时回合里出现的这一行，重取历史（落库 status 是 cancelled）后还在，不会先出现再消失', async () => {
+  // 改锚（申报）：旧——被停下的写成「失败」（toolEnd 不带 status，认不出取消）；新——toolEnd 带 status: 'cancelled'，两步都写「已停止」（Veron 12-03 定）；
+  // 意图不变：被停下的 plan_update 和别的工具一样列出来，实时回合里出现的这一行重取历史后还在、样子不变
+  it('和别的工具一样列成「已停止」的一步；实时回合里出现的这一行，重取历史（落库 status 是 cancelled）后还在，不会先出现再消失', async () => {
     chat.messages = [user('u1', '重启服务')] as Chat['messages'];
     chat.running = true;
     const historyNodes = await view('StageChat.vue'), liveNodes = await view('LiveTurn.vue');
@@ -183,10 +185,10 @@ describe('被取消的 plan_update（同一批里排在 shell 之后，还没轮
     chat.onEvent({ kind: 'toolStart', toolUseId: 'T1', name: 'shell', title: '重启', input: JSON.stringify({ tool_title: '重启' }) });
     chat.onEvent({ kind: 'toolStart', toolUseId: 'P1', name: PLAN_TOOL_NAME, title: '更新计划', input: JSON.stringify({ tool_title: '更新计划', steps: PLAN_STEPS }) });
     expect(rowsIn(liveNodes)).toEqual([['重启', 'pending']]);
-    // 用户按了停止：调度器给两步的都是「[已取消]」、success 为 false，toolEnd 不带 status
-    chat.onEvent({ kind: 'toolEnd', toolUseId: 'T1', success: false, output: '[已取消]' });
-    chat.onEvent({ kind: 'toolEnd', toolUseId: 'P1', success: false, output: '[已取消]' });
-    const shown: Row[] = [['重启', 'failed'], ['更新计划', 'failed']];
+    // 用户按了停止：调度器给两步的都是「[已取消]」、success 为 false，toolEnd 带着与落库相同的 status
+    chat.onEvent({ kind: 'toolEnd', toolUseId: 'T1', success: false, output: '[已取消]', status: 'cancelled' });
+    chat.onEvent({ kind: 'toolEnd', toolUseId: 'P1', success: false, output: '[已取消]', status: 'cancelled' });
+    const shown: Row[] = [['重启', 'stopped'], ['更新计划', 'stopped']];
     expect(rowsIn(liveNodes)).toEqual(shown);
     expect(rowsIn(historyNodes)).toEqual([]);
     // 回合收尾，历史重取回来（store 的 open() 同时清空卡片）：同样的两行换到历史回合里

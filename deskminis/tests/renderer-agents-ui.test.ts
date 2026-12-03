@@ -355,6 +355,18 @@ describe('面板的展示件（AgentPaneView）', () => {
     expect(r.words).toContain('完成');
   });
 
+  it('被停下（stopped）：头部「已停止」，过程照样在，末尾不再抄「[已取消]」；没有本机记录时只说没有过程记录', async () => {
+    const r = await view({ call: call('stopped', '[已取消]'), state: 'stopped', messages: record.slice(0, 3) });
+    expect(byClass(r.nodes, 'astate').map(text)).toEqual(['已停止']);
+    expect(byClass(r.nodes, 'aresult')).toEqual([]);
+    expect(r.words).not.toContain('[已取消]');
+    expect(kindNames(r.kinds)).toEqual(['ThinkBlock', 'StepGroup']);
+    const none = await view({ call: call('stopped', '[已取消]'), state: 'stopped', messages: null });
+    expect(none.words).toContain('没有过程记录');
+    expect(none.words).not.toContain('[已取消]');
+    expect(none.words).not.toContain('只保存在发起它的设备上');
+  });
+
   it.each([['failed', '失败'], ['interrupted', '已中断 · 结果未知']] as const)('%s：过程停在哪，末尾写为什么停（结果的文字）', async (status, word) => {
     const r = await view({ call: call(status, '已达最大回合数 30'), state: status, messages: record.slice(0, 3) });
     expect(byClass(r.nodes, 'astate').map(text)).toEqual([word]);

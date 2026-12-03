@@ -62,6 +62,13 @@ describe('步骤组的一句话（stepsSummary）', () => {
     expect(countsText(['ok', 'pending'])).toEqual([]);
     expect(countsText(['interrupted'])).toEqual([{ kind: 'interrupted', text: '1 步已中断' }]);
   });
+
+  it('被停下的另成一段，不算进失败：「1 步失败」「2 步已停止」「1 步已中断」', () => {
+    expect(countsText(['failed', 'stopped', 'stopped', 'interrupted'])).toEqual([
+      { kind: 'failed', text: '1 步失败' }, { kind: 'stopped', text: '2 步已停止' }, { kind: 'interrupted', text: '1 步已中断' },
+    ]);
+    expect(countsText(['stopped'])).toEqual([{ kind: 'stopped', text: '1 步已停止' }]);
+  });
 });
 
 describe('回合的过程与结论（splitTurn、turnEndText）', () => {
@@ -101,6 +108,9 @@ describe('回合的过程与结论（splitTurn、turnEndText）', () => {
     // 中断与停止都有时写中断：「结果不知道」不能被「已停止」盖掉
     expect(turnEndText([g('interrupted')], [t()], true)).toBe('已中断');
     expect(turnEndText([g('failed')], [], false)).toBe('未完成');
+    // 有步骤被停下（用户按了停止）：已停止；同时有中断的仍写中断
+    expect(turnEndText([g('ok', 'stopped')], [], false)).toBe('已停止');
+    expect(turnEndText([g('stopped'), a('interrupted')], [], false)).toBe('已中断');
   });
 });
 
@@ -187,9 +197,8 @@ describe('过程收起（StageChat）', () => {
     expect(sections(nodes()).map(headText)).toEqual([
       ['已完成', '用时 1 分 12 秒'],
       null,
-      // 改锚（申报）：旧——工具结果落成 cancelled 就算「已停止」；新——cancelled 也可能是崩溃后的收口写的，库里分不出，停在工具上一律「未完成」；
-      // 意图不变：收尾照实写，不把没按过的停止写成「已停止」。被取消的那一步仍算进失败（lib/steps/status 的 stepStatus 原有判定，见回报待定）
-      ['未完成', '用时 20 秒', '2 步失败'],
+      // 一步失败、一步被停下（落库 status 是 cancelled）：被停下的不算进失败，回合写「已停止」
+      ['已停止', '用时 20 秒', '1 步失败', '1 步已停止'],
       ['已中断', '用时 5 秒', '1 步已中断'],
       ['已停止', '用时 30 秒'],
     ]);

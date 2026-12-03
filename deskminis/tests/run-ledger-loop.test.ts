@@ -310,7 +310,19 @@ describe('F05 不传 recorder 时工具段与 F04 相同', () => {
   it('G7 事件序列与落库的 output / success 逐项相同；取消类结果的 status 不带时是 failed、带时是 cancelled', async () => {
     const bare = await play(false);
     const ledgered = await play(true);
-    expect(ledgered.events).toEqual(bare.events);
+    // 改锚（申报）：旧——两种跑法的事件逐项相同；新——toolEnd 多带 status，与这一步落库的 status 同一个值（取消类不带记录器是 failed、带时是 cancelled），
+    // 去掉它其余逐项相同；意图不变：不传 recorder 时工具段的事件与 F04 相同，status 跟落库走
+    const strip = (events: unknown[]): unknown[] => events.map(e => {
+      const ev = e as { kind: string; status?: unknown };
+      if (ev.kind !== 'toolEnd') return e;
+      const { status: _s, ...rest } = ev;
+      return rest;
+    });
+    expect(strip(ledgered.events)).toEqual(strip(bare.events));
+    for (const r of [bare, ledgered]) {
+      const ends = (r.events as { kind: string; toolUseId?: string; status?: string }[]).filter(e => e.kind === 'toolEnd').map(e => [e.toolUseId, e.status]);
+      expect(ends).toEqual(r.stored.map(s => [s.toolUseId, s.status]));
+    }
     expect(ledgered.stored.map(r => [r.toolUseId, r.output, r.success])).toEqual(bare.stored.map(r => [r.toolUseId, r.output, r.success]));
     expect(bare.stored.map(r => [r.toolUseId, r.status])).toEqual([['OK', 'success'], ['BAD', 'failed'], ['C1', 'failed'], ['C2', 'failed']]);
     expect(ledgered.stored.map(r => [r.toolUseId, r.status])).toEqual([['OK', 'success'], ['BAD', 'failed'], ['C1', 'cancelled'], ['C2', 'cancelled']]);

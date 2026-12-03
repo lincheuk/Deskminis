@@ -62,12 +62,15 @@ export function stepsSummary(steps: readonly { name: string; status: StepStatus;
   }).join('，');
 }
 
-/** 失败、中断各几步，各成一段（没有的不写）：「1 步失败」「2 步已中断」。kind 给步骤组区分两种（失败与中断不是一回事）。 */
-export function countsText(statuses: readonly StepStatus[]): { kind: 'failed' | 'interrupted'; text: string }[] {
-  const out: { kind: 'failed' | 'interrupted'; text: string }[] = [];
+/** 失败、停下、中断各几步，各成一段（没有的不写）：「1 步失败」「1 步已停止」「2 步已中断」。
+ *  kind 给步骤组区分：只有失败是出了错，停下是用户按的、中断是结果不知道，三者不是一回事。 */
+export function countsText(statuses: readonly StepStatus[]): { kind: 'failed' | 'stopped' | 'interrupted'; text: string }[] {
+  const out: { kind: 'failed' | 'stopped' | 'interrupted'; text: string }[] = [];
   const failed = statuses.filter(s => s === 'failed').length;
+  const stopped = statuses.filter(s => s === 'stopped').length;
   const interrupted = statuses.filter(s => s === 'interrupted').length;
   if (failed) out.push({ kind: 'failed', text: `${failed} 步失败` });
+  if (stopped) out.push({ kind: 'stopped', text: `${stopped} 步已停止` });
   if (interrupted) out.push({ kind: 'interrupted', text: `${interrupted} 步已中断` });
   return out;
 }
@@ -89,11 +92,12 @@ export function processStatuses(process: readonly Block[]): StepStatus[] {
 }
 
 /** 做完的回合怎么收的尾，照实写：
- *  有步骤没等到结果引擎就停了 → 已中断；回复流到一半被中止（stopped，见 lib/steps/turns）→ 已停止；
+ *  有步骤没等到结果引擎就停了 → 已中断；回复流到一半被中止（stopped，见 lib/steps/turns），或有步骤被停下 → 已停止；
  *  没有结论（最后停在工具上：出了错，或在工具上停了；错误本身不落库，说明在对话底部的错误条里）→ 未完成；其余 → 已完成。
  *  中断排在停止前面：中断说的是「结果不知道」，比「停了」更要紧，两样都有时不能让「已停止」把它盖掉。 */
 export function turnEndText(process: readonly Block[], conclusion: readonly Block[], stopped: boolean): string {
-  if (processStatuses(process).includes('interrupted')) return '已中断';
-  if (stopped) return '已停止';
+  const statuses = processStatuses(process);
+  if (statuses.includes('interrupted')) return '已中断';
+  if (stopped || statuses.includes('stopped')) return '已停止';
   return conclusion.length ? '已完成' : '未完成';
 }

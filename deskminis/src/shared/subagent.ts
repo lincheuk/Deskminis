@@ -36,7 +36,7 @@ export function readSubagentTask(input: unknown): SubagentTask | null {
 /** 子代理发给界面的事件，包在父运行的 chat.event 里：{ kind: 'agent', agent: <agentKey>, event }。
  *  包一层是因为现有消费方只看最外层的 kind：子代理的结束不会被当成父运行的结束，也不会清父的流式尾巴。
  *  messagePersisted：子代理的记录里落了一条消息（任务说明落库时发第一条，等于「开始了」），界面据此重取；
- *  end：这个子代理做完了（同一批里先做完的不用等整批的 toolEnd）。 */
+ *  end：这个子代理做完了或没做完（同一批里先做完的不用等整批的 toolEnd）；被用户停下的不发，由 toolEnd 的 status 说。 */
 export type AgentEvent =
   | { kind: 'messagePersisted'; messageId: string }
   | { kind: 'end'; success: boolean };

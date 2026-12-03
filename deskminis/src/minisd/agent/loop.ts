@@ -43,7 +43,8 @@ export type LoopEvent =
   // messageId / index：这次调用是「哪条 assistant 消息（刚落库的那条）的第几个 toolUse（从 0 起）」。
   // toolUseId 认不出一次调用——OpenAI 兼容端点逐轮重复（每轮都是 call_0）或给空串是常态；界面用 agentKey(messageId, index) 区分
   | { kind: 'toolStart'; toolUseId: string; name: string; title: string; input: string; messageId: string; index: number }
-  | { kind: 'toolEnd'; toolUseId: string; success: boolean; output: string }
+  /** status 与这一步落库的 toolResult.status 同一个值：界面靠它把用户按停止停下的（cancelled）和出错的分开写。 */
+  | { kind: 'toolEnd'; toolUseId: string; success: boolean; output: string; status: 'success' | 'failed' | 'cancelled' | 'unknown' }
   | { kind: 'messagePersisted'; messageId: string }
   // outputLimit（F02）：只在 stopReason === 'maxTokens' 且这次请求有预算时带——截断时说得出这次 max_tokens 是多少、为什么是这个数
   | { kind: 'turnEnd'; stopReason: StopReason; outputLimit?: OutputLimitInfo }
@@ -1661,12 +1662,12 @@ export async function* runAgentLoop(store: ChatStore, opts: RunOptions): AsyncGe
       // 卸载桶跟执行身份走：模型用 file_read 读回时路径按 toolContext.sessionId 解析，写在别处就读不回
       const fin = s?.output ?? finalizeToolOutput(opts.offloadEngine, opts.toolContext.sessionId, c, outcome);
       if (fin.offloadedPath) yield { kind: 'offloaded', toolUseId: c.toolUseId, relativePath: fin.offloadedPath };
-      // toolEnd 事件广播替换前完整 output（UI 可见）；落库的是 outputToStore（可能是桩，或封顶后的读回内容）
-      yield { kind: 'toolEnd', toolUseId: c.toolUseId, success: outcome.success, output: outcome.output };
       // 落库 status：带记录器按账本终态（取消类写 cancelled）；不带记录器保持 F04 的二值
       const status = opts.recorder
         ? toolResultStatusOf(s?.state ?? terminalOf({ end, started, success: outcome.success }, aborted).state)
         : (outcome.success ? 'success' : 'failed');
+      // toolEnd 事件广播替换前完整 output（UI 可见）；落库的是 outputToStore（可能是桩，或封顶后的读回内容）
+      yield { kind: 'toolEnd', toolUseId: c.toolUseId, success: outcome.success, output: outcome.output, status };
       resultParts.push({ type: 'toolResult', value: { toolUseId: c.toolUseId, output: fin.outputToStore, success: outcome.success, status } });
       // 不带记录器时仍按真实终态计数；保留旧落库的二值 status 契约。
       const guardStatus = toolResultStatusOf(s?.state ?? terminalOf({ end, started, success: outcome.success }, aborted).state);

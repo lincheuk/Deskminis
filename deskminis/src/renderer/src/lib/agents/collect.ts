@@ -54,7 +54,7 @@ export function agentCall(
 interface MsgLike { id: string; role?: unknown; parts?: unknown }
 /** 与 chat store toolCards 对齐的最小契约。input、messageId、index 在 toolStart 建卡时就有（store 的类型把它们标成可选）；
  *  success 与 output 在 toolEnd 时才有。 */
-interface ToolCardLike { name: string; input?: string; success?: boolean; output?: string; messageId?: string; index?: number }
+interface ToolCardLike { name: string; input?: string; success?: boolean; status?: string; output?: string; messageId?: string; index?: number }
 
 /** 按出现顺序给出这个会话里的每一次委派。lastTurnLive：messages 里最后一个回合是不是还在跑（useLastTurnLive）。
  *
@@ -127,9 +127,9 @@ export function agentByPlanStep(rows: readonly AgentRow[]): Map<string, string> 
 }
 
 /** 行尾的状态。 */
-export type AgentState = 'queued' | 'running' | 'waiting' | 'ok' | 'failed' | 'interrupted';
+export type AgentState = 'queued' | 'running' | 'waiting' | 'ok' | 'failed' | 'stopped' | 'interrupted';
 export const AGENT_STATE_TEXT: Record<AgentState, string> = {
-  queued: '待开始', running: '进行中', waiting: '等你批准', ok: '完成', failed: '失败', interrupted: '已中断 · 结果未知',
+  queued: '待开始', running: '进行中', waiting: '等你批准', ok: '完成', failed: '失败', stopped: '已停止', interrupted: '已中断 · 结果未知',
 };
 
 /** 一行此刻的状态。

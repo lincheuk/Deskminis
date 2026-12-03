@@ -602,7 +602,9 @@ describe('子运行：取消', () => {
     cancel(e, controller);
     const r = await withDeadline(done, 5000, '取消之后收尾');
     expect(results(e.store.listMessages(e.P))).toMatchObject([{ output: '[已取消]', success: false, status: 'cancelled' }]);
-    expect(r.frames.at(-1)!.event).toEqual({ kind: 'end', success: false });
+    // 被停下的不发 end（end 说不出「停下」）；整批以 toolEnd 收尾，status 是 cancelled，界面按它写「已停止」
+    expect(r.frames.map(f => f.event.kind)).not.toContain('end');
+    expect(r.events.find(ev => ev.kind === 'toolEnd')).toMatchObject({ success: false, output: '[已取消]', status: 'cancelled' });
     const child = e.store.listSubagentMessages(e.P, callers(e)[0].id, 0)!;
     expect(child.map(m => [m.role, textOf(m)])).toEqual([['user', '慢慢查'], ['assistant', '查到一半']]);
     expect(e.db.prepare('SELECT state FROM agent_runs WHERE id=?').get(r.runId)).toEqual({ state: 'cancelled' });

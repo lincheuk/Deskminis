@@ -187,7 +187,7 @@ export const useChat = defineStore('chat', {
     streamingThinking: '' as string,
     // messageId / index：这次调用是哪条 assistant 消息的第几个工具调用（toolStart 带来）。那条消息在实时回合里还不在 messages 里，
     // 委派卡靠这一对值得到子代理的身份（lib/agents/collect）；toolUseId 在有的端点上逐轮重复，分不开两次委派
-    toolCards: [] as { toolUseId: string; name: string; title: string; output?: string; success?: boolean; startedAt?: number; endedAt?: number; input?: string; messageId?: string; index?: number }[],
+    toolCards: [] as { toolUseId: string; name: string; title: string; output?: string; success?: boolean; status?: string; startedAt?: number; endedAt?: number; input?: string; messageId?: string; index?: number }[],
     /** 当前会话里各个子代理此刻的进展，键是 agentKey。rev：它的记录里落过几条消息（面板据此重取）；done：它报了结束，值是做没做完。
      *  条目只在收到子代理的事件时才有：这一行开没开始、是不是先于整批做完，行的状态靠它细分（lib/agents/collect 的 agentState）。
      *  记的是「开始过、落过消息、结束过」这种不会变假的事实，键全局唯一，所以断线、装快照时不清，只在 open() 换会话时清空。 */
@@ -1810,7 +1810,7 @@ export const useChat = defineStore('chat', {
       else if (e.kind === 'toolStart') this.toolCards.push({ toolUseId: e.toolUseId, name: e.name, title: e.title, startedAt: Date.now(), input: e.input, messageId: e.messageId, index: e.index });
       // 记到最早一张还没有结果的同 id 卡上：toolUseId 逐轮重复的端点上，同一回合里第二次 call_0 的结果不能盖掉第一张卡；
       // 一批的 toolStart 先全部发出、toolEnd 再按调用顺序到，同一批里同 id 的几张卡也是这样逐张对上
-      else if (e.kind === 'toolEnd') { const c = this.toolCards.find(x => x.toolUseId === e.toolUseId && x.success === undefined); if (c) { c.output = e.output; c.success = e.success; c.endedAt = Date.now(); } }
+      else if (e.kind === 'toolEnd') { const c = this.toolCards.find(x => x.toolUseId === e.toolUseId && x.success === undefined); if (c) { c.output = e.output; c.success = e.success; c.status = e.status; c.endedAt = Date.now(); } }
       // 子代理的事件包在父运行的事件里（shared/subagent 的 AgentFrame）：它落了一条消息、它做完了。只记进 agentNow，
       // 不碰 streamingText / toolCards / running——那些是主代理这个回合的，子代理结束不是回合结束。
       // 结束可以先于任何一条落库通知被本窗口看到（重载、切回来之后才收到），所以条目不一定已经在；

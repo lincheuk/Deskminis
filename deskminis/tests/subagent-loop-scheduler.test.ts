@@ -305,7 +305,8 @@ describe('循环：工具白名单是每轮现判的谓词', () => {
     expect(e.tools.get('late_tool')).toBe(late);
     expect(provider.listed).toEqual([['allowed', 'fx_pure'], ['allowed', 'fx_pure'], ['allowed', 'fx_pure']]);
     expect(lateRan).toBe(0);
-    expect(toolEndOf(events, 'L')).toEqual({ kind: 'toolEnd', toolUseId: 'L', success: false, output: '本会话没有启用工具 late_tool，没有执行' });
+    // 改锚（申报）：旧——toolEnd 只有 toolUseId / success / output；新——多带 status（与这一步落库的 toolResult.status 同一个值，界面靠它认出被停下的）；意图不变：白名单外的调用不执行，文案不变
+    expect(toolEndOf(events, 'L')).toEqual({ kind: 'toolEnd', toolUseId: 'L', success: false, output: '本会话没有启用工具 late_tool，没有执行', status: 'failed' });
     expect(toolEndOf(events, 'A')).toMatchObject({ success: true, output: 'ok' });
     expect(toolEndOf(events, 'N')).toMatchObject({ success: true });
   });

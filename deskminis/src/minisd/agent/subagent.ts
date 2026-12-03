@@ -75,7 +75,7 @@ export function childSlots(parent: SlotOptions): { fallback(e: Extract<LoopEvent
  *  - 没做完（回合用完、模型请求失败）：success: false，写原因，加它停下前的最后一段输出（没有就写「没有」）；
  *  - 被取消：「[已取消]」（与调度器的取消文案一致）。
  * 事件只转发两种（AgentFrame）：messagePersisted（任务说明落库时发第一条，之后子循环每落一条转发一条，都在落库之后）
- * 与 end（算出结果之后、返回之前）。逐字增量、子循环的 toolStart / retry / turnEnd / error 不转发：裸的 turnEnd / error 会被当成父运行的终态。
+ * 与 end（算出结果之后、返回之前；被取消时不发）。逐字增量、子循环的 toolStart / retry / turnEnd / error 不转发：裸的 turnEnd / error 会被当成父运行的终态。
  */
 export async function runSubagent(deps: SubagentDeps, call: SubagentCall): Promise<ToolOutcome> {
   const agent: AgentRef = { key: agentKey(call.messageId, call.index), title: call.title };
@@ -98,7 +98,9 @@ export async function runSubagent(deps: SubagentDeps, call: SubagentCall): Promi
     if (e.kind === 'messagePersisted') emit(e);
     else if (e.kind === 'error') failure = e.message;
   }
-  const outcome = signal.aborted ? { output: '[已取消]', success: false } : resultOf(call.title, lastText(store.listMessages(history)), failure);
+  // 被取消时不发 end：end 只说做没做完，说不出「停下」；整批随即以 toolEnd（status: cancelled）收尾，界面按它写「已停止」
+  if (signal.aborted) return { output: '[已取消]', success: false };
+  const outcome = resultOf(call.title, lastText(store.listMessages(history)), failure);
   emit({ kind: 'end', success: outcome.success });
   return outcome;
 }
