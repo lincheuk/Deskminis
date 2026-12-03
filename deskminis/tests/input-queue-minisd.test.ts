@@ -208,4 +208,24 @@ describe('F07 production inbox',()=>{
     expect(rows(engine.dataDir,sid)).toMatchObject([{input_id:'with-file',state:'delivered'}]);
   },40000);
 
+  // 那句话里的路径模型真的用得上：file_read 按这条本机绝对路径读本会话附件目录下的文件，读得到正文，也不弹批准
+  // （attachments 是当前会话的免审桶，tools/data-gate.ts）。弹了批准的话这一轮会一直挂着，等不到结束
+  it('E13 the path line is usable: file_read on that absolute path returns the file text, with no permission card',async()=>{
+    const scripts:Record<string,GatedStep[]>={};
+    const {engine,llm,c}=await boot(scripts);const sid=await session(c);
+    const bucket=join(engine.dataDir,'sessions',sid,'attachments'),abs=join(bucket,'paste-1-0a1b2c3d.txt');
+    mkdirSync(bucket,{recursive:true});writeFileSync(abs,'第一行\nNOTES-BODY-READ-BY-TOOL');
+    // 剧本在会话建好之后才写得出来（路径里有会话 id）；端点每次请求现查剧本
+    scripts.S1=[{tools:[{name:'file_read',input:{path:abs,tool_title:'读附件'}}]},{text:'读到了'}];
+    await good(c,'chat.prompt',{sessionId:sid,text:'[[S1]] 读一下',attachments:['attachments/paste-1-0a1b2c3d.txt'],
+      attachmentNames:{'attachments/paste-1-0a1b2c3d.txt':'notes.txt'}});
+    await waitFor('run ended',()=>ended(c,sid));
+    expect(llm.hitsOf('S1')).toHaveLength(2);
+    const first=JSON.stringify(llm.hitsOf('S1')[0].messages);
+    expect(first).toContain(JSON.stringify(`[附件 notes.txt（${Buffer.byteLength('第一行\nNOTES-BODY-READ-BY-TOOL')} B）没有随消息附上内容，需要时按路径读取：${abs}]`).slice(1,-1));
+    expect(first).not.toContain('NOTES-BODY-READ-BY-TOOL');
+    expect(JSON.stringify(llm.hitsOf('S1')[1].messages.filter((m:any)=>m.role==='tool'))).toContain('NOTES-BODY-READ-BY-TOOL');
+    expect(c.notifications.filter(n=>n.method==='permission.request')).toEqual([]);
+  },40000);
+
 });
