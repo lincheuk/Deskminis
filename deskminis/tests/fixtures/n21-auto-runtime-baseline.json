@@ -415,14 +415,13 @@
             "reason": "模型支持视频输入，但DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "supported",
             "catalog": {
               "value": true,
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "protocol-missing",
-            "reason": "模型支持PDF 输入，但DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented"
           }
         },
         "output": {
@@ -585,14 +584,14 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "unsupported",
             "catalog": {
               "value": false,
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented",
+            "reason": "当前端点的目录记录标注不支持PDF 输入"
           }
         },
         "output": {
@@ -749,14 +748,14 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "unsupported",
             "catalog": {
               "value": false,
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented",
+            "reason": "当前端点的目录记录标注不支持PDF 输入"
           }
         },
         "output": {
@@ -918,14 +917,14 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "unsupported",
             "catalog": {
               "value": false,
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented",
+            "reason": "当前端点的目录记录标注不支持PDF 输入"
           }
         },
         "output": {
@@ -1084,14 +1083,14 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "unsupported",
             "catalog": {
               "value": false,
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented",
+            "reason": "当前端点的目录记录标注不支持PDF 输入"
           }
         },
         "output": {
@@ -1255,14 +1254,14 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "unknown",
             "catalog": {
               "value": false,
               "source": "aggregate"
             },
             "endpoint": "unconfirmed",
-            "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented",
+            "reason": "跨服务商汇总里只有 1 家服务商有这个型号的记录、都标注不支持PDF 输入，不足 3 家，不据此判定当前端点"
           }
         },
         "output": {
@@ -1416,14 +1415,14 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "unknown",
             "catalog": {
               "value": false,
               "source": "aggregate"
             },
             "endpoint": "unconfirmed",
-            "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented",
+            "reason": "跨服务商汇总里只有 2 家服务商有这个型号的记录、都标注不支持PDF 输入，不足 3 家，不据此判定当前端点"
           }
         },
         "output": {
@@ -1573,13 +1572,13 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "unknown",
             "catalog": {
               "source": "none"
             },
             "endpoint": "unconfirmed",
-            "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented",
+            "reason": "目录没有PDF 输入的资料，当前端点未确认"
           }
         },
         "output": {
@@ -1736,7 +1735,7 @@
             },
             "endpoint": "unconfirmed",
             "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "reason": "Ollama 的 OpenAI 兼容端点不收 PDF 原件"
           }
         },
         "output": {
@@ -1892,14 +1891,14 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "unknown",
             "catalog": {
               "value": false,
               "source": "aggregate"
             },
             "endpoint": "unconfirmed",
-            "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented",
+            "reason": "跨服务商汇总里只有 1 家服务商有这个型号的记录、都标注不支持PDF 输入，不足 3 家，不据此判定当前端点"
           }
         },
         "output": {
@@ -2053,14 +2052,14 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "unknown",
             "catalog": {
               "value": false,
               "source": "aggregate"
             },
             "endpoint": "unconfirmed",
-            "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented",
+            "reason": "跨服务商汇总里只有 2 家服务商有这个型号的记录、都标注不支持PDF 输入，不足 3 家，不据此判定当前端点"
           }
         },
         "output": {
@@ -2207,13 +2206,13 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "unknown",
             "catalog": {
               "source": "none"
             },
             "endpoint": "unconfirmed",
-            "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented",
+            "reason": "目录没有PDF 输入的资料，当前端点未确认"
           }
         },
         "output": {
@@ -2370,14 +2369,14 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "unknown",
             "catalog": {
               "value": false,
               "source": "aggregate"
             },
             "endpoint": "unconfirmed",
-            "transport": "protocol-missing",
-            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
+            "transport": "implemented",
+            "reason": "跨服务商汇总里只有 2 家服务商有这个型号的记录、都标注不支持PDF 输入，不足 3 家，不据此判定当前端点"
           }
         },
         "output": {

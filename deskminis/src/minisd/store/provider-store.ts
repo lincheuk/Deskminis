@@ -111,7 +111,7 @@ export interface ProviderInstance {
   catalogProviderId?: string;
   /** F01：手动输出上限（max_tokens），只作用于本实例。 */
   maxOutputTokens?: number;
-  /** F01：手动能力修正，只作用于本实例；不能打开应用尚未实现的传输（音视频、PDF 原生输入、媒体生成）。 */
+  /** F01：手动能力修正，只作用于本实例；不能打开应用尚未实现的传输（音视频、Ollama 的 PDF 原件、媒体生成）。 */
   capabilityOverrides?: CapabilityOverrides;
 }
 

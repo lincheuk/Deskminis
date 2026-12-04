@@ -80,6 +80,8 @@ function geminiSegments(body: Obj): Segments {
     role: c.role,
     parts: list(c.parts).filter(p => {
       if (!p.inlineData) return true;
+      // PDF 原件（已剥成空串）按页另算，不当图片
+      if ((p.inlineData as Obj).mimeType === 'application/pdf') return false;
       images.push(Number((p.inlineData as Obj).data));
       return false;
     }).map(p => {
@@ -96,16 +98,17 @@ function geminiSegments(body: Obj): Segments {
   };
 }
 
-/** 每页按多少 token 计：Anthropic 的 PDF 文档说每页文字约 1,500–3,000，另外每页还按图片计一次。取 3,000 作整页的近似。 */
-const PDF_PAGE_TOKENS = 3000;
+/** 每页按多少 token 计。Gemini 文档写明每页 258；Anthropic 说每页文字约 1,500–3,000、另按图片计一次，
+ *  OpenAI 同样是文字加每页一张图、没给公式，两家都取 3,000 作整页的近似。 */
+const PDF_PAGE_TOKENS = (protocol: RuntimeModel['protocol']): number => protocol === 'gemini' ? 258 : 3000;
 /** 数不出页数时按体积折算：每 60 KB 算一页（文字为主的 PDF 每页通常更小，扫描件更大）。 */
 const PDF_BYTES_PER_PAGE = 60 * 1024;
 
 /** PDF 原件的 token 估算（不解析 PDF）：数页对象（/Type /Page，不含 /Pages）；页对象压在对象流里数不到时按体积折算。 */
-export function estimatePdfTokens(base64: string): MediaEstimate {
+export function estimatePdfTokens(protocol: RuntimeModel['protocol'], base64: string): MediaEstimate {
   const bytes = Buffer.from(base64, 'base64');
   const pages = bytes.toString('latin1').match(/\/Type\s*\/Page(?![a-zA-Z])/g)?.length || Math.max(1, Math.ceil(bytes.length / PDF_BYTES_PER_PAGE));
-  return { kind: 'pdf', tokens: pages * PDF_PAGE_TOKENS, basis: 'default' };
+  return { kind: 'pdf', tokens: pages * PDF_PAGE_TOKENS(protocol), basis: 'default' };
 }
 
 export function measureRequest(
@@ -121,7 +124,7 @@ export function measureRequest(
       if (p.type === 'toolResult') {
         const v = p.value as { pdfData?: string };
         if (v.pdfData === undefined) return p;
-        pdfs.push(estimatePdfTokens(v.pdfData));
+        pdfs.push(estimatePdfTokens(rt.protocol, v.pdfData));
         return { ...p, value: { ...v, pdfData: '' } };
       }
       if (p.type !== 'imageData') return p;

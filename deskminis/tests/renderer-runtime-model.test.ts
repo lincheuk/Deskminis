@@ -129,6 +129,26 @@ describe('F01 设置页规格卡：按运行时解析显示，三层交集', () 
     }));
   });
 
+  it('PDF 输入的手动修正：载入已有的、随查询带上、保存时发出；规格卡的 PDF 一行随修正', async () => {
+    const { bindings, mount } = await runSetup<SecBindings>(SEC, {}, scope);
+    mount();
+    bindings.startEdit({ id: 'P1', name: 'Gemini', kind: 'gemini', baseUrl: '', modelId: 'gem-v', capabilityOverrides: { pdfInput: false } });
+    expect(bindings.form.capPdf).toBe('off');
+    await settle();
+    expect(rpcCall).toHaveBeenCalledWith('provider.runtime.resolve', expect.objectContaining({ capabilityOverrides: { pdfInput: false } }));
+    expect(bindings.capabilityRows.value.find(r => r.label === 'PDF输入')).toMatchObject({ cap: { state: 'unsupported', manual: false } });
+    bindings.form.capPdf = 'on';
+    await bindings.submit();
+    expect(rpcCall).toHaveBeenCalledWith('provider.instances.update', expect.objectContaining({ id: 'P1', capabilityOverrides: { pdfInput: true } }));
+    // 目录没说收 PDF 的型号：标过才列出这一行
+    bindings.startEdit({ id: 'P2', name: '中转', kind: 'openai-compat', baseUrl: 'https://relay.example/v1', modelId: 'vision-model' });
+    await settle();
+    expect(bindings.capabilityRows.value.some(r => r.label === 'PDF输入')).toBe(false);
+    bindings.form.capPdf = 'on';
+    await settle();
+    expect(bindings.capabilityRows.value.find(r => r.label === 'PDF输入')).toMatchObject({ cap: { state: 'supported', manual: true } });
+  });
+
   it('模板：能力表三列（能力 / 当前接入 / 依据或原因），不合法的手动值照实显示「已忽略」', () => {
     const { template } = sfcBlocks(readFileSync(SEC, 'utf8').replace(/\r\n/g, '\n'), 'SecModels.vue');
     expect(template).toMatch(/v-for="row in capabilityRows"/);
@@ -136,6 +156,7 @@ describe('F01 设置页规格卡：按运行时解析显示，三层交集', () 
     expect(template).toMatch(/\{\{ row\.why \}\}/);
     expect(template).toMatch(/runtime\.overrides\.invalid\.join/);
     expect(template).toMatch(/v-model="form\.capImage"/);
+    expect(template).toMatch(/v-model="form\.capPdf"/);
   });
 });
 

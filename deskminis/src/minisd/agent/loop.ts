@@ -338,6 +338,8 @@ function mapPdfResults(messages: AgentMessage[], key: 'pdf' | 'pdfData', f: (v: 
  * 原件按路径现读，读不到（被删、被移走、同步来的消息路径是对端的）就照实说。cache 与图片共用 run 级缓存，键加前缀不撞。
  * 只读这一轮的结果也是边界：路径不再过 file_read 的权限门，这一轮的结果是本机这次运行的 file_read 刚写下的（过了门），
  * 更早轮次（包括同步来的）里的路径不读。
+ * 三家协议的写法：Anthropic 在 tool_result 里跟一个 document 块；OpenAI 兼容的 tool 消息只收文字，原件放进紧跟其后的
+ * user 消息（file 块）；Gemini 在同一条 user 内容里、functionResponse 之后跟 inlineData（函数结果里直接带文件只有 Gemini 3 收）。
  */
 function attachPdfs(messages: AgentMessage[], cache: Map<string, string | null>): AgentMessage[] {
   let turnStart = 0;
@@ -354,7 +356,8 @@ function attachPdfs(messages: AgentMessage[], cache: Map<string, string | null>)
       cache.set(key, data);
     }
     const data = cache.get(key);
-    return data ? { ...v, pdfData: data } : { ...v, output: `${v.output}\n[PDF 文件已不在原处，内容没有发送]` };
+    // 带原件时路径留着：OpenAI 兼容的 file 块要文件名（providers/openai.ts）
+    return data ? { ...v, pdf, pdfData: data } : { ...v, output: `${v.output}\n[PDF 文件已不在原处，内容没有发送]` };
   });
 }
 

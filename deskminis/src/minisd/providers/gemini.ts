@@ -77,6 +77,9 @@ export function buildGeminiBody(req: StreamRequest, modelId: string): Record<str
   const contents = req.messages.map(m => {
     const role = m.role === 'assistant' ? 'model' : 'user';
     const parts: GeminiPart[] = [];
+    // file_read 读到的 PDF：原件作为 inlineData 跟在这条内容的函数结果后面（loop 只在槽位能读 PDF 时才带 pdfData）。
+    // 不放进 functionResponse.parts：函数结果里带文件只有 Gemini 3 收，更早的型号整条 400
+    const pdfs: GeminiPart[] = [];
     for (const p of m.parts) {
       switch (p.type) {
         case 'text':
@@ -106,7 +109,8 @@ export function buildGeminiBody(req: StreamRequest, modelId: string): Record<str
           break;
         }
         case 'toolResult': {
-          const v = p.value as { toolUseId: string; output: string; success: boolean };
+          const v = p.value as { toolUseId: string; output: string; success: boolean; pdfData?: string };
+          if (v.pdfData !== undefined) pdfs.push({ inlineData: { mimeType: 'application/pdf', data: v.pdfData } });
           if (unsignedIds.has(v.toolUseId)) {
             parts.push({ text: `[历史工具结果] ${v.success ? '成功' : '失败'}: ${v.output}` });
             break;
@@ -118,6 +122,7 @@ export function buildGeminiBody(req: StreamRequest, modelId: string): Record<str
           break; // mediaRef 等类型 Gemini 路径暂不处理（M2a/UI 子计划范围）
       }
     }
+    parts.push(...pdfs);
     return { role, parts };
   }).filter(c => c.parts.length > 0); // Gemini 拒收空 content
 

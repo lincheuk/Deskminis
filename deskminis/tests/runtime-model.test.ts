@@ -154,7 +154,8 @@ describe('验收 3：目录支持、应用或端点没实现的能力标为不�
     expect(gem.input.video.reason).toContain('模型支持视频输入');
     expect(gem.input.video.reason).toContain('G03');
     expect(gem.input.audio.state).toBe('unavailable');
-    expect(gem.input.pdf).toMatchObject({ state: 'unavailable', catalog: { value: true } });
+    // 改锚（申报，PDF）：原先 PDF 输入在 Gemini 上不可用；file_read 现在把 PDF 原件发给三家协议，Gemini 官方端点确认支持
+    expect(gem.input.pdf).toMatchObject({ state: 'supported', transport: 'implemented', catalog: { value: true } });
     expect(gem.input.image.state).toBe('supported');
     expect(gem.output.text.state).toBe('supported');
     expect(gem.output.video).toMatchObject({ state: 'unavailable', catalog: { value: false, source: 'endpoint' } });

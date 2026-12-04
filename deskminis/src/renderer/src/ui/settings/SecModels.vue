@@ -34,7 +34,7 @@ type Tri = 'auto' | 'on' | 'off';
 
 const blank = {
   name: '', kind: 'openai-compat' as Kind, baseUrl: '', modelId: '', apiKey: '',
-  catalogProviderId: '', contextWindow: '', maxOutputTokens: '', capImage: 'auto' as Tri, capTools: 'auto' as Tri, capReasoning: 'auto' as Tri,
+  catalogProviderId: '', contextWindow: '', maxOutputTokens: '', capImage: 'auto' as Tri, capPdf: 'auto' as Tri, capTools: 'auto' as Tri, capReasoning: 'auto' as Tri,
 };
 const form = reactive({ ...blank });
 const editingId = ref('');
@@ -129,7 +129,8 @@ const capabilityRows = computed(() => {
   const push = (key: string, label: string, cap: Capability, extra = '') => rows.push({ key, label, cap, why: whyText(cap, [manualProvider, extra].filter(Boolean).join('；')) });
   if (r.input.text.state === 'unsupported' || r.input.text.state === 'unavailable') push('in-text', '文本输入', r.input.text);
   push('in-image', '图片输入', r.input.image);
-  for (const m of ['audio', 'video', 'pdf'] as const) if (r.input[m].catalog.value === true) push(`in-${m}`, `${MEDIA[m]}输入`, r.input[m]);
+  // 目录说支持才列；PDF 有手动修正，标过的也列（不然标了看不到）
+  for (const m of ['audio', 'video', 'pdf'] as const) if (r.input[m].catalog.value === true || r.input[m].manual !== undefined) push(`in-${m}`, `${MEDIA[m]}输入`, r.input[m]);
   push('out-text', '文本输出', r.output.text);
   for (const m of ['image', 'audio', 'video'] as const) if (r.output[m].catalog.value === true) push(`out-${m}`, `${MEDIA[m]}生成`, r.output[m]);
   push('tools', '工具调用', r.toolCall);
@@ -172,12 +173,13 @@ const outputPlaceholder = computed(() => {
 /** 手动修正区默认展开与否只在打开表单时定一次（有修正就展开）：跟着输入实时变的话，清空最后一项时区块会在手底下合上。 */
 const ovrOpen = ref(false);
 const hasOverrides = (): boolean => !!(form.catalogProviderId.trim() || form.contextWindow.trim() || form.maxOutputTokens.trim()
-  || form.capImage !== 'auto' || form.capTools !== 'auto' || form.capReasoning !== 'auto');
+  || form.capImage !== 'auto' || form.capPdf !== 'auto' || form.capTools !== 'auto' || form.capReasoning !== 'auto');
 
 const triOf = (v: boolean | undefined): Tri => v === undefined ? 'auto' : v ? 'on' : 'off';
 function capabilityPayload(): CapabilityOverrides | null {
   const o: CapabilityOverrides = {};
   if (form.capImage !== 'auto') o.imageInput = form.capImage === 'on';
+  if (form.capPdf !== 'auto') o.pdfInput = form.capPdf === 'on';
   if (form.capTools !== 'auto') o.toolCall = form.capTools === 'on';
   if (form.capReasoning !== 'auto') o.reasoning = form.capReasoning === 'on';
   return Object.keys(o).length ? o : null;
@@ -213,7 +215,7 @@ async function loadRuntime(revision: number): Promise<void> {
   }
 }
 
-watch(() => [open.value, form.modelId, form.kind, form.baseUrl, form.catalogProviderId, form.contextWindow, form.maxOutputTokens, form.capImage, form.capTools, form.capReasoning], () => {
+watch(() => [open.value, form.modelId, form.kind, form.baseUrl, form.catalogProviderId, form.contextWindow, form.maxOutputTokens, form.capImage, form.capPdf, form.capTools, form.capReasoning], () => {
   if (lookupTimer) clearTimeout(lookupTimer);
   const revision = ++lookupRevision;
   runtime.value = null; automaticRuntime.value = null; runtimeError.value = ''; runtimeLoading.value = false;
@@ -283,7 +285,7 @@ function startEdit(p: Record<string, unknown>): void {
   form.contextWindow = p.contextWindow === undefined || p.contextWindow === null ? '' : String(p.contextWindow);
   form.maxOutputTokens = p.maxOutputTokens === undefined || p.maxOutputTokens === null ? '' : String(p.maxOutputTokens);
   const caps = (p.capabilityOverrides ?? {}) as CapabilityOverrides;
-  form.capImage = triOf(caps.imageInput); form.capTools = triOf(caps.toolCall); form.capReasoning = triOf(caps.reasoning);
+  form.capImage = triOf(caps.imageInput); form.capPdf = triOf(caps.pdfInput); form.capTools = triOf(caps.toolCall); form.capReasoning = triOf(caps.reasoning);
   ovrOpen.value = hasOverrides();
   open.value = true;
 }
@@ -457,6 +459,10 @@ async function fetchModels(): Promise<void> {
             <select v-model="form.capImage" class="f-select"><option value="auto">按资料</option><option value="on">支持</option><option value="off">不支持</option></select>
           </label>
           <label class="f-label">
+            <span>PDF 输入</span>
+            <select v-model="form.capPdf" class="f-select"><option value="auto">按资料</option><option value="on">支持</option><option value="off">不支持</option></select>
+          </label>
+          <label class="f-label">
             <span>工具调用</span>
             <select v-model="form.capTools" class="f-select"><option value="auto">按资料</option><option value="on">支持</option><option value="off">不支持</option></select>
           </label>
@@ -465,7 +471,7 @@ async function fetchModels(): Promise<void> {
             <select v-model="form.capReasoning" class="f-select"><option value="auto">按资料</option><option value="on">支持</option><option value="off">不支持</option></select>
           </label>
         </div>
-        <p class="f-hint">留空或「按资料」即用目录资料。修正不影响同名模型的其他配置；音视频、PDF 原生输入与图片 / 音视频生成尚未接入，手动也打不开。</p>
+        <p class="f-hint">留空或「按资料」即用目录资料。修正不影响同名模型的其他配置；音视频输入与图片 / 音视频生成尚未接入，Ollama 不收 PDF，手动也打不开。</p>
       </details>
 
       <div v-if="form.modelId.trim()" class="model-specs" aria-live="polite">
