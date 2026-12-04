@@ -11,7 +11,7 @@
  *    官方 / 收录的端点自己没有这个型号的记录（或目录离线只剩内置族表）时也一样；
  *    说没有也要至少 3 家服务商有记录且全部否定才判 unsupported，不足的按 unknown（F01R：真实目录里的否定多数只有一家记录）；
  *  - 文本输入 / 输出没有手动修正项：当前端点的记录不列 text 而别家记录列了，按 unknown；没有任何记录列 text 才判 unsupported（F01R）；
- *  - 应用或协议没实现的传输（音视频、Anthropic 以外协议的 PDF 原件、媒体生成、结构化输出、Ollama 的推理参数）一律 unavailable，手动修正打不开。
+ *  - 应用或协议没实现的传输（音视频、媒体生成、结构化输出、Ollama 的 PDF 原件与推理参数）一律 unavailable，手动修正打不开。
  * unknown 的运行时兼容选择：图片与工具照常发送（与 F01 之前一致，端点拒绝时走既有降级/报错；依据是不足 3 家的否定时另加提示）；
  * 推理参数不发并提示（F01R：未确认的端点不凭目录声明或型号名发推理参数，手动标为支持后才发）。
  *
@@ -113,7 +113,7 @@ function positiveInt(value: unknown): number | undefined | 'invalid' {
   return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : 'invalid';
 }
 
-const CAPABILITY_KEYS: readonly (keyof CapabilityOverrides)[] = ['imageInput', 'toolCall', 'reasoning'];
+const CAPABILITY_KEYS: readonly (keyof CapabilityOverrides)[] = ['imageInput', 'pdfInput', 'toolCall', 'reasoning'];
 
 function isCatalogProviderId(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= 128;
@@ -144,7 +144,7 @@ export function normalizeInstanceOverrides(input: { contextWindow?: unknown; max
     else {
       const picked: CapabilityOverrides = {};
       for (const [key, v] of Object.entries(caps as Record<string, unknown>)) {
-        // 只认三项：音视频 / PDF / 媒体生成没有修正项——应用没实现的传输，手动标「支持」也不能打开
+        // 只认这四项：音视频 / 媒体生成没有修正项——应用没实现的传输，手动标「支持」也不能打开
         if (!(CAPABILITY_KEYS as readonly string[]).includes(key)) out.invalid.push(`capabilityOverrides.${key}`);
         else if (typeof v === 'boolean') picked[key as keyof CapabilityOverrides] = v;
         else if (v !== undefined && v !== null) out.invalid.push(`capabilityOverrides.${key}=${JSON.stringify(v)}`);
@@ -158,7 +158,7 @@ export function normalizeInstanceOverrides(input: { contextWindow?: unknown; max
 /**
  * provider.instances.create / update 的手动修正入参（F01）。只处理出现了的键：
  *  - null（JSON 里的清空写法）或 undefined → 清空该项；
- *  - contextWindow / maxOutputTokens 必须是正整数，capabilityOverrides 只收 imageInput / toolCall / reasoning 的布尔值
+ *  - contextWindow / maxOutputTokens 必须是正整数，capabilityOverrides 只收 imageInput / pdfInput / toolCall / reasoning 的布尔值
  *    （某项为 null = 回到按资料）；不合法当场报错、不落库——手改文件里的旧非法值走 normalizeInstanceOverrides 忽略。
  */
 export function parseOverrideInput(p: Record<string, unknown>): { contextWindow?: number; maxOutputTokens?: number; capabilityOverrides?: CapabilityOverrides; catalogProviderId?: string; present: Set<string> } {
@@ -302,7 +302,7 @@ const OUTPUT_NAMES: Readonly<Record<OutputMedium, string>> = { text: '文本输�
 const INPUT_GAP: Readonly<Partial<Record<InputMedium, string>>> = {
   audio: 'DeskMinis 尚未接入音频上传（音视频适配见 G03）',
   video: 'DeskMinis 尚未接入视频上传（音视频适配见 G03）',
-  pdf: 'DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型',
+  pdf: 'Ollama 的 OpenAI 兼容端点不收 PDF 原件',
 };
 const OUTPUT_GAP = '当前应用只接入文本输出，图片/音频/视频生成尚未实现（见 G03）';
 
@@ -460,15 +460,15 @@ export function resolveRuntimeModel(input: RuntimeModelInput, catalog: RuntimeCa
   const inputCap = (m: InputMedium): Capability => {
     const ev: Evidence = {
       ...known,
-      manual: m === 'image' ? manualCaps.imageInput : undefined,
+      manual: m === 'image' ? manualCaps.imageInput : m === 'pdf' ? manualCaps.pdfInput : undefined,
       endpoint: has(record?.inputModalities, m),
       declared: declaredMedium(media?.input, declared?.inputModalities, m), declaredSource,
       declaredVoters: media?.input?.voters ?? 0,
       // 文本没有手动修正项：只要有一家的记录列了 text，就不让当前端点记录的缺漏整轮拒发；没有任何记录列才算不支持
       ...(m === 'text' ? { negativeQuorum: 1, endpointContradicted: has(record?.inputModalities, 'text') === false && media?.input?.any.includes('text') === true } : {}),
     };
-    // PDF 原件放在工具结果里发（file_read 读到 PDF 时），只有 Anthropic 的 tool_result 收 document 块
-    const gap = m === 'pdf' && protocol === 'anthropic' ? undefined : INPUT_GAP[m];
+    // PDF 原件随 file_read 的结果发（三家协议各有写法，见 agent/loop.ts attachPdfs），只有 Ollama 的端点不收
+    const gap = m === 'pdf' && input.kind !== 'ollama' ? undefined : INPUT_GAP[m];
     if (!gap) return capability(INPUT_NAMES[m], ev, 'implemented');
     // 应用没接：手动修正也打不开；模型确实声明支持时把「模型支持」写进原因
     const said = ev.endpoint ?? ev.declared;
@@ -705,8 +705,9 @@ export interface SlotPlan {
   sendTools: boolean;
   /** true：历史图片改为文字占位（当前轮图片不会走到这里——那种情况 blocked）。 */
   imagePlaceholder: boolean;
-  /** true：file_read 读到的 PDF 原件随工具结果发给这个槽位。确认支持，或目录说这个型号支持、端点未确认（中转同名型号）时发；
-   *  别的情况结果里只说一句读不了。不像图片那样「未确认照发」：没有任何资料的型号收到原件多半是整轮 400。 */
+  /** true：file_read 读到的 PDF 原件随工具结果发给这个槽位。确认支持（含手动标为支持），或目录说这个型号支持、端点未确认（中转同名型号）时发；
+   *  别的情况结果里只说一句读不了。不像图片那样「未确认照发」：没有任何资料的型号收到原件多半是整轮 400。
+   *  中转收不了时可在手动修正里把 PDF 输入标为不支持。 */
   pdfNative: boolean;
   /** 与用户意图不一致的兼容处理，逐条说出来（事件条显示）。 */
   notices: string[];

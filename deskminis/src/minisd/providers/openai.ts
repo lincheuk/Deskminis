@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import { sessionHeaders } from './session-headers';
 import { outboundFetch } from '../net/outbound-fetch';
 import type { AgentStreamEvent, ContentPart, StopReason } from '../../shared/types';
@@ -66,19 +67,23 @@ export function buildOpenAIBody(req: StreamRequest, modelId: string, flags: Open
       //（崩溃后用户接着提问、或结果消息被同步合并进来的对端消息隔开），同一条消息里就既有 toolResult 又有文本；
       // 以前先发 user 文本、再发 tool，得到 assistant(tool_calls) → user → tool，OpenAI 兼容端点以
       // 「tool_calls 后面必须紧跟对应的 tool 消息」拒绝，会话此后每次请求都 400。只有 toolResult 或只有文本的消息不受影响。
+      const pdfs: { pdf: string; pdfData: string }[] = [];
       for (const p of toolResults) {
-        const v = p.value as { toolUseId: string; output: string };
+        const v = p.value as { toolUseId: string; output: string; pdf?: string; pdfData?: string };
         messages.push({ role: 'tool', tool_call_id: v.toolUseId, content: v.output });
+        if (v.pdfData !== undefined) pdfs.push({ pdf: v.pdf!, pdfData: v.pdfData });
       }
-      // 含图时才切数组 content：老端点（部分 OpenAI 兼容网关/Ollama）对数组形态 content 支持参差，
+      // 含图或 PDF 时才切数组 content：老端点（部分 OpenAI 兼容网关/Ollama）对数组形态 content 支持参差，
       // 无图消息保持 string 形态是最保守的兼容面——只在必要时才启用新形态。
-      if (images.length > 0) {
+      // file_read 读到的 PDF：tool 消息只收文字，原件作为 file 块放进紧跟其后的这条 user 消息（loop 只在槽位能读 PDF 时才带 pdfData）
+      if (images.length > 0 || pdfs.length > 0) {
         const content: Record<string, unknown>[] = [];
         if (texts) content.push({ type: 'text', text: texts });
         for (const p of images) {
           const v = p.value as { mimeType: string; base64: string };
           content.push({ type: 'image_url', image_url: { url: `data:${v.mimeType};base64,${v.base64}` } });
         }
+        for (const f of pdfs) content.push({ type: 'file', file: { filename: basename(f.pdf), file_data: `data:application/pdf;base64,${f.pdfData}` } });
         messages.push({ role: 'user', content });
       } else if (texts) {
         messages.push({ role: 'user', content: texts });

@@ -80,7 +80,7 @@ export interface ThinkingPreview { xhigh: ThinkingPlanView; max: ThinkingPlanVie
 
 export type EndpointClass = 'official' | 'catalog' | 'relay' | 'local';
 
-export interface CapabilityOverrides { imageInput?: boolean; toolCall?: boolean; reasoning?: boolean }
+export interface CapabilityOverrides { imageInput?: boolean; pdfInput?: boolean; toolCall?: boolean; reasoning?: boolean }
 
 /** 实例级手动修正（providers.json 里的字段）。contextWindow 是 M4.5 起就有的旧字段，原名沿用。 */
 export interface InstanceOverrides {

@@ -6,9 +6,10 @@
  *      扩展名是 .pdf 的文本文件仍按文本读；
  *   ② 请求构建：只有读它的这一轮把原件读成 base64 放进结果，更早轮次换成「已省略」，文件不在了照实说；
  *   ③ 按槽位：能读 PDF 的槽位带原件，不能读的、这次不带工具的不带，结果里写一句谁读不了；
- *   ④ 请求体：Anthropic 的 tool_result 里跟一个 document 块；OpenAI 兼容与 Gemini 的请求体里永远没有原件；
- *   ⑤ 哪些槽位算能读：Anthropic 协议上确认支持，或目录说支持而端点未确认；别的协议、没有资料的一律不算；
- *   ⑥ 用量估算：原件的 base64 不进文本估算，按页数另算；预算说明里写几份 PDF。
+ *   ④ 请求体：Anthropic 的 tool_result 里跟 document 块；OpenAI 兼容在 tool 消息后面跟一条带 file 块的 user 消息；
+ *      Gemini 在同一条内容的函数结果后面跟 inlineData；
+ *   ⑤ 哪些槽位算能读：确认支持（含手动标为支持），或目录说支持而端点未确认；手动标为不支持、没有资料的不算；Ollama 一律不算；
+ *   ⑥ 用量估算：原件的 base64 不进文本估算，按页数另算（Gemini 每页 258，别家 3,000）；预算说明里写几份 PDF。
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -91,7 +92,7 @@ describe('请求构建：原件只随读它的那一轮', () => {
     expect(old.pdf).toBeUndefined();
     expect(old.output).toBe(`PDF 文件 ${a}\n[PDF 原件只随读它的那一轮发送，这里已省略；需要时再读一次]`);
     expect(cur.pdfData).toBe(buf.toString('base64'));
-    expect(cur.pdf).toBeUndefined();
+    expect(cur.pdf).toBe(b);
     expect(cur.output).toBe(`PDF 文件 ${b}`);
     expect(results(h).map(v => v.pdfData)).toEqual([undefined, undefined]);
   });
@@ -129,21 +130,51 @@ describe('按槽位：能读的带原件，读不了的说一句', () => {
     expect(JSON.stringify(flat)).toContain('主模型 不能直接读 PDF');
   });
 
-  it('请求体：Anthropic 的 tool_result 先文字后 document 块；OpenAI 兼容与 Gemini 就算拿到原件也不发', () => {
+  it('请求体：Anthropic 在 tool_result 里跟 document 块；OpenAI 兼容在 tool 消息后跟 file 块；Gemini 在函数结果后跟 inlineData', () => {
     const p = pdfPath();
     const messages = build([user('读'), call('t1'), result('t1', p)]);
     const data = results(messages)[0].pdfData!;
     const req = { messages, tools: [], maxTokens: 100, thinkingLevel: 'off' as const };
-    const body = buildAnthropicBody(req, 'claude') as { messages: { content: { type: string; content?: unknown }[] }[] };
-    const tr = body.messages.flatMap(m => m.content).find(b => b.type === 'tool_result')!;
+    const anthropic = buildAnthropicBody(req, 'claude') as { messages: { content: { type: string; content?: unknown }[] }[] };
+    const tr = anthropic.messages.flatMap(m => m.content).find(b => b.type === 'tool_result')!;
     expect(tr.content).toEqual([
       { type: 'text', text: `PDF 文件 ${p}` },
       { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } },
     ]);
-    for (const other of [buildOpenAIBody(req, 'gpt'), buildGeminiBody(req, 'gem')]) {
-      const json = JSON.stringify(other);
-      expect(json).toContain(`PDF 文件 ${JSON.stringify(p).slice(1, -1)}`);
+    const openai = buildOpenAIBody(req, 'gpt') as { messages: { role: string; content: unknown }[] };
+    expect(openai.messages.slice(-2)).toEqual([
+      { role: 'tool', tool_call_id: 't1', content: `PDF 文件 ${p}` },
+      { role: 'user', content: [{ type: 'file', file: { filename: 'a.pdf', file_data: `data:application/pdf;base64,${data}` } }] },
+    ]);
+    const gemini = buildGeminiBody(req, 'gem') as { contents: { role: string; parts: unknown[] }[] };
+    expect(gemini.contents.at(-1)!.parts.map(x => Object.keys(x as object)[0])).toEqual([expect.stringMatching(/^(functionResponse|text)$/), 'inlineData']);
+    expect(gemini.contents.at(-1)!.parts.at(-1)).toEqual({ inlineData: { mimeType: 'application/pdf', data } });
+  });
+
+  it('同一条消息读了两份、还带着文字：OpenAI 兼容先发全部 tool 消息，再一条 user 消息放文字和两个 file 块；Gemini 的 inlineData 都排在函数结果之后', () => {
+    const a = join(dir, 'a.pdf'); const b = join(dir, 'b.pdf');
+    writeFileSync(a, makePdf(8).buf); writeFileSync(b, makePdf(9).buf);
+    const two: AgentMessage = { role: 'user', parts: [...result('t1', a).parts, ...result('t2', b).parts, { type: 'text', value: '顺便一提' }] };
+    const messages = build([user('读两份'), { role: 'assistant', parts: [...call('t1').parts, ...call('t2').parts] }, two]);
+    const req = { messages, tools: [], maxTokens: 100, thinkingLevel: 'off' as const };
+    const openai = buildOpenAIBody(req, 'gpt') as { messages: { role: string; content: any }[] };
+    expect(openai.messages.slice(-3).map(m => m.role)).toEqual(['tool', 'tool', 'user']);
+    expect(openai.messages.at(-1)!.content.map((c: any) => c.type === 'file' ? c.file.filename : c.text)).toEqual(['顺便一提', 'a.pdf', 'b.pdf']);
+    const gemini = buildGeminiBody(req, 'gem') as { contents: { parts: object[] }[] };
+    expect(gemini.contents.at(-1)!.parts.map(x => Object.keys(x)[0]).slice(-2)).toEqual(['inlineData', 'inlineData']);
+    expect(gemini.contents.at(-1)!.parts.map(x => Object.keys(x)[0]).indexOf('inlineData')).toBe(3);
+  });
+
+  it('不能读的槽位：三家请求体里都没有原件，只有「读不了」那句话', () => {
+    const p = pdfPath();
+    const built = build([user('读'), call('t1'), result('t1', p)]);
+    const data = results(built)[0].pdfData!;
+    const req = { messages: shapeMessagesForSlot(built, { imagePlaceholder: false, sendTools: true, pdfNative: false }, 'L'), tools: [], maxTokens: 100, thinkingLevel: 'off' as const };
+    for (const body of [buildAnthropicBody(req, 'claude'), buildOpenAIBody(req, 'gpt'), buildGeminiBody(req, 'gem')]) {
+      const json = JSON.stringify(body);
+      expect(json).toContain('L 不能直接读 PDF');
       expect(json).not.toContain(data);
+      expect(json).not.toMatch(/"document"|"file_data"|application\/pdf/);
     }
   });
 });
@@ -156,29 +187,37 @@ describe('哪些槽位算能读 PDF', () => {
   });
   const native = (input: Parameters<typeof resolveRuntimeModel>[0]) => planSlot(resolveRuntimeModel(input, catalog), 'off', { currentImages: 0, historyImages: 0 }, 'L').pdfNative;
 
-  it('Anthropic 官方端点确认支持、经中转但目录说支持：能读；目录没有记录的型号：不算', () => {
+  it('三家协议：确认支持、经中转但目录说支持，都能读；目录没有记录的型号不算', () => {
     expect(resolveRuntimeModel({ kind: 'anthropic', modelId: 'claude-x' }, catalog).input.pdf.state).toBe('supported');
+    expect(resolveRuntimeModel({ kind: 'gemini', modelId: 'gem-v' }, catalog).input.pdf.state).toBe('supported');
     expect(native({ kind: 'anthropic', modelId: 'claude-x' })).toBe(true);
+    expect(native({ kind: 'gemini', modelId: 'gem-v' })).toBe(true);
     expect(native({ kind: 'anthropic', baseUrl: 'https://proxy.example', modelId: 'claude-x' })).toBe(true);
-    expect(native({ kind: 'anthropic', baseUrl: 'https://proxy.example', modelId: 'mystery-9' })).toBe(false);
+    expect(native({ kind: 'openai-compat', baseUrl: 'https://relay.example/v1', modelId: 'claude-x' })).toBe(true);
+    expect(native({ kind: 'openai-compat', baseUrl: 'https://relay.example/v1', modelId: 'mystery-9' })).toBe(false);
+    // 目录里只列文字和图片的型号
+    expect(native({ kind: 'openai-compat', baseUrl: 'https://relay.example/v1', modelId: 'vision-model' })).toBe(false);
   });
 
-  it('别的协议：模型支持也不可用，原因写明只在 Anthropic 协议上发原件', () => {
-    const gem = resolveRuntimeModel({ kind: 'gemini', modelId: 'gem-v' }, catalog);
-    expect(gem.input.pdf).toMatchObject({ state: 'unavailable', transport: 'protocol-missing' });
-    expect(gem.input.pdf.reason).toBe('模型支持PDF 输入，但DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型');
-    expect(native({ kind: 'gemini', modelId: 'gem-v' })).toBe(false);
-    expect(native({ kind: 'openai-compat', baseUrl: 'https://relay.example/v1', modelId: 'claude-x' })).toBe(false);
+  it('手动修正：中转收不了可标为不支持，没资料但能用可标为支持；Ollama 不收 PDF，手动也打不开', () => {
+    expect(native({ kind: 'openai-compat', baseUrl: 'https://relay.example/v1', modelId: 'claude-x', capabilityOverrides: { pdfInput: false } })).toBe(false);
+    expect(native({ kind: 'openai-compat', baseUrl: 'https://relay.example/v1', modelId: 'mystery-9', capabilityOverrides: { pdfInput: true } })).toBe(true);
+    const ollama = resolveRuntimeModel({ kind: 'ollama', modelId: 'gem-v', capabilityOverrides: { pdfInput: true } }, catalog);
+    expect(ollama.input.pdf).toMatchObject({ state: 'unavailable', transport: 'protocol-missing' });
+    expect(ollama.input.pdf.reason).toBe('模型支持PDF 输入，但Ollama 的 OpenAI 兼容端点不收 PDF 原件');
+    expect(native({ kind: 'ollama', modelId: 'gem-v', capabilityOverrides: { pdfInput: true } })).toBe(false);
   });
 });
 
 describe('用量估算：PDF 按页另算', () => {
   it('数页对象（不含 /Pages）；数不到时按体积折算', () => {
-    expect(estimatePdfTokens(makePdf(5).buf.toString('base64'))).toEqual({ kind: 'pdf', tokens: 3000, basis: 'default' });
+    expect(estimatePdfTokens('anthropic', makePdf(5).buf.toString('base64'))).toEqual({ kind: 'pdf', tokens: 3000, basis: 'default' });
+    expect(estimatePdfTokens('openai-chat', makePdf(5).buf.toString('base64')).tokens).toBe(3000);
+    expect(estimatePdfTokens('gemini', makePdf(5).buf.toString('base64')).tokens).toBe(258);
     const three = Buffer.from('%PDF-1.4\n<< /Type /Pages /Count 3 >>\n<</Type/Page>> <</Type /Page /X 1>> << /Type  /Page>>');
-    expect(estimatePdfTokens(three.toString('base64')).tokens).toBe(9000);
+    expect(estimatePdfTokens('anthropic', three.toString('base64')).tokens).toBe(9000);
     const packed = Buffer.concat([Buffer.from('%PDF-1.5\n'), Buffer.alloc(200 * 1024, 7)]);
-    expect(estimatePdfTokens(packed.toString('base64')).tokens).toBe(4 * 3000);
+    expect(estimatePdfTokens('anthropic', packed.toString('base64')).tokens).toBe(4 * 3000);
   });
 
   it('measureRequest：base64 不进对话的文本估算，PDF 进 media；预算说明写几份 PDF', () => {
@@ -191,6 +230,12 @@ describe('用量估算：PDF 按页另算', () => {
     expect(m.media).toEqual([{ kind: 'pdf', tokens: 3000, basis: 'default' }]);
     expect(m.history).toBeLessThan(estimateTextTokens(results(messages)[0].pdfData!) / 10);
     expect(measureRequest(rt, { messages: without, systemPrompt: '', tools: [] }).media).toEqual([]);
+    // 三家都只把 PDF 记进 media、不当图片；Gemini 的 inlineData 不被误数成图片
+    for (const protocol of ['openai-chat', 'gemini'] as const) {
+      const other = measureRequest({ protocol, modelId: 'x', kind: protocol === 'gemini' ? 'gemini' : 'openai-compat' }, { messages, systemPrompt: '', tools: [] });
+      expect(other.media).toEqual([{ kind: 'pdf', tokens: protocol === 'gemini' ? 258 : 3000, basis: 'default' }]);
+      expect(other.history).toBeLessThan(estimateTextTokens(results(messages)[0].pdfData!) / 10);
+    }
     const budget = buildRequestBudget({
       slot: { label: 'L', modelId: 'm', key: 'k' },
       limits: { kind: 'shared', inputLimit: 200_000, sharedWindow: 200_000, outputCap: 64_000, windowKnown: true, authority: 'endpoint', basis: 'window', note: '' },
