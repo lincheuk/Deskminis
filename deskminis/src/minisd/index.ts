@@ -58,6 +58,7 @@ import type { CompactionView, ContextRecoveryView } from '../shared/compaction';
 import { compactionViewOf } from './agent/compact-meta';
 import { briefOf } from './agent/request-budget';
 import { mimeFromPath } from '../shared/parts';
+import { ATTACHMENT_FILE_MAX_BYTES, attachmentNamesFor, localAttachmentNameOf } from '../shared/attachments';
 import type { RuntimeModel } from '../shared/runtime-model';
 import { ModelCatalog, createProxyFetch } from './providers/model-catalog';
 import { createOutboundFetch } from './net/outbound-fetch';
@@ -124,13 +125,26 @@ function assertSessionId(id: unknown): string {
   return id;
 }
 
-/** chat.prompt 附件路径白名单：会话相对、attachments 桶下单层文件名、扩展名四类图片。
- *  正则本身就是路径穿越防线——`../`、绝对路径、子目录形态全都不匹配，无需再拼接后判界。 */
-const ATTACHMENT_REL_RE = /^attachments\/[A-Za-z0-9._-]+\.(png|jpe?g|gif|webp)$/i;
 /** 单条消息附件上限与单文件大小上限：早失败、响亮报错——放进 loop 才发现超限，
- *  用户消息已落库、回合已起跑，只能靠用户自己察觉模型「看不清图」。 */
+ *  用户消息已落库、回合已起跑，只能靠用户自己察觉模型「看不清图」。
+ *  图片要整张编进请求，5MB；其它文件模型按路径自己读，上限见 ATTACHMENT_FILE_MAX_BYTES。 */
 const ATTACHMENTS_MAX = 8;
 const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
+
+/** 一条消息带的附件：数量、路径、文件在不在、大小。chat.prompt 与排队入口（chat.input.send）共用这一份。
+ *  路径必须是「attachments/<本机附件桶里的单层文件名>」：localAttachmentNameOf 的字符集里没有分隔符，
+ *  `../`、绝对路径、子目录形态都过不了，无需再拼接后判界。收什么类型不在这里管——图片之外的文件不进请求，只把路径告诉模型。 */
+function assertAttachments(attDir: string, attachments: readonly unknown[]): void {
+  if (attachments.length > ATTACHMENTS_MAX) throw new Error(`附件数量不能超过 ${ATTACHMENTS_MAX} 个`);
+  for (const rel of attachments) {
+    const name = localAttachmentNameOf(rel);
+    if (name === undefined) throw new Error(`非法附件路径: ${String(rel)}`);
+    const st = statSync(join(attDir, name), { throwIfNoEntry: false });
+    if (!st?.isFile()) throw new Error(`附件不存在: ${name}`);
+    const max = mimeFromPath(name) !== undefined ? ATTACHMENT_MAX_BYTES : ATTACHMENT_FILE_MAX_BYTES;
+    if (st.size > max) throw new Error(`附件超过 ${max / 1024 / 1024}MB 上限: ${name}`);
+  }
+}
 
 /** 权限询问未响应的兜底时限：与 PermissionGatewayImpl 的 askTimeoutMs 保持一致。 */
 const PERM_TIMEOUT_MS = 90000;
@@ -935,16 +949,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
     closing: () => closing, busy: s => inFlight.has(s),
     launch: (p, claim) => rawChatPrompt(p, undefined, undefined, claim),
     broadcast: (method, params) => rpc.broadcast(method, params),
-    validateAttachments: p => {
-      const attachments = p.attachments ?? [];
-      if (attachments.length > ATTACHMENTS_MAX) throw Error('附件数量超过上限');
-      const dir = paths.sessionBucket(p.sessionId, 'attachments');
-      for (const rel of attachments) {
-        if (!ATTACHMENT_REL_RE.test(rel)) throw Error('非法附件路径');
-        const stat = statSync(join(dir, rel.slice('attachments/'.length)));
-        if (!stat.isFile() || stat.size > ATTACHMENT_MAX_BYTES) throw Error('附件不存在或超过5MB');
-      }
-    },
+    validateAttachments: p => assertAttachments(paths.sessionBucket(p.sessionId, 'attachments'), p.attachments ?? []),
   });
   /** 停下一个会话的 run 并等它收尾（W1b-4）：先把它挂着的权限卡了结，再 abort，再等收尾 promise 与超时赛跑。
    *  返回 true = 已停下（或本来就没在跑）；false = 超时仍未收尾。删除用它，close() 以后复用（W1b-5）。 */
@@ -1304,7 +1309,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       return append ? { append } : chat.listMessages(sessionId);
     },
     // F05：promptId（可选）标识一次提交，持久去重；origin 只有进程内调用给得了（RPC 分发只传前两个实参），定时任务用它记来源
-    'chat.prompt': async (p: { sessionId: string; text: string; providerId?: string; thinkingLevel?: ThinkingLevel; modelGroupId?: string; attachments?: string[]; maxOutputTokens?: number; promptId?: string }, _conn?: RpcConnection, origin?: RunOrigin, inputClaim?: QueueClaim): Promise<ChatPromptResult> => {
+    'chat.prompt': async (p: { sessionId: string; text: string; providerId?: string; thinkingLevel?: ThinkingLevel; modelGroupId?: string; attachments?: string[]; attachmentNames?: Record<string, string>; maxOutputTokens?: number; promptId?: string }, _conn?: RpcConnection, origin?: RunOrigin, inputClaim?: QueueClaim): Promise<ChatPromptResult> => {
       const sessionId = assertSessionId(p.sessionId);
       // W1b-5：关停中不再起新 run。与下面 inFlight.add 之间全是同步代码，close 要么先看到这个 run、要么它在这里被拒
       if (closing) throw new Error(CLOSING_MESSAGE);
@@ -1337,15 +1342,8 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       }
       // 附件校验（先于空文本判定：文本+附件任一非空即放行，两者皆空才拒）
       const attachments = Array.isArray(p.attachments) ? p.attachments : [];
-      if (attachments.length > ATTACHMENTS_MAX) throw new Error(`附件数量不能超过 ${ATTACHMENTS_MAX} 个`);
-      const attDir = paths.sessionBucket(sessionId, 'attachments');
-      for (const rel of attachments) {
-        if (typeof rel !== 'string' || !ATTACHMENT_REL_RE.test(rel)) throw new Error(`非法附件路径: ${String(rel)}`);
-        let size: number;
-        try { size = statSync(join(attDir, rel.slice('attachments/'.length))).size; }
-        catch { throw new Error(`附件不存在: ${rel}`); }
-        if (size > ATTACHMENT_MAX_BYTES) throw new Error(`附件超过 5MB 上限: ${rel}`);
-      }
+      assertAttachments(paths.sessionBucket(sessionId, 'attachments'), attachments);
+      const attachmentNames = attachmentNamesFor(attachments, p.attachmentNames);
       const text = typeof p.text === 'string' ? p.text : '';
       // 纯空白的 text block 会被 Anthropic 以 400 拒收，而消息此时已落库 ⇒ 该会话此后每次请求都失败（永久变砖）。
       // 有附件时允许空文本：图片本身就是消息内容，mediaRef part 不会变成空 text block。
@@ -1419,7 +1417,9 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       // 用户消息还没落库、一次请求都没发，渲染端把草稿交还给输入框；不会把图片悄悄丢掉再发。
       // 主槽位接不了而组里后面有接得住的：放行，循环开头按能力切过去（fallback cause:'capability'，不改绑会话）。
       const chain = [{ label: primaryLabel ?? `当前模型(${provider.modelId})`, runtime: primaryRuntime }, ...fallbackChain.map(s => ({ label: s.label, runtime: s.runtime! }))];
-      const blocks = chain.map(s => planSlot(s.runtime, 'off', { currentImages: attachments.length, historyImages: 0 }, s.label).blocked);
+      // 只数图片：其它文件不进请求（循环把它们换成一句指路的文字），不收图片的模型照样接得住
+      const currentImages = attachments.filter(rel => mimeFromPath(rel) !== undefined).length;
+      const blocks = chain.map(s => planSlot(s.runtime, 'off', { currentImages, historyImages: 0 }, s.label).blocked);
       if (blocks.every(b => b !== undefined)) {
         const noText = chain.every(s => planSlot(s.runtime, 'off', { currentImages: 0, historyImages: 0 }, s.label).blocked !== undefined);
         const hint = noText
@@ -1527,12 +1527,13 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
           excludedToolNames = excludedToolNames ? new Set([...excludedToolNames, ...mcpExcluded]) : mcpExcluded;
         }
         // 落库 user 消息：文本非空才落 text part（空文本+附件时不产空 text block），
-        // 每个附件一枚 mediaRef part（文件本体留在附件桶，请求侧由 loop 合成 base64，永不落库）
+        // 每个附件一枚 mediaRef part（文件本体留在附件桶，永不落库）。请求侧由 loop 处理：图片合成 base64，
+        // 其它文件（mimeType 是 application/octet-stream 的）换成一句指路的文字。有原文件名的带上，界面和模型都按它称呼这个文件
         const userParts: ContentPart[] = [];
         if (text.trim() !== '') userParts.push({ type: 'text', value: text });
         for (const rel of attachments) {
-          // 校验正则白名单已保证扩展名可映射；兜底 octet-stream 只是防类型收窄，实际到不了
-          userParts.push({ type: 'mediaRef', value: { id: chat.newId(), relativePath: rel, mimeType: mimeFromPath(rel) ?? 'application/octet-stream' } });
+          const originalFileName = attachmentNames?.[rel];
+          userParts.push({ type: 'mediaRef', value: { id: chat.newId(), relativePath: rel, mimeType: mimeFromPath(rel) ?? 'application/octet-stream', ...(originalFileName ? { originalFileName } : {}) } });
         }
         // F05：user 消息与 run 进入 running 同一个事务——starting 的 run 一定没有 user 消息，running 的一定有
         run.started(() => {

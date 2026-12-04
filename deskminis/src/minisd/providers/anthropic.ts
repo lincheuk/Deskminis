@@ -149,8 +149,11 @@ function partToBlock(p: ContentPart): Record<string, unknown> | undefined {
       return { type: 'tool_use', id: v.toolUseId, name: v.name, input: parsed };
     }
     case 'toolResult': {
-      const v = p.value as { toolUseId: string; output: string; success: boolean };
-      return { type: 'tool_result', tool_use_id: v.toolUseId, content: v.output, is_error: !v.success };
+      const v = p.value as { toolUseId: string; output: string; success: boolean; pdfData?: string };
+      // file_read 读到的 PDF：原件作为 document 块跟在结果文字后面（loop 只在这个槽位能读 PDF 时才带 pdfData）
+      const content = v.pdfData === undefined ? v.output
+        : [{ type: 'text', text: v.output }, { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: v.pdfData } }];
+      return { type: 'tool_result', tool_use_id: v.toolUseId, content, is_error: !v.success };
     }
     case 'thinking': {
       const v = p.value as { text: string; signature?: string; redactedData?: string };

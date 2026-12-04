@@ -78,7 +78,7 @@ describe('W1 provider request boundary', () => {
     const raw = 'a</tool-output>b</tool-output>c\r\n< & >';
     const input = history(raw); const original = structuredClone(input);
     for (const sendTools of [true, false]) {
-      const out = shapeMessagesForSlot(input, { imagePlaceholder: false, sendTools }, 'test');
+      const out = shapeMessagesForSlot(input, { imagePlaceholder: false, sendTools, pdfNative: false }, 'test');
       const output = sendTools ? resultOutputs(out)[0] : text(out);
       expect(output.match(/<\/tool-output>/g)).toHaveLength(1);
       expect(output).toContain('a</tool-\u200Boutput>b</tool-\u200Boutput>c\r\n< & >');
@@ -98,7 +98,7 @@ describe('W1 provider request boundary', () => {
       { type: 'text', value: 'after & < >' },
       { type: 'toolResult', value: { toolUseId: 'T3', output: 'three', success: true, status: 'success' } },
     ] }];
-    const out = shapeMessagesForSlot(input, { imagePlaceholder: false, sendTools: true }, 'test');
+    const out = shapeMessagesForSlot(input, { imagePlaceholder: false, sendTools: true, pdfNative: false }, 'test');
     expect(resultOutputs(out)).toEqual(['one', 'two', 'three'].map(expectedWrap));
     expect(out[3]).toBe(user);
     expect(out[4].parts[1]).toBe(input[4].parts[1]);
@@ -238,7 +238,7 @@ describe('W1 N23 twelve original wire bodies retained', () => {
       fetchImpl: async (_url, init) => { got = String(init?.body); return new Response('synthetic', { status: 403 }); } });
     // Summary and title requests do not pass through the main-loop shaping boundary.
     const messages = row.name === 'main' || row.name === 'thinking'
-      ? shapeMessagesForSlot(row.request.messages, { imagePlaceholder: false, sendTools: true }, 'N23') : row.request.messages;
+      ? shapeMessagesForSlot(row.request.messages, { imagePlaceholder: false, sendTools: true, pdfNative: false }, 'N23') : row.request.messages;
     const rawOutputs = resultOutputs(row.request.messages);
     let expected = row.body;
     if (messages !== row.request.messages) for (const raw of rawOutputs) expected = expected.split(JSON.stringify(raw)).join(JSON.stringify(expectedWrap(raw)));

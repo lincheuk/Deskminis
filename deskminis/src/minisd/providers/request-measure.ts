@@ -5,13 +5,14 @@
  *  - 不带工具的槽位、历史图片改占位、工具记录转文字这些差异，已经体现在传进来的消息里；
  *  - 回放推理只数真正发出去的：Anthropic 无签名的思考块被构建器丢弃，不计；OpenAI 兼容只有 deepseek-v4 族写
  *    reasoning_content；OpenAI 与 Gemini 不发 thinking part，也就不数；
- *  - 图片先换成占位再构建：base64 的长度不进任何文本估算，token 数按尺寸另算（image-tokens.ts）。
+ *  - 图片先换成占位再构建：base64 的长度不进任何文本估算，token 数按尺寸另算（image-tokens.ts）；
+ *    工具结果里的 PDF 原件同样先拿掉，按页数另算（estimatePdfTokens）。
  * 文本一律用 estimateTextTokens（CJK ÷1.6、其余 ÷4），系数与水位旧口径相同——变的是量了什么，不是系数。
  * 纯函数，不发网络，不调任何计数接口。
  */
 import type { AgentMessage } from '../../shared/types';
 import type { RuntimeModel } from '../../shared/runtime-model';
-import type { BudgetMeasure } from '../../shared/request-budget';
+import type { BudgetMeasure, MediaEstimate } from '../../shared/request-budget';
 import { estimateTextTokens } from '../../shared/token-estimate';
 import type { StreamRequest } from './types';
 import { buildAnthropicBody } from './anthropic';
@@ -95,15 +96,34 @@ function geminiSegments(body: Obj): Segments {
   };
 }
 
+/** 每页按多少 token 计：Anthropic 的 PDF 文档说每页文字约 1,500–3,000，另外每页还按图片计一次。取 3,000 作整页的近似。 */
+const PDF_PAGE_TOKENS = 3000;
+/** 数不出页数时按体积折算：每 60 KB 算一页（文字为主的 PDF 每页通常更小，扫描件更大）。 */
+const PDF_BYTES_PER_PAGE = 60 * 1024;
+
+/** PDF 原件的 token 估算（不解析 PDF）：数页对象（/Type /Page，不含 /Pages）；页对象压在对象流里数不到时按体积折算。 */
+export function estimatePdfTokens(base64: string): MediaEstimate {
+  const bytes = Buffer.from(base64, 'base64');
+  const pages = bytes.toString('latin1').match(/\/Type\s*\/Page(?![a-zA-Z])/g)?.length || Math.max(1, Math.ceil(bytes.length / PDF_BYTES_PER_PAGE));
+  return { kind: 'pdf', tokens: pages * PDF_PAGE_TOKENS, basis: 'default' };
+}
+
 export function measureRequest(
   rt: Pick<RuntimeModel, 'protocol' | 'modelId' | 'kind'>,
   req: Pick<StreamRequest, 'messages' | 'systemPrompt' | 'systemPromptParts' | 'tools'>,
 ): RequestMeasure {
   // 剥图：base64 换成占位序号（保序），同时从原 base64 的文件头取尺寸。构建器照常产出图片块，块里带的是序号
   const sizes: (ImageSize | undefined)[] = [];
+  const pdfs: MediaEstimate[] = [];
   const messages: AgentMessage[] = req.messages.map(m => {
-    if (!m.parts.some(p => p.type === 'imageData')) return m;
+    if (!m.parts.some(p => p.type === 'imageData' || (p.type === 'toolResult' && (p.value as { pdfData?: string }).pdfData !== undefined))) return m;
     return { ...m, parts: m.parts.map(p => {
+      if (p.type === 'toolResult') {
+        const v = p.value as { pdfData?: string };
+        if (v.pdfData === undefined) return p;
+        pdfs.push(estimatePdfTokens(v.pdfData));
+        return { ...p, value: { ...v, pdfData: '' } };
+      }
       if (p.type !== 'imageData') return p;
       const v = p.value as { mimeType: string; base64: string };
       sizes.push(imageSizeFromBase64(v.base64));
@@ -127,6 +147,6 @@ export function measureRequest(
     toolCount: seg.toolCount,
     history: estimateTextTokens(seg.history),
     reasoningReplay: seg.replay ? estimateTextTokens(seg.replay) : 0,
-    media: seg.images.map(i => estimateImageTokens(rt.protocol, sizes[i])),
+    media: [...seg.images.map(i => estimateImageTokens(rt.protocol, sizes[i])), ...pdfs],
   };
 }

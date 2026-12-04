@@ -1,10 +1,11 @@
 <script setup lang="ts">
 /** T 波：输入区。两态同一组件——
- *  chat（会话页）：一条色带、一行排开：输入框、模型、权限档、「…」、圆形按钮。它和上方的批准条叠在
+ *  chat（会话页）：一条色带、一行排开：「+」、输入框、模型、权限档、「…」、圆形按钮。它和上方的批准条叠在
  *  StageChat 的同一块玻璃里，玻璃给模糊和落影，色带只铺自己的底色，没有外框、没有阴影。
- *  hero（新会话页）：放在页面自己的玻璃卡里，根不铺底色；输入框至少三行高，控件排在底下靠右；
+ *  hero（新会话页）：放在页面自己的玻璃卡里，根不铺底色；输入框至少三行高，「+」在底下靠左、别的控件靠右；
  *  模型名是按钮，点开默认模型菜单（ModelBar）。
- *  不常用的控件（添加图片、引用文件、MCP、思考档位、补充、排队）收进「…」，输入行只留常看的。
+ *  两个菜单的分工：最左端的「+」是往对话里加东西（文件或照片、斜杠命令、在哪个本地文件夹里干活）；
+ *  右边的「…」是这一条怎么发（引用文件、MCP、思考档位、补充、排队）。输入行只留常看的。
  *
  *  逻辑全部复用既有纯模块：rowsFor（自适应行数）、histStep（↑↓ 输入历史）、
  *  atToken/atMatch/applyAt/collectFiles（@ 文件引用）。本组件只管形与接线。 */
@@ -15,6 +16,8 @@ import { rowsFor } from '../lib/composer/autogrow';
 import { histStep } from '../lib/composer/history';
 import { atToken, atMatch, applyAt, collectFiles } from '../lib/composer/at-files';
 import { downsampleImageFile } from '../lib/attach/downsample';
+import { isImageMime } from '@shared/parts';
+import { ATTACHMENT_FILE_MAX_BYTES } from '@shared/attachments';
 import { describeBinding, normalizeBinding } from '../lib/models/binding';
 import type { RuntimeModel, ThinkingPreview } from '@shared/runtime-model';
 import type { ThinkingLevel } from '@shared/types';
@@ -32,24 +35,25 @@ const chat = useChat();
 const text = ref('');
 const field = ref<HTMLTextAreaElement | null>(null);
 /** V6 待发附件（声明必须在 canSend 之前——computed 里引用了它）。
- *  path 是会话相对路径（后端据此落 mediaRef part），dataUrl 只用于本地缩略图。 */
+ *  path 是会话相对路径（后端据此落 mediaRef part），dataUrl 只用于本地缩略图：图片以外的文件没有，
+ *  从排队里取回来的也没有，这两种在待发条上画成写着文件名的小条。 */
 const atts = ref<{ path: string; dataUrl: string }[]>([]);
 /** X 波重入闸：首条消息要先建会话，chat.running 直到会话建好才为 true——这几十毫秒里的第二次 Enter /
  *  点发送键此前照样进 send()：建出两个会话、第二发撞后端 inFlight 抛「该会话正在运行中」、running 被误归零
  *  （drive-x1 double 4/4）。Enter 与发送键都走 send()，一处闸两条路；发送键随它变灰就是「已经在发」的反馈。 */
 const sending = ref(false);
-// 只有附件没有文字也能发（「看看这张图」的常见开法）。
+// 只有附件没有文字也能发（「看看这张图」「读一下这份文档」的常见开法）。
 // W2b-3：断线后发送键置灰——引擎已经收不到了（顶栏横幅在说）。按 Enter 仍会进 send()（入口早退行不看断线）：
 // chat.send 在动任何状态之前先判断线，原样退回来、只写一句「连接已断开」，send() 末尾见 lastError 就把字交回框里
 const canSend = computed(() => (text.value.trim().length > 0 || atts.value.length > 0) && chat.connection !== 'reconnecting' && chat.connection !== 'lost' && !sending.value);
 const canSteer = computed(() => canSend.value && !atts.value.length && !!chat.runOf[chat.activeId]?.runId && !chat.runOf[chat.activeId]?.ended);
 const hasInbox = computed(() => (chat.inputsBySession[chat.activeId] ?? []).some(i => ['pending','starting','held'].includes(i.state)));
-/** 运行中框里有字（或有图）时多出发送键，按下即补充（同 Enter）；停止键仍在它右边，打着字也停得下来。 */
+/** 运行中框里有字（或有附件）时多出发送键，按下即补充（同 Enter）；停止键仍在它右边，打着字也停得下来。 */
 const draftReady = computed(() => chat.inputsOn && (text.value.trim() !== '' || atts.value.length > 0));
-/** 运行中的发送键按下就是补充（带图片时是排队，见 send()）。补充要等这一轮报到（拿到 runId）、还没收尾才收得下：
+/** 运行中的发送键按下就是补充（带附件时是排队，见 send()）。补充要等这一轮报到（拿到 runId）、还没收尾才收得下：
  *  这之前 send() 不收，键亮着却按不动比灰着更糟——置灰，原因写在 title 里。排队不受这个限制，仍在「…」里。 */
 const steerBlocked = computed(() => chat.running && canSend.value && !atts.value.length && !canSteer.value);
-/** 键上写的是按下去真会发生的事：运行中带图片的消息走排队（见 send()），占位字也是这么说的，不能还叫「补充指示」。 */
+/** 键上写的是按下去真会发生的事：运行中带附件的消息走排队（见 send()），占位字也是这么说的，不能还叫「补充指示」。 */
 const goLabel = computed(() => !chat.running ? '发送' : atts.value.length ? '排队' : '补充指示');
 /** 换行的按法只在这里交代：输入行放不下按键提示，输入框自己的 title 又会顶掉占位字成为读屏念的名字。 */
 const goTitle = computed(() => steerBlocked.value
@@ -153,23 +157,28 @@ onMounted(() => { if (typeof document !== 'undefined') document.addEventListener
 onBeforeUnmount(() => { if (typeof document !== 'undefined') document.removeEventListener('pointerdown', dismissFull); });
 
 const placeholder = computed(() => {
-  if (chat.running && chat.inputsOn) return atts.value.length ? '带图片的消息将排队，等当前运行结束后发送' : '补充指示…';
+  if (chat.running && chat.inputsOn) return atts.value.length ? '带附件的消息将排队，等当前运行结束后发送' : '补充指示…';
   const a = chat.assistants.find(x => x.id === chat.welcomeAssistantId);
   return a ? `让 ${a.name} 做点什么…` : '让 DeskMinis 做点什么…';
 });
 
 // ---- 斜杠技能菜单：整行首 token 语义 ----
-const slashQuery = computed(() => (/^\/(\S*)$/.exec(text.value)?.[1] ?? null));
+/** 从「+」菜单点「斜杠命令」打开的：不看框里写了什么，列出技能让人挑。打字、按 Esc、点别处都收起。 */
+const slashPick = ref(false);
+const slashBox = ref<HTMLElement | null>(null);
+const slashQuery = computed(() => (/^\/(\S*)$/.exec(text.value)?.[1] ?? (slashPick.value ? '' : null)));
 const slashItems = computed(() => {
   const q = slashQuery.value;
   if (q === null) return [];
   const n = q.toLowerCase();
-  return (n === '' ? chat.skills : chat.skills.filter(s =>
-    s.name.toLowerCase().includes(n) || s.id.toLowerCase().includes(n))).slice(0, 8);
+  const hits = n === '' ? chat.skills : chat.skills.filter(s =>
+    s.name.toLowerCase().includes(n) || s.id.toLowerCase().includes(n));
+  // 打「/」出来的只列前 8 个，接着打字就能筛；从「+」菜单点开的没法筛（一打字就收起），全列出来，列表自己能滚
+  return slashPick.value ? hits : hits.slice(0, 8);
 });
 const dismissedSlash = ref<string | null>(null);
 const dismissedAt = ref<string | null>(null);
-watch(text, () => { dismissedSlash.value = null; dismissedAt.value = null; }, { flush: 'sync' });
+watch(text, () => { dismissedSlash.value = null; dismissedAt.value = null; slashPick.value = false; }, { flush: 'sync' });
 const slashOpen = computed(() => slashItems.value.length > 0 && dismissedSlash.value !== text.value);
 
 // ---- @ 文件菜单：光标处 token 语义（与斜杠互斥，斜杠优先）----
@@ -184,6 +193,8 @@ const atItems = computed(() => {
 const atOpen = computed(() => atItems.value.length > 0);
 const menuIndex = ref(0);
 watch([slashItems, atItems], () => { menuIndex.value = 0; });
+/** 全列出来的技能可能比列表高：方向键选到看不见的一项时把它滚进来。 */
+watch(menuIndex, () => { void nextTick(() => slashBox.value?.querySelector('.on')?.scrollIntoView({ block: 'nearest' })); });
 watch(() => chat.activeId, () => { atFiles.value = null; atTruncated.value = false; atQuery.value = null; });
 
 async function loadAtFiles(): Promise<void> {
@@ -217,10 +228,12 @@ const userTexts = computed<string[]>(() => chat.messages
     return typeof p?.value === 'string' ? p.value : '';
   })
   .filter(t => t !== ''));
-watch(() => chat.activeId, () => { histCursor.value = -1; });
+// 换了会话：上一个会话里「某个文件没有放进来」的那句话不跟过来
+watch(() => chat.activeId, () => { histCursor.value = -1; attErr.value = ''; });
 
+/** 打出来的「/xx」整段换成技能名；从「+」菜单点开的，技能名插在最前面，框里原有的话留在后面。 */
 function pickSlash(name: string): void {
-  text.value = `/${name} `;
+  text.value = /^\/\S*$/.test(text.value) ? `/${name} ` : `/${name} ${text.value}`;
   void nextTick(() => field.value?.focus());
 }
 function pickAt(p: string): void {
@@ -263,6 +276,7 @@ function onTab(e: KeyboardEvent): void {
 function closeMenus(e: KeyboardEvent): void {
   if (composing(e) || (!slashOpen.value && !atOpen.value)) return;
   e.preventDefault(); e.stopPropagation();
+  slashPick.value = false;
   if (slashOpen.value) dismissedSlash.value = text.value;
   if (atOpen.value) {
     const t = field.value?.value ?? text.value;
@@ -300,7 +314,12 @@ async function toggleSessionMcp(name: string): Promise<void> {
   await chat.setSessionMcpDisabled(chat.activeId, next);
 }
 
-// ---- 「…」菜单、默认模型菜单与 MCP 面板：都是从输入行向上弹的浮层，点外面或按 Esc 收起 ----
+// ---- 「+」菜单、「…」菜单、默认模型菜单与 MCP 面板：都是从输入行向上弹的浮层，点外面或按 Esc 收起 ----
+/** 「+」菜单：添加文件或照片、斜杠命令、在本地文件夹中工作（点开在原地展开两三行，不向旁边飞出——窄窗口里放不下）。 */
+const plusOpen = ref(false);
+const plusBtn = ref<HTMLButtonElement | null>(null);
+const plusBox = ref<HTMLElement | null>(null);
+const wsOpen = ref(false);
 const moreOpen = ref(false);
 const moreBtn = ref<HTMLButtonElement | null>(null);
 const moreBox = ref<HTMLElement | null>(null);
@@ -311,17 +330,25 @@ const modelBox = ref<HTMLElement | null>(null);
 function dismissPops(event: Event): void {
   const t = event.target as Element;
   if (!modelBox.value?.contains(t)) modelOpen.value = false;
+  if (!plusBox.value?.contains(t)) plusOpen.value = false;
+  if (!slashBox.value?.contains(t)) slashPick.value = false;
   if (moreBox.value?.contains(t)) return;
   moreOpen.value = false; mcpOpen.value = false;
 }
-/** 「…」菜单、MCP 面板、默认模型菜单、「完全访问」的确认都弹在输入行右上这一块，会互相盖住，同一时间只开一个。
+/** 「…」菜单、MCP 面板、默认模型菜单、「完全访问」的确认都弹在输入行右上这一块，会互相盖住，同一时间只开一个；
+ *  左边的「+」菜单窄窗口里也和它们叠在一起，一并算进来。
  *  「点外面收起」管不到键盘（从一个按钮 Tab 到另一个再按回车、在权限档下拉上按方向键，都没有 pointerdown），
  *  也管不到「…」自己：MCP 面板开着时再点「…」，点的是 moreBox 里面。
  *  面板没有自己的一条：它只能从「…」菜单里点开，那时另外两样已经让过位了。
  *  「完全访问」的确认让位时按取消算，同点外面一样。 */
-watch(modelOpen, (open) => { if (open) { moreOpen.value = false; mcpOpen.value = false; if (fullConfirm.value) cancelFull(); } });
-watch(moreOpen, (open) => { if (open) { modelOpen.value = false; mcpOpen.value = false; if (fullConfirm.value) cancelFull(); } });
-watch(fullConfirm, (open) => { if (open) { modelOpen.value = false; moreOpen.value = false; mcpOpen.value = false; } });
+watch(modelOpen, (open) => { if (open) { plusOpen.value = false; moreOpen.value = false; mcpOpen.value = false; if (fullConfirm.value) cancelFull(); } });
+watch(moreOpen, (open) => { if (open) { plusOpen.value = false; modelOpen.value = false; mcpOpen.value = false; if (fullConfirm.value) cancelFull(); } });
+watch(fullConfirm, (open) => { if (open) { plusOpen.value = false; modelOpen.value = false; moreOpen.value = false; mcpOpen.value = false; } });
+/** 收起时把展开的那一段也合上：下次点开还是三项。 */
+watch(plusOpen, (open) => {
+  if (open) { slashPick.value = false; modelOpen.value = false; moreOpen.value = false; mcpOpen.value = false; if (fullConfirm.value) cancelFull(); }
+  else wsOpen.value = false;
+});
 /** 面板是从菜单里点开的，点它的那个按钮随菜单一起藏了，焦点会掉到 body：接进面板第一个勾选框，Esc 才有地方按。 */
 watch(mcpOpen, (open) => { if (open) void nextTick(() => moreBox.value?.querySelector<HTMLInputElement>('.mcpanel input')?.focus()); });
 /** 点了菜单里的动作就收起；思考档位是下拉框，点它只是展开选项，菜单要留着。 */
@@ -335,6 +362,45 @@ function closeMore(event: KeyboardEvent): void {
   event.stopPropagation();
   moreOpen.value = false; mcpOpen.value = false;
   moreBtn.value?.focus();
+}
+/** 同「…」：收起、焦点回到「+」、拦下这次 Esc。 */
+function closePlus(event: KeyboardEvent): void {
+  if (!plusOpen.value) return;
+  event.stopPropagation();
+  plusOpen.value = false;
+  plusBtn.value?.focus();
+}
+function pickFiles(): void {
+  plusOpen.value = false;
+  fileEl.value?.click();
+}
+function openSlash(): void {
+  plusOpen.value = false;
+  // 框里正好是一个按 Esc 收掉过的「/xx」时，那次「收掉」不拦这一回：点了菜单就是要看列表
+  dismissedSlash.value = null;
+  slashPick.value = true;
+  void nextTick(() => field.value?.focus());
+}
+/** 「当前」那一行：没设过的写沙箱，设过的写文件夹名（和新会话页、右栏「文件」分组同一种写法），整条路径在 title 里。 */
+const wsLabel = computed(() => (chat.workspaceIsDefault ? '会话沙箱（默认）' : chat.workspaceRoot.split(/[\\/]/).filter(Boolean).pop() || chat.workspaceRoot));
+/** 选文件夹和恢复默认，与右栏「文件」分组、新会话页的「工作目录」是同一组 store 方法。工作目录是每会话的：
+ *  还没有会话就先建（按欢迎页选中的助手建）；取消选择返回的是 null，什么也不建。
+ *  失败写进 lastError：会话页由对话上方的横幅显示，新会话页由这张卡显示。 */
+async function pickWorkspace(): Promise<void> {
+  plusOpen.value = false;
+  try {
+    const dir = await chat.pickWorkspaceFolder();
+    if (dir === null) return;
+    await chat.ensureSession();
+    await chat.setWorkspace(dir);
+  } catch (e) {
+    chat.lastError = `设置工作目录失败：${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+async function resetWorkspace(): Promise<void> {
+  plusOpen.value = false;
+  try { await chat.resetWorkspace(); }
+  catch (e) { chat.lastError = `恢复默认工作目录失败：${e instanceof Error ? e.message : String(e)}`; }
 }
 /** 点了菜单里的一行（设为默认、去添加模型）就收起，焦点回到模型按钮；点在「默认模型」那行说明上不算。 */
 function onModelClick(event: MouseEvent): void {
@@ -352,17 +418,21 @@ function closeModel(event: KeyboardEvent): void {
 onMounted(() => { if (typeof window !== 'undefined') window.addEventListener('pointerdown', dismissPops); });
 onBeforeUnmount(() => { if (typeof window !== 'undefined') window.removeEventListener('pointerdown', dismissPops); });
 
-// ---- V6 附件：粘贴 / 拖拽 / ＋ 钮三条入口 ----
+// ---- V6 附件：粘贴 / 拖拽 /「+」菜单的「添加文件或照片」三条入口，什么文件都收 ----
 const fileEl = ref<HTMLInputElement | null>(null);
 const attErr = ref('');
 
-const bridge = (): { saveAttachment?: (s: string, d: string) => Promise<string> } | undefined =>
-  (window as unknown as { deskminis?: { saveAttachment?: (s: string, d: string) => Promise<string> } }).deskminis;
-
-function pickImages(list: FileList | null): File[] {
-  return Array.from(list ?? []).filter(f => f.type.startsWith('image/'));
+interface AttachBridge {
+  saveAttachment?: (sessionId: string, dataUrl: string) => Promise<string>;
+  saveAttachmentFile: (sessionId: string, fileName: string, bytes: Uint8Array) => Promise<string>;
 }
-async function saveImages(files: File[]): Promise<void> {
+const bridge = (): AttachBridge | undefined => (window as unknown as { deskminis?: AttachBridge }).deskminis;
+
+/** 待发条上文件小条写的名字：原文件名，没有的（从排队里取回的图片）写落盘的名字。 */
+function attName(path: string): string {
+  return chat.attachmentNames[path] ?? path.split('/').pop() ?? path;
+}
+async function saveFiles(files: File[]): Promise<void> {
   if (!files.length) return;
   attErr.value = '';
   if (!chat.activeId) {
@@ -376,29 +446,37 @@ async function saveImages(files: File[]): Promise<void> {
   if (!id || typeof b?.saveAttachment !== 'function') { attErr.value = '这个环境不支持附件'; return; }
   for (const f of files) {
     try {
-      // 入库前降采样：超 1568px 长边的先缩再传（gif / 边界内原字节直传，见 lib/attach/downsample）
-      const dataUrl = await downsampleImageFile(f);
-      atts.value.push({ path: await b.saveAttachment(id, dataUrl), dataUrl });
+      if (isImageMime(f.type)) {
+        // 能当图片发的四种：入库前降采样，超 1568px 长边的先缩再传（gif / 边界内原字节直传，见 lib/attach/downsample）
+        const dataUrl = await downsampleImageFile(f);
+        atts.value.push({ path: await b.saveAttachment(id, dataUrl), dataUrl });
+      } else {
+        // 别的文件原样落盘，模型按路径自己读。先看大小再读：超限的不必整份读进内存
+        if (f.size > ATTACHMENT_FILE_MAX_BYTES) throw new Error(`超过 ${ATTACHMENT_FILE_MAX_BYTES / 1024 / 1024} MB 上限`);
+        const path = await b.saveAttachmentFile(id, f.name, new Uint8Array(await f.arrayBuffer()));
+        chat.attachmentNames[path] = f.name;
+        atts.value.push({ path, dataUrl: '' });
+      }
     } catch (e) {
-      attErr.value = e instanceof Error ? e.message : String(e);
+      attErr.value = `${f.name ? `「${f.name}」` : '附件'}没有放进来：${e instanceof Error ? e.message : String(e)}`;
     }
   }
 }
 function onPaste(e: ClipboardEvent): void {
-  const files = pickImages(e.clipboardData?.files ?? null);
-  if (!files.length) return;      // 没有图片：让默认的文本粘贴照常发生
+  const files = Array.from(e.clipboardData?.files ?? []);
+  if (!files.length) return;      // 剪贴板里没有文件：让默认的文本粘贴照常发生
   e.preventDefault();
-  void saveImages(files);
+  void saveFiles(files);
 }
 function onDrop(e: DragEvent): void {
-  const files = pickImages(e.dataTransfer?.files ?? null);
+  const files = Array.from(e.dataTransfer?.files ?? []);
   if (!files.length) return;
   e.preventDefault();
-  void saveImages(files);
+  void saveFiles(files);
 }
 function onPick(e: Event): void {
   const el = e.target as HTMLInputElement;
-  void saveImages(pickImages(el.files));
+  void saveFiles(Array.from(el.files ?? []));
   el.value = '';                  // 清空以允许连续选同一个文件
 }
 function dropAtt(i: number): void { atts.value.splice(i, 1); }
@@ -406,7 +484,7 @@ function dropAtt(i: number): void { atts.value.splice(i, 1); }
 async function send(requestedMode?: InputMode): Promise<void> {
   const t = text.value.trim();
   const paths = atts.value.map(a => a.path);
-  // 只有附件没有文字也算一条消息（「看看这张图」的常见开法）
+  // 只有附件没有文字也算一条消息
   if ((!t && !paths.length) || sending.value) return;
   if (chat.running && !chat.inputsOn) return;
   const mode: InputMode | undefined = requestedMode ?? (chat.running ? (paths.length ? 'queue' : 'steer') : hasInbox.value ? 'queue' : undefined);
@@ -442,6 +520,7 @@ async function send(requestedMode?: InputMode): Promise<void> {
     histCursor.value = -1;
     atQuery.value = null;
     atts.value = [];
+    attErr.value = '';
     if (mode) await chat.sendInput(mode, t, paths);
     else await chat.send(t, paths.length ? paths : undefined);
     // 等待期间换了会话（W1b-4：先切到 B 再删 A 或停掉 A，A 的 prompt 要等 MCP 连接超时才被拒）：
@@ -508,7 +587,7 @@ defineExpose({
   <div class="wrap" :class="props.variant">
     <InputQueue v-if="chat.inputsOn && chat.activeId" @restore="restoreInputDraft" />
     <!-- 浮层都从输入区顶边向上弹：输入区与 StageChat 的 dockbox 都不设 overflow，浮层才出得去 -->
-    <div v-if="slashOpen" class="menu">
+    <div v-if="slashOpen" ref="slashBox" class="menu">
       <button
         v-for="(s, i) in slashItems" :key="s.id" type="button"
         class="mitem" :class="{ on: i === menuIndex }"
@@ -532,9 +611,10 @@ defineExpose({
     </div>
 
     <div v-if="atts.length" class="atts">
-      <span v-for="(a, i) in atts" :key="a.path" class="att">
-        <img :src="a.dataUrl" alt="" />
-        <button type="button" class="ax" title="去掉这张" @click="dropAtt(i)"><UiIcon name="x" :size="11" /></button>
+      <span v-for="(a, i) in atts" :key="a.path" class="att" :class="{ file: !a.dataUrl }">
+        <img v-if="a.dataUrl" :src="a.dataUrl" alt="" />
+        <template v-else><UiIcon name="file" :size="15" /><span class="aname" :title="attName(a.path)">{{ attName(a.path) }}</span></template>
+        <button type="button" class="ax" title="去掉这个附件" :aria-label="'去掉附件 ' + attName(a.path)" @click="dropAtt(i)"><UiIcon name="x" :size="11" /></button>
       </span>
     </div>
     <p v-if="attErr" class="cerr t-aux">{{ attErr }}</p>
@@ -542,6 +622,27 @@ defineExpose({
     <p v-if="permError" class="cerr t-aux" role="alert">{{ permError }}</p>
 
     <div class="row">
+      <span ref="plusBox" class="plus" @keydown.esc="closePlus">
+        <button ref="plusBtn" class="tb" type="button" aria-haspopup="true" :aria-expanded="plusOpen" aria-label="添加：文件或照片、斜杠命令、本地文件夹" title="添加" @click="plusOpen = !plusOpen">
+          <UiIcon name="plus" :size="16" />
+        </button>
+        <div v-if="plusOpen" class="plus-menu">
+          <button class="pi" type="button" title="添加文件或照片（也可以直接粘贴或拖进输入框）" @click="pickFiles">
+            <UiIcon name="paperclip" :size="16" /><span>添加文件或照片</span>
+          </button>
+          <button class="pi" type="button" :disabled="!chat.skills.length" title="挑一个技能，用「/技能名」开头发出去（也可以直接在输入框里打 /）" @click="openSlash">
+            <UiIcon name="slash" :size="16" /><span>斜杠命令</span><span v-if="!chat.skills.length" class="pnote">还没有技能</span>
+          </button>
+          <button class="pi" type="button" :aria-expanded="wsOpen" @click="wsOpen = !wsOpen">
+            <UiIcon name="folder" :size="16" /><span>在本地文件夹中工作</span><UiIcon class="pchev" :name="wsOpen ? 'chevronDown' : 'chevronRight'" :size="14" />
+          </button>
+          <template v-if="wsOpen">
+            <p v-if="chat.activeId" class="pcur" :title="chat.workspaceRoot">当前：{{ wsLabel }}</p>
+            <button class="pi sub" type="button" @click="pickWorkspace">选择文件夹…</button>
+            <button v-if="chat.activeId && !chat.workspaceIsDefault" class="pi sub" type="button" @click="resetWorkspace">恢复默认（会话沙箱）</button>
+          </template>
+        </div>
+      </span>
       <textarea
         ref="field" v-model="text" class="field" :rows="rowsFor(text)" :placeholder="placeholder"
         @paste="onPaste" @drop="onDrop" @dragover.prevent
@@ -579,14 +680,11 @@ defineExpose({
         </span>
 
         <span ref="moreBox" class="more" @keydown.esc="closeMore">
-          <button ref="moreBtn" class="tb" type="button" :aria-expanded="moreOpen" aria-label="更多：添加图片、引用文件、思考档位等" title="更多" @click="moreOpen = !moreOpen">
+          <button ref="moreBtn" class="tb" type="button" :aria-expanded="moreOpen" aria-label="更多：引用文件、思考档位等" title="更多" @click="moreOpen = !moreOpen">
             <UiIcon name="dots" :size="16" />
           </button>
           <!-- 收起只是藏起来：里面的下拉框与按钮不随开合重建 -->
           <div v-show="moreOpen" class="more-menu" @click="onMoreClick">
-            <button class="tb" type="button" title="添加图片（也可直接粘贴或拖进来）" @click="fileEl?.click()">
-              <UiIcon name="plus" :size="16" /><span>添加图片</span>
-            </button>
             <button class="tb" type="button" title="引用工作区文件：在输入框里打 @" @click="() => { text += (text && !text.endsWith(' ') ? ' @' : '@'); field?.focus(); syncAt(); }">
               <UiIcon name="at" :size="16" /><span>引用文件</span>
             </button>
@@ -623,7 +721,7 @@ defineExpose({
             <p class="mnote">勾上的这台在本会话不再提供工具，下一回合生效；全局启停在 设置 → MCP。</p>
           </div>
         </span>
-        <input ref="fileEl" class="hidden" type="file" accept="image/*" multiple @change="onPick" />
+        <input ref="fileEl" class="hidden" type="file" multiple @change="onPick" />
 
         <button v-if="!chat.running || draftReady" class="go" type="button" :disabled="!canSend || steerBlocked" :title="goTitle" :aria-label="goLabel" @click="send()">
           <UiIcon name="send" :size="16" />
@@ -653,8 +751,10 @@ defineExpose({
 .wrap.hero { padding: 18px var(--sp-3) var(--sp-3) var(--sp-6); gap: var(--sp-2); }
 .wrap.hero > .input-inbox { padding: 0; }
 
-.row { display: flex; align-items: flex-end; gap: 6px; padding: 0 var(--sp-3) 0 var(--pad-pane); }
-.hero .row { flex-direction: column; align-items: stretch; gap: var(--sp-2); padding: 0; }
+/* 「+」放在面板左边那段留白里：留白够宽时输入的字仍然对齐上面对话的正文，不够宽（中、窄两档）就贴着左边，字跟着右移 */
+.row { display: flex; align-items: flex-end; gap: 6px; padding: 0 var(--sp-3) 0 max(var(--sp-2), calc(var(--pad-pane) - var(--h-ctl) - 6px)); }
+/* 新会话页：输入框独占上面一行，下面一行左边是「+」、右边是别的控件。「+」在模板里排在输入框前面（Tab 的顺序），位置靠下面几条的行列号 */
+.hero .row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--sp-2); padding: 0; }
 
 /* 单行时与右侧控件同高居中；多行时控件留在最后一行旁边。宽度先尽着右侧控件，模型名尽量不被截断 */
 .field {
@@ -668,7 +768,7 @@ defineExpose({
 .field::placeholder { color: var(--c-ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* 新会话页的输入框照定稿：字和对话正文一样大（16），行高 26，空着时留三行 */
 .hero .field {
-  flex: 0 0 auto; padding: 0 var(--sp-3) 0 0; min-height: 78px; max-height: 240px;
+  grid-area: 1 / 1 / 2 / -1; padding: 0 var(--sp-3) 0 0; min-height: 78px; max-height: 240px;
   font-size: var(--t-chat-size); line-height: 26px;
 }
 
@@ -677,7 +777,7 @@ defineExpose({
   display: flex; align-items: center; gap: 6px;
   min-height: calc(var(--h-round) + var(--sp-4));
 }
-.hero .tools { justify-content: flex-end; min-height: var(--h-round); }
+.hero .tools { grid-area: 2 / 2; justify-content: flex-end; min-height: var(--h-round); }
 
 /* 模型与权限档：安静的文字，模型名用等宽 */
 .cap, .perm-label {
@@ -704,7 +804,10 @@ defineExpose({
 .perm-select:hover ~ .perm-label { background: var(--c-bg-1); color: var(--c-ink); }
 .perm-select:disabled ~ .perm-label { opacity: .45; background: none; }
 
-/* 「…」与圆形按钮 */
+/* 「+」、「…」与圆形按钮。「+」那一格和右边的工具行等高，单行时居中、多行时留在最后一行旁边 */
+.plus { position: relative; display: inline-flex; align-items: center; flex: 0 0 auto; min-height: calc(var(--h-round) + var(--sp-4)); }
+/* 新会话页：图标的左缘对齐输入的字 */
+.hero .plus { grid-area: 2 / 1; min-height: var(--h-round); margin-left: calc((16px - var(--h-ctl)) / 2); }
 .more { display: inline-flex; flex: 0 0 auto; }
 .tb {
   width: var(--h-ctl); height: var(--h-ctl); flex: 0 0 auto; padding: 0; border-radius: var(--r-s);
@@ -722,7 +825,7 @@ defineExpose({
 .go.stop:hover { background: var(--c-bg-3); filter: none; }
 
 /* ---- 浮层：一种样子，从输入行向上弹 ---- */
-.menu, .more-menu, .model-menu, .perm-confirm, .mcpanel {
+.menu, .plus-menu, .more-menu, .model-menu, .perm-confirm, .mcpanel {
   position: absolute; bottom: calc(100% + var(--sp-2)); z-index: 20;
   padding: var(--sp-1); border-radius: var(--r-m);
   background: var(--c-bg); box-shadow: var(--sh-pop);
@@ -733,6 +836,8 @@ defineExpose({
   display: flex; flex-direction: column; gap: 1px; max-height: 280px; overflow-y: auto;
 }
 .hero .menu { left: var(--sp-3); width: min(560px, 100% - var(--sp-3) * 2); }
+/* 「+」菜单挂在按钮上，左缘对齐，向右展开 */
+.plus-menu { left: 0; width: max-content; min-width: 220px; max-width: min(320px, 100cqw - var(--sp-3) * 2); display: flex; flex-direction: column; }
 /* 挂在控件那一侧，右缘对齐圆形按钮 */
 .more-menu, .perm-confirm, .mcpanel { right: 0; width: max-content; max-width: min(400px, 100cqw - var(--sp-3) * 2); }
 /* 默认模型菜单：右缘对齐模型按钮，向左展开；行的样子归 ModelBar。按钮右边还排着权限档、「…」和发送键
@@ -757,14 +862,19 @@ defineExpose({
 .mtail { padding: var(--sp-1) var(--sp-3); font-size: var(--t-aux-size); color: var(--c-ink-3); }
 
 .more-menu { display: flex; flex-direction: column; min-width: 200px; }
-.more-menu .tb, .more-menu .mcpbtn {
+.more-menu .tb, .more-menu .mcpbtn, .pi {
   display: flex; align-items: center; gap: 10px; justify-content: flex-start;
   width: 100%; height: var(--h-row); padding: 0 var(--sp-3); border-radius: var(--r-s);
   color: var(--c-ink); font-size: var(--t-body-size); text-align: left; white-space: nowrap;
 }
-.more-menu .tb:hover, .more-menu .mcpbtn:hover { background: var(--c-bg-2); }
-.more-menu .tb:disabled { opacity: .45; cursor: default; background: none; }
-.more-menu :deep(svg) { flex: 0 0 auto; color: var(--c-ink-2); }
+.more-menu .tb:hover, .more-menu .mcpbtn:hover, .pi:hover { background: var(--c-bg-2); }
+.more-menu .tb:disabled, .pi:disabled { opacity: .45; cursor: default; background: none; }
+.more-menu :deep(svg), .plus-menu :deep(svg) { flex: 0 0 auto; color: var(--c-ink-2); }
+/* 「+」菜单里靠右的东西：展开箭头、「还没有技能」。展开的那几行缩进到和上面的字对齐（左留白 12 + 图标 16 + 间距 10） */
+.pchev, .pnote { margin-left: auto; }
+.pnote { padding-left: var(--sp-4); font-size: var(--t-aux-size); }
+.pi.sub, .pcur { padding-left: 38px; }
+.pcur { padding-right: var(--sp-3); font-size: var(--t-aux-size); line-height: var(--h-mini); color: var(--c-ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 思考档位：整行就是下拉框，图标垫在它下面 */
 .think { position: relative; display: flex; align-items: center; height: var(--h-row); }
 .think > :deep(svg) { position: absolute; left: var(--sp-3); top: 50%; transform: translateY(-50%); pointer-events: none; }
@@ -792,9 +902,16 @@ defineExpose({
 .mnote { padding: var(--sp-1) var(--sp-3) var(--sp-2); font-size: var(--t-aux-size); line-height: var(--t-aux-lh); color: var(--c-ink-2); }
 
 /* ---- V6 附件缩略条与卡内错误行 ---- */
-.atts { display: flex; gap: var(--sp-3); flex-wrap: wrap; }
+.atts { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .att { position: relative; width: 56px; height: 56px; flex: 0 0 auto; }
 .att img { width: 100%; height: 100%; object-fit: cover; border-radius: var(--r-s); display: block; }
+/* 没有缩略图的附件（图片以外的文件）：一枚写着文件名的小条 */
+.att.file {
+  width: auto; max-width: 240px; height: var(--h-field); display: inline-flex; align-items: center; gap: var(--sp-2);
+  padding: 0 var(--sp-3); border-radius: var(--r-s); background: var(--c-bg-2); color: var(--c-ink); font-size: var(--t-item-size);
+}
+.att.file > :deep(svg) { flex: 0 0 auto; color: var(--c-ink-2); }
+.aname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ax {
   position: absolute; top: -5px; right: -5px; width: 18px; height: 18px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center; padding: 0;
@@ -819,6 +936,8 @@ defineExpose({
   .chat .perm-label { display: none; }
   .chat .perm-icon { display: block; color: var(--c-ink-2); }
   .chat .perm-select:hover { background: var(--c-bg-1); }
+  /* 触屏上每个控件 44 宽，多了「+」之后 360 的窗口一行放不下：输入框的最小宽度让出一截 */
+  .chat .field { min-width: 64px; }
   /* 新会话页窄到这一档，模型按钮左边留给菜单的不到 270，稍长的模型名就要截断：
      菜单改挂在整行控件上，和「…」菜单同位、同样的宽度上限 */
   .model-pick { position: static; }

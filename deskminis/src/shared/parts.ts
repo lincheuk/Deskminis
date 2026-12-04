@@ -28,3 +28,14 @@ export function mimeFromPath(p: string): string | undefined {
     default: return undefined;
   }
 }
+
+/** 能当图片块发给模型的四种类型。判「是不是图片」一律用它，不看 image/ 前缀：svg、bmp、heic 也是 image/*，
+ *  但发不成图片块，只能和别的文件一样按路径交给模型自己读。按文件名判时用 mimeFromPath(名字) !== undefined，是同一条线。 */
+export function isImageMime(mime: unknown): boolean {
+  return mime === 'image/png' || mime === 'image/jpeg' || mime === 'image/gif' || mime === 'image/webp';
+}
+
+/** 图片以外的文件附件：一枚 mediaRef，类型不是那四种图片。mimeType 缺了（同步来的坏数据）也算文件——宁可指路，不当图片发。 */
+export function isFileRef(p: ContentPart): boolean {
+  return p.type === 'mediaRef' && !isImageMime((p.value as { mimeType?: unknown }).mimeType);
+}

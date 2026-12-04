@@ -62,8 +62,8 @@ export interface LimitProfile {
 }
 
 export interface MediaEstimate {
-  /** G03 在这里加 'pdf' | 'audio' | 'video'。 */
-  kind: 'image';
+  /** pdf：file_read 交给模型的 PDF 原件。G03 在这里加 'audio' | 'video'。 */
+  kind: 'image' | 'pdf';
   tokens: number;
   /** formula：按服务商公布的公式与实际尺寸；upper-bound：读不出尺寸，取公布的单张上限；default：没有核对过的规则，保守近似。 */
   basis: 'formula' | 'upper-bound' | 'default';
@@ -81,7 +81,7 @@ export interface RequestBudget {
     components: { system: number; tools: number; history: number; reasoningReplay: number; media: number };
     /** 两者相加 = components.system。 */
     systemStable: number; systemDynamic: number;
-    toolCount: number; imageCount: number;
+    toolCount: number; imageCount: number; pdfCount: number;
     /** 各张图里最不确定的一档。 */
     mediaBasis: 'none' | MediaEstimate['basis'];
     /** 未校准的估计。 */
@@ -212,7 +212,7 @@ export function buildRequestBudget(a: {
       tokens,
       components: { system, tools, history, reasoningReplay, media },
       systemStable, systemDynamic: system - systemStable,
-      toolCount: m.toolCount, imageCount: m.media.length, mediaBasis,
+      toolCount: m.toolCount, imageCount: m.media.filter(x => x.kind === 'image').length, pdfCount: m.media.filter(x => x.kind === 'pdf').length, mediaBasis,
       raw: { text: m.system + m.tools + m.history + m.reasoningReplay, media },
       calibration,
     },

@@ -1,6 +1,6 @@
 /** F07 actual index.ts + SQLite + HTTP provider + authenticated WebSocket. */
 import {afterEach, describe, expect, it} from 'vitest';
-import {existsSync, readFileSync} from 'node:fs';
+import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {readDb} from './run-ledger-fixture';
 import {bootEngine, faultProxy, gatedLlm, hangingMcp, runEventsOf, skillFile, skillWriteInput, waitFor, wireClient,
@@ -178,6 +178,54 @@ describe('F07 production inbox',()=>{
     await good(c,'permission.respond',{requestId:c.notifications.find(n=>n.method==='permission.request')!.params.requestId,decision:'allow-once'});
     await waitFor('provider failed',()=>ended(c,sid));expect(runs(engine.dataDir,sid).map(r=>r.state)).toEqual(['failed']);
     expect(readFileSync(skillFile(engine.dataDir,'before-failure.txt'),'utf8')).toBe('kept');expect(rows(engine.dataDir,sid)[0].state).toBe('held');expect(llm.hitsOf('S2')).toEqual([]);
+  },40000);
+
+  // 文件附件（图片以外的文件）走排队这条路：原文件名跟着排队的请求一起存、一起发；发给模型的是一句带本机路径的文字，不是文件内容；
+  // 那句文字算把附件送到了，这一条才会标成 delivered（不然它一直挂着，还会挡住后面的补充指示）
+  it('E12 queued message with a non-image file: original name survives the queue, the model gets a path line, the input is confirmed delivered',async()=>{
+    const {engine,llm,c}=await boot({S1:[{chunks:['original done']}],S2:[{text:'read it'}]});const sid=await session(c);
+    const bucket=join(engine.dataDir,'sessions',sid,'attachments'),body='FILE-BODY-MUST-NOT-BE-SENT';
+    mkdirSync(bucket,{recursive:true});writeFileSync(join(bucket,'paste-1-0a1b2c3d.pdf'),body);
+    await good(c,'chat.prompt',{sessionId:sid,text:'[[S1]] start',promptId:'original'});
+    await waitFor('first HTTP request',()=>llm.hitsOf('S1').length===1);
+    const p={sessionId:sid,messageId:'with-file',mode:'queue',text:'[[S2]] 读一下这份',attachments:['attachments/paste-1-0a1b2c3d.pdf'],
+      attachmentNames:{'attachments/paste-1-0a1b2c3d.pdf':'季度报告.pdf','attachments/not-attached.txt':'多余的名字'}};
+    // 超过 8 个、文件不在的，排队入口当场拒绝（和直接发同一套校验）
+    expect((await c.call('chat.input.send',{...p,messageId:'missing',attachments:['attachments/nope.pdf']})).error?.message).toContain('附件不存在: nope.pdf');
+    expect((await c.call('chat.input.send',{...p,messageId:'too-many',attachments:Array(9).fill('attachments/paste-1-0a1b2c3d.pdf')})).error?.message).toContain('附件数量不能超过 8 个');
+    expect((await good(c,'chat.input.send',p)).duplicate).toBe(false);
+    // 存下来的请求里只有这条消息自己的附件的名字；同一条重发认得出是重复
+    expect(JSON.parse(rows(engine.dataDir,sid)[0].request_json).attachmentNames).toEqual({'attachments/paste-1-0a1b2c3d.pdf':'季度报告.pdf'});
+    expect((await good(c,'chat.input.send',p)).duplicate).toBe(true);
+    llm.gate('S1').open();await waitFor('both runs ended',()=>ended(c,sid,2));
+    const sent=JSON.stringify(llm.hitsOf('S2')[0].messages);
+    expect(sent).toContain('[[S2]] 读一下这份');
+    expect(sent).toContain(JSON.stringify(`[附件 季度报告.pdf（${body.length} B）没有随消息附上内容，需要时按路径读取：${join(bucket,'paste-1-0a1b2c3d.pdf')}]`).slice(1,-1));
+    expect(sent).not.toContain(body);expect(sent).not.toContain(Buffer.from(body).toString('base64'));expect(sent).not.toContain('image_url');
+    const user=messages(engine.dataDir,sid).filter(m=>m.role==='user').at(-1)!;
+    expect(user.parts).toMatchObject([{type:'text',value:'[[S2]] 读一下这份'},
+      {type:'mediaRef',value:{relativePath:'attachments/paste-1-0a1b2c3d.pdf',mimeType:'application/octet-stream',originalFileName:'季度报告.pdf'}}]);
+    expect(rows(engine.dataDir,sid)).toMatchObject([{input_id:'with-file',state:'delivered'}]);
+  },40000);
+
+  // 那句话里的路径模型真的用得上：file_read 按这条本机绝对路径读本会话附件目录下的文件，读得到正文，也不弹批准
+  // （attachments 是当前会话的免审桶，tools/data-gate.ts）。弹了批准的话这一轮会一直挂着，等不到结束
+  it('E13 the path line is usable: file_read on that absolute path returns the file text, with no permission card',async()=>{
+    const scripts:Record<string,GatedStep[]>={};
+    const {engine,llm,c}=await boot(scripts);const sid=await session(c);
+    const bucket=join(engine.dataDir,'sessions',sid,'attachments'),abs=join(bucket,'paste-1-0a1b2c3d.txt');
+    mkdirSync(bucket,{recursive:true});writeFileSync(abs,'第一行\nNOTES-BODY-READ-BY-TOOL');
+    // 剧本在会话建好之后才写得出来（路径里有会话 id）；端点每次请求现查剧本
+    scripts.S1=[{tools:[{name:'file_read',input:{path:abs,tool_title:'读附件'}}]},{text:'读到了'}];
+    await good(c,'chat.prompt',{sessionId:sid,text:'[[S1]] 读一下',attachments:['attachments/paste-1-0a1b2c3d.txt'],
+      attachmentNames:{'attachments/paste-1-0a1b2c3d.txt':'notes.txt'}});
+    await waitFor('run ended',()=>ended(c,sid));
+    expect(llm.hitsOf('S1')).toHaveLength(2);
+    const first=JSON.stringify(llm.hitsOf('S1')[0].messages);
+    expect(first).toContain(JSON.stringify(`[附件 notes.txt（${Buffer.byteLength('第一行\nNOTES-BODY-READ-BY-TOOL')} B）没有随消息附上内容，需要时按路径读取：${abs}]`).slice(1,-1));
+    expect(first).not.toContain('NOTES-BODY-READ-BY-TOOL');
+    expect(JSON.stringify(llm.hitsOf('S1')[1].messages.filter((m:any)=>m.role==='tool'))).toContain('NOTES-BODY-READ-BY-TOOL');
+    expect(c.notifications.filter(n=>n.method==='permission.request')).toEqual([]);
   },40000);
 
 });

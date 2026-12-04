@@ -20,6 +20,8 @@ export interface InputSend extends InputPreferences {
   mode: InputMode;
   text: string;
   attachments?: string[];
+  /** 附件的原文件名：键是 attachments 里的相对路径，没有原名的（粘贴的截图）不带键。只用于显示和告诉模型文件叫什么。 */
+  attachmentNames?: Record<string, string>;
   /** Required for steer; stale run IDs are rejected before storing the row. */
   runId?: string;
 }

@@ -1,6 +1,6 @@
 /** 附件落盘纯函数（MU2b Task 6，main 侧 attachments:save handler 的可测核）。
  *  与 Electron 解耦，node 直测（tests/main-attachments.test.ts）。 */
-import { basename, join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import { sessionBucketDir } from '../minisd/paths';
 import { createHash } from 'node:crypto';
 
@@ -9,10 +9,12 @@ import { createHash } from 'node:crypto';
 const SESSION_ID_RE = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
 
 /** 附件落盘绝对路径：<root>/sessions/<id>/attachments/paste-<ts>.<ext>（与 minisd paths.sessionBucket 同构）。
- *  F2a：ext 随降采样导出格式走（png/jpg/gif/webp 白名单）——jpeg 导出的字节落 .png 的话，
+ *  F2a：图片的 ext 随降采样导出格式走（extFromDataUrl 给的 png/jpg/gif/webp）——jpeg 导出的字节落 .png 的话，
  *  mimeFromPath 会把 image/png 报给 provider 而实际字节是 jpeg，Anthropic 对 media_type
- *  与字节不符直接 400。缺省 png（旧调用/非降采样路径向后兼容）。 */
-const EXT_WHITELIST = new Set(['png', 'jpg', 'gif', 'webp']);
+ *  与字节不符直接 400。缺省 png（旧调用/非降采样路径向后兼容）。
+ *  别的文件的 ext 取自原文件名（extFromFileName），没有扩展名的是空串。这里只管它拼进文件名之后逃不出附件桶：
+ *  至多 10 位小写字母数字，分隔符与点都进不来。 */
+const EXT_RE = /^[a-z0-9]{0,10}$/;
 
 /** F11A：文件名里的内容标签——内容 sha256 的前 8 位十六进制。 */
 const TAG_RE = /^[0-9a-f]{8}$/;
@@ -22,9 +24,9 @@ const TAG_RE = /^[0-9a-f]{8}$/;
  *  良性情况下就是同一份内容。旧名字 paste-<ts>.<ext> 继续有效，不改名。 */
 export function attachmentPath(root: string, sessionId: string, ts: number, ext: string = 'png', tag?: string): string {
   if (!SESSION_ID_RE.test(sessionId)) throw new Error('非法 sessionId');
-  if (!EXT_WHITELIST.has(ext)) throw new Error('非法扩展名');
+  if (!EXT_RE.test(ext)) throw new Error('非法扩展名');
   if (tag !== undefined && !TAG_RE.test(tag)) throw new Error('非法标签');
-  const name = tag === undefined ? `paste-${ts}.${ext}` : `paste-${ts}-${tag}.${ext}`;
+  const name = `paste-${ts}${tag === undefined ? '' : `-${tag}`}${ext === '' ? '' : `.${ext}`}`;
   return join(root, 'sessions', sessionId, 'attachments', name);
 }
 
@@ -33,6 +35,13 @@ export function attachmentPath(root: string, sessionId: string, ts: number, ext:
 export function sessionAttachmentPath(dirs: { dataRoot: string; agentRoot: string }, sessionId: string, ts: number, ext: string = 'png', tag?: string): string {
   const name = basename(attachmentPath(dirs.dataRoot, sessionId, ts, ext, tag));
   return join(sessionBucketDir(dirs.dataRoot, dirs.agentRoot, sessionId, 'attachments'), name);
+}
+
+/** 原文件名 → 落盘的扩展名：最后一个点之后的部分转小写。不是 1–10 位字母数字的（中文、带符号、太长）和没有扩展名的
+ *  （Makefile、.gitignore）一律不带扩展名落盘——原文件名另随消息走，模型和界面按它称呼这个文件。 */
+export function extFromFileName(fileName: string): string {
+  const ext = extname(fileName).slice(1).toLowerCase();
+  return /^[a-z0-9]{1,10}$/.test(ext) ? ext : '';
 }
 
 /** 内容标签：字节 sha256 的前 8 位十六进制。 */

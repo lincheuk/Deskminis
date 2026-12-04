@@ -6,10 +6,11 @@ import type { ChatStore } from '../store/chat-store';
 import { estimateTextTokens, FALLBACK_WINDOW } from './context-policy';
 import { sanitizeLiteral, sanitizeMultiline, stripInvisible } from './sanitize';
 import { toAgentMessage } from './agent-message';
+import { isFileRef } from '../../shared/parts';
 import { headTailCut } from './clip';
 import { RECENT_USER_TURNS, anchorIndexOf, carriedUserTurns, isRealUserTurn, isUselessSummary, isUserTurn } from './compact-turns';
 import {
-  buildCompactMeta, defaultToolKindOf, latestPlan, mediaName, parseSummaryReply, renderEngineRecord, summaryPrompt, userTurnText, validateCompactMeta,
+  buildCompactMeta, defaultToolKindOf, latestPlan, mediaLabel, mediaName, parseSummaryReply, renderEngineRecord, summaryPrompt, userTurnText, validateCompactMeta,
   type ToolKindOf,
 } from './compact-meta';
 
@@ -205,7 +206,7 @@ export function renderMessageForSummary(m: RawMessage): string {
       const label = v.status === 'cancelled' ? '已取消' : v.status === 'unknown' ? '结果未知' : v.success ? '成功' : '失败';
       lines.push(`[工具结果·${label}] ${clip(out, CAPS.resultChars, CAPS.resultHead, CAPS.resultTail)}`);
     } else if (p.type === 'mediaRef') {
-      lines.push(`${who} [图片 ${mediaName(p.value)}]`);
+      lines.push(`${who} [${mediaLabel(p.value)}]`);
     }
     // thinking / imageData / 未知类型：不进摘要
   }
@@ -243,6 +244,8 @@ function composeSummaryText(prevSummary: string | undefined, blocks: string[]): 
  * 图片：只有被带上的最后一条挂原图（锚点之后没有别的用户回合时它就是当前轮，压缩前后对槽位的要求相同；之后由
  * placeholderOldMediaRefs 按轮老化，与不压缩时相同）；更早的回合写占位文字——它们若也挂原图会被算进当前轮，
  * 让不收图片的槽位整轮不接，而压缩前它是接的。
+ * 图片以外的文件附件：引用原样留着，请求构建时换成一句指路的文字（loop.ts 的 pointToFileAttachments）——文件在哪不能随压缩丢。
+ * 被带上的回合里的跟着那一回合；更早的、已经被摘要盖住的，集中列在「附件」段。
  */
 function summaryMessage(history: RawMessage[], anchorIdx: number, summary: string, meta: CompactMeta | undefined): AgentMessage {
   const parts: ContentPart[] = [{ type: 'text', value: `[对话摘要] ${sanitizeMultiline(summary)}` }];
@@ -259,6 +262,8 @@ function summaryMessage(history: RawMessage[], anchorIdx: number, summary: strin
     const lines = plan.map((s, i) => `${i + 1}. [${s.status}] ${sanitizeLiteral(s.title)}`);
     parts.push({ type: 'text', value: `\n\n【计划】摘要覆盖的对话里最后一次用 plan_update 写下的清单；之后的消息里又调用过 plan_update 的，以最近那次为准。\n${lines.join('\n')}` });
   }
+  const files = history.slice(0, anchorIdx + 1).flatMap((m, i) => m.role === 'user' && !carried.includes(i) ? m.parts.filter(isFileRef) : []);
+  if (files.length > 0) parts.push({ type: 'text', value: '\n\n【附件】摘要覆盖的对话里用户给过的文件：' }, ...files);
   if (carried.length > 0) {
     const n = carried.length;
     parts.push({ type: 'text', value: `\n\n【保留的用户原话】以下 ${n} 条是摘要覆盖范围内最近的用户消息，按时间顺序原样保留。` });
@@ -267,7 +272,7 @@ function summaryMessage(history: RawMessage[], anchorIdx: number, summary: strin
       parts.push(verbatimUserTextPart(m, `\n\n（${k + 1}/${n}）\n`));
       for (const [partIndex, p] of m.parts.entries()) {
         if (p.type !== 'mediaRef') continue;
-        parts.push(k === n - 1 ? userPartWithOrigin(m, partIndex) : { type: 'text', value: `\n[图片 ${mediaName(p.value)} 已随上下文省略]` });
+        parts.push(k === n - 1 || isFileRef(p) ? userPartWithOrigin(m, partIndex) : { type: 'text', value: `\n[图片 ${mediaName(p.value)} 已随上下文省略]` });
       }
     });
     // 收尾句看锚点之后有没有用户回合：有的话这些已是答复过的旧指示，不能让模型当成这一轮要做的事

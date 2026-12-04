@@ -11,7 +11,7 @@
  *    官方 / 收录的端点自己没有这个型号的记录（或目录离线只剩内置族表）时也一样；
  *    说没有也要至少 3 家服务商有记录且全部否定才判 unsupported，不足的按 unknown（F01R：真实目录里的否定多数只有一家记录）；
  *  - 文本输入 / 输出没有手动修正项：当前端点的记录不列 text 而别家记录列了，按 unknown；没有任何记录列 text 才判 unsupported（F01R）；
- *  - 应用或协议没实现的传输（音视频 / PDF 原生输入、媒体生成、结构化输出、Ollama 的推理参数）一律 unavailable，手动修正打不开。
+ *  - 应用或协议没实现的传输（音视频、Anthropic 以外协议的 PDF 原件、媒体生成、结构化输出、Ollama 的推理参数）一律 unavailable，手动修正打不开。
  * unknown 的运行时兼容选择：图片与工具照常发送（与 F01 之前一致，端点拒绝时走既有降级/报错；依据是不足 3 家的否定时另加提示）；
  * 推理参数不发并提示（F01R：未确认的端点不凭目录声明或型号名发推理参数，手动标为支持后才发）。
  *
@@ -302,7 +302,7 @@ const OUTPUT_NAMES: Readonly<Record<OutputMedium, string>> = { text: '文本输�
 const INPUT_GAP: Readonly<Partial<Record<InputMedium, string>>> = {
   audio: 'DeskMinis 尚未接入音频上传（音视频适配见 G03）',
   video: 'DeskMinis 尚未接入视频上传（音视频适配见 G03）',
-  pdf: 'DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本',
+  pdf: 'DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型',
 };
 const OUTPUT_GAP = '当前应用只接入文本输出，图片/音频/视频生成尚未实现（见 G03）';
 
@@ -467,11 +467,12 @@ export function resolveRuntimeModel(input: RuntimeModelInput, catalog: RuntimeCa
       // 文本没有手动修正项：只要有一家的记录列了 text，就不让当前端点记录的缺漏整轮拒发；没有任何记录列才算不支持
       ...(m === 'text' ? { negativeQuorum: 1, endpointContradicted: has(record?.inputModalities, 'text') === false && media?.input?.any.includes('text') === true } : {}),
     };
-    const gap = INPUT_GAP[m];
+    // PDF 原件放在工具结果里发（file_read 读到 PDF 时），只有 Anthropic 的 tool_result 收 document 块
+    const gap = m === 'pdf' && protocol === 'anthropic' ? undefined : INPUT_GAP[m];
     if (!gap) return capability(INPUT_NAMES[m], ev, 'implemented');
     // 应用没接：手动修正也打不开；模型确实声明支持时把「模型支持」写进原因
     const said = ev.endpoint ?? ev.declared;
-    return capability(INPUT_NAMES[m], { ...ev, manual: undefined }, 'app-missing', said ? `模型支持${INPUT_NAMES[m]}，但${gap}` : gap);
+    return capability(INPUT_NAMES[m], { ...ev, manual: undefined }, m === 'pdf' ? 'protocol-missing' : 'app-missing', said ? `模型支持${INPUT_NAMES[m]}，但${gap}` : gap);
   };
   const outputCap = (m: OutputMedium): Capability => {
     const ev: Evidence = {
@@ -704,6 +705,9 @@ export interface SlotPlan {
   sendTools: boolean;
   /** true：历史图片改为文字占位（当前轮图片不会走到这里——那种情况 blocked）。 */
   imagePlaceholder: boolean;
+  /** true：file_read 读到的 PDF 原件随工具结果发给这个槽位。确认支持，或目录说这个型号支持、端点未确认（中转同名型号）时发；
+   *  别的情况结果里只说一句读不了。不像图片那样「未确认照发」：没有任何资料的型号收到原件多半是整轮 400。 */
+  pdfNative: boolean;
   /** 与用户意图不一致的兼容处理，逐条说出来（事件条显示）。 */
   notices: string[];
 }
@@ -740,7 +744,8 @@ export function planSlot(
   if (!blocked && needs.currentImages + needs.historyImages > 0 && doubted(rt.input.image)) {
     notices.push(`${who} 的图片输入未确认（${rt.input.image.reason}）：图片照常发送；端点拒绝时可在手动修正里标为不支持，确认可用可标为支持`);
   }
-  return { ...(blocked ? { blocked } : {}), maxTokens, thinking, sendTools, imagePlaceholder, notices };
+  const pdfNative = rt.input.pdf.state === 'supported' || (rt.input.pdf.state === 'unknown' && rt.input.pdf.catalog.value === true);
+  return { ...(blocked ? { blocked } : {}), maxTokens, thinking, sendTools, imagePlaceholder, pdfNative, notices };
 }
 
 /** 统计一份请求消息（已合成 imageData、未追加续写/提醒）里当前轮与历史的图片数。
