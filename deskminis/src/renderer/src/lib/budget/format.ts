@@ -69,7 +69,7 @@ export function breakdownOf(budget: RequestBudget): BreakdownRow[] {
     { key: 'tools', label: `工具（${num(i.toolCount)} 个）`, tokens: c.tools },
     { key: 'history', label: '对话', tokens: c.history },
     { key: 'reasoningReplay', label: '推理回放', tokens: c.reasoningReplay },
-    { key: 'media', label: `图片（${num(i.imageCount)} 张，${MEDIA_BASIS[i.mediaBasis] ?? '保守估算'}）`, tokens: c.media },
+    { key: 'media', label: `${i.pdfCount > 0 ? `图片与 PDF（${num(i.imageCount)} 张图片、${num(i.pdfCount)} 份 PDF` : `图片（${num(i.imageCount)} 张`}，${MEDIA_BASIS[i.mediaBasis] ?? '保守估算'}）`, tokens: c.media },
   ];
   return rows.filter(r => r.tokens > 0).map(r => ({ ...r, text: `${r.label} ${num(r.tokens)}` }));
 }

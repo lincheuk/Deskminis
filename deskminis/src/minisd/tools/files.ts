@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import type { PermissionRequest, PermPreview, ReadRange, ResourceClaim, ResourceMode, ToolExecutor, ToolPlanContext } from './types';
 import { describeEditFailure, editUtf8Bytes } from './edit-text';
 import { dataGate, type DataGateScope } from './data-gate';
@@ -30,6 +30,18 @@ const PREVIEW_MAX_CHARS = 20000;
 function previewClamp(text: string): string {
   if (text.length <= PREVIEW_MAX_CHARS) return text;
   return text.slice(0, PREVIEW_MAX_CHARS) + '…[截断]';
+}
+
+/** PDF 原件直接交给模型时的大小上限。Anthropic 一次请求至多 32 MB，原件要按 base64 发（多三分之一），20 MB 留得出余量。 */
+export const PDF_MAX_BYTES = 20 * 1024 * 1024;
+
+/** 按文件头认 PDF（%PDF-），不看扩展名：改过名的、大写扩展名的都认得出。 */
+function isPdfFile(abs: string): boolean {
+  const fd = openSync(abs, 'r');
+  try {
+    const head = Buffer.alloc(5);
+    return readSync(fd, head, 0, 5, 0) === 5 && head.toString('latin1') === '%PDF-';
+  } finally { closeSync(fd); }
 }
 
 const TOOL_TITLE = { type: 'string' as const, description: '这次调用的 5-10 字中文摘要，用于 UI 卡片' };
@@ -179,7 +191,7 @@ function rangeNote(r: ReadRange, requestedOffset: number | undefined): string {
 export const fileReadTool: ToolExecutor = {
   definition: {
     name: 'file_read',
-    description: '读取文本文件。支持 /var/minis/* 虚拟路径、工作区相对路径与绝对路径。不带 offset/limit 时整读（上限 1MB）；带任一参数时分段读（文件上限 16MB），结果末尾另起一行注明实际范围、全文长度与下一段的 offset。',
+    description: '读取文本文件。支持 /var/minis/* 虚拟路径、工作区相对路径与绝对路径。不带 offset/limit 时整读（上限 1MB）；带任一参数时分段读（文件上限 16MB），结果末尾另起一行注明实际范围、全文长度与下一段的 offset。PDF（20MB 以内）整份原件随结果交给模型，模型不支持读 PDF 时结果里会说明；PDF 不分段，offset/limit 不起作用。',
     parameters: {
       path: { type: 'string', description: '文件路径' },
       offset: { type: 'integer', description: '可选。从第几个字符开始读（按 UTF-16 码元计，从 0 起，默认 0）' },
@@ -204,6 +216,12 @@ export const fileReadTool: ToolExecutor = {
     // 必须在闸后重查一次——否则「批准晚于取消」的操作会照常执行
     if (ctx.signal?.aborted) return { output: '[已取消]', success: false };
     const size = statSync(abs).size;
+    // PDF：不当文本读（读出来是乱码）。原件不进结果文本，只记路径——loop 组请求时按这个槽位能不能读 PDF，
+    // 把原件放进这条结果，或换成一句「读不了」（agent/loop.ts 的 attachPdfs、withoutPdfData）
+    if (isPdfFile(abs)) {
+      if (size > PDF_MAX_BYTES) return { output: `PDF 超过 ${PDF_MAX_BYTES / 1024 / 1024}MB，不能整份交给模型: ${abs}`, success: false };
+      return { output: `PDF 文件 ${abs}（${(size / 1024).toFixed(1)} KB）`, success: true, pdf: abs };
+    }
     // 超限提示（W1b-2d）：16MB 以内指回 file_read 自己的分段读取。以前一律叫模型用 shell_execute 分页读，
     // 而数据根里的文件（卸载文件就在那里）W1b-2 起 shell 只读命令点到就回落询问，照提示读每次都弹卡；
     // 文件工具读当前会话的桶是免审的。超过 16MB 分段读也不接，这时才让模型去用 shell

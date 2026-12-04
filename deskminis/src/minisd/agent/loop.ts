@@ -318,7 +318,49 @@ function readFileHead(path: string, max: number): Buffer {
 export function buildRequestMessages(
   h: AgentMessage[], cache: Map<string, string | null>, resolveAbs: (relativePath: string) => string, opts: { headerOnly?: boolean } = {},
 ): AgentMessage[] {
-  return pairToolResults(synthesizeImageData(placeholderOldMediaRefs(pointToFileAttachments(h, resolveAbs)), cache, resolveAbs, opts.headerOnly === true));
+  return pairToolResults(attachPdfs(synthesizeImageData(placeholderOldMediaRefs(pointToFileAttachments(h, resolveAbs)), cache, resolveAbs, opts.headerOnly === true), cache));
+}
+
+type ToolResultValue = { toolUseId: string; output: string; success: boolean; status: string; pdf?: string; pdfData?: string };
+const hasPdf = (m: AgentMessage, key: 'pdf' | 'pdfData'): boolean => m.parts.some(p => p.type === 'toolResult' && (p.value as ToolResultValue)[key] !== undefined);
+/** 改写一条消息里带 key 的工具结果；别的 part 原样。 */
+function mapPdfResults(messages: AgentMessage[], key: 'pdf' | 'pdfData', f: (v: ToolResultValue, i: number) => ToolResultValue): AgentMessage[] {
+  if (!messages.some(m => hasPdf(m, key))) return messages;
+  return messages.map((m, i) => !hasPdf(m, key) ? m : {
+    ...m, parts: m.parts.map(p => p.type === 'toolResult' && (p.value as ToolResultValue)[key] !== undefined ? { ...p, value: f(p.value as ToolResultValue, i) } : p),
+  });
+}
+
+/**
+ * file_read 读到的 PDF（工具结果上的 pdf 路径）：只在读它的这一轮（最后一条真正的用户消息之后）把原件读成 base64 放进 pdfData，
+ * 发不发由槽位决定（shapeMessagesForSlot → withoutPdfData）。更早轮次的不再带原件，换成一句「已省略、需要时再读」：
+ * 一份 PDF 动辄几万 token，每轮重带既贵又容易撑满窗口；只带一轮，原件太大让这一轮失败时，下一轮也不会被它卡住。
+ * 原件按路径现读，读不到（被删、被移走、同步来的消息路径是对端的）就照实说。cache 与图片共用 run 级缓存，键加前缀不撞。
+ * 只读这一轮的结果也是边界：路径不再过 file_read 的权限门，这一轮的结果是本机这次运行的 file_read 刚写下的（过了门），
+ * 更早轮次（包括同步来的）里的路径不读。
+ */
+function attachPdfs(messages: AgentMessage[], cache: Map<string, string | null>): AgentMessage[] {
+  let turnStart = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === 'user' && !m.parts.some(p => p.type === 'toolResult')) { turnStart = i; break; }
+  }
+  return mapPdfResults(messages, 'pdf', ({ pdf, ...v }, i) => {
+    if (i < turnStart) return { ...v, output: `${v.output}\n[PDF 原件只随读它的那一轮发送，这里已省略；需要时再读一次]` };
+    const key = `pdf:${pdf}`;
+    if (!cache.has(key)) {
+      let data: string | null = null;
+      try { data = readFileSync(pdf!).toString('base64'); } catch { /* 读不到：照实说，见下 */ }
+      cache.set(key, data);
+    }
+    const data = cache.get(key);
+    return data ? { ...v, pdfData: data } : { ...v, output: `${v.output}\n[PDF 文件已不在原处，内容没有发送]` };
+  });
+}
+
+/** 槽位不能直接读 PDF（模型不支持、接入协议没实现，或这次不带工具）：原件不发，结果里照实说一句。 */
+function withoutPdfData(messages: AgentMessage[], label: string): AgentMessage[] {
+  return mapPdfResults(messages, 'pdfData', ({ pdfData: _drop, ...v }) => ({ ...v, output: `${v.output}\n[${label} 不能直接读 PDF，这份文件的内容没有发给它]` }));
 }
 
 /**
@@ -417,10 +459,11 @@ export function flattenToolHistory(messages: AgentMessage[]): AgentMessage[] {
 }
 
 /** 按槽位的请求计划改写请求消息（F02 把原来写在降级循环里的两步抽成导出函数，循环、预算与 chat.contextInfo 共用）：
- *  不收图片的槽位把历史图片换成说明文字，不带工具的槽位把工具记录转成文字。只改请求侧副本。 */
-export function shapeMessagesForSlot(messages: AgentMessage[], plan: Pick<SlotPlan, 'imagePlaceholder' | 'sendTools'>, label: string): AgentMessage[] {
+ *  不收图片的槽位把历史图片换成说明文字，不能直接读 PDF 的槽位不带 PDF 原件，不带工具的槽位把工具记录转成文字。只改请求侧副本。 */
+export function shapeMessagesForSlot(messages: AgentMessage[], plan: Pick<SlotPlan, 'imagePlaceholder' | 'sendTools' | 'pdfNative'>, label: string): AgentMessage[] {
   let out = messages;
   if (plan.imagePlaceholder) out = placeholderImageData(out, label);
+  if (!plan.pdfNative || !plan.sendTools) out = withoutPdfData(out, label);
   if (!plan.sendTools) return flattenToolHistory(out);
   return out.map(m => !m.parts.some(p => p.type === 'toolResult') ? m : {
     ...m, parts: m.parts.map(p => {
@@ -651,7 +694,7 @@ export async function* runAgentLoop(store: ChatStore, opts: RunOptions): AsyncGe
    *  spaceLimited（F02）：这个 max_tokens 是被上下文剩余空间收紧的（不是偏好）——推理预算要给可见输出留底。 */
   function planOf(slot: ProviderSlot, maxTokens?: number, spaceLimited = false): SlotPlan {
     if (slot.runtime) return planSlot(slot.runtime, requestedThinking, turnNeeds, slot.label, maxTokens, { spaceLimited });
-    return { maxTokens: resolveMaxTokens(slot.provider.modelId), thinking: { level: requestedThinking }, sendTools: true, imagePlaceholder: false, notices: [] };
+    return { maxTokens: resolveMaxTokens(slot.provider.modelId), thinking: { level: requestedThinking }, sendTools: true, imagePlaceholder: false, pdfNative: false, notices: [] };
   }
 
   /** 这个槽位这一轮的系统提示。同一轮同一（槽位, 带不带工具）工厂只调一次：预算与请求用同一份文本。
@@ -1688,7 +1731,7 @@ export async function* runAgentLoop(store: ChatStore, opts: RunOptions): AsyncGe
       const status = opts.recorder
         ? toolResultStatusOf(s?.state ?? terminalOf({ end, started, success: outcome.success }, aborted).state)
         : (outcome.success ? 'success' : 'failed');
-      resultParts.push({ type: 'toolResult', value: { toolUseId: c.toolUseId, output: fin.outputToStore, success: outcome.success, status } });
+      resultParts.push({ type: 'toolResult', value: { toolUseId: c.toolUseId, output: fin.outputToStore, success: outcome.success, status, ...(outcome.pdf ? { pdf: outcome.pdf } : {}) } });
       // 不带记录器时仍按真实终态计数；保留旧落库的二值 status 契约。
       const guardStatus = toolResultStatusOf(s?.state ?? terminalOf({ end, started, success: outcome.success }, aborted).state);
       toolGuard.record(c, guardStatus, available[i] && !(end === 'refused' && !opts.tools.get(c.name)));
