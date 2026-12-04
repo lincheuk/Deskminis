@@ -1,12 +1,12 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, session, shell, Tray, utilityProcess, type UtilityProcess } from 'electron';
 import electronUpdater from 'electron-updater';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { mkdirSync, writeFileSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { writeFile } from 'node:fs/promises';
 import { markdownFileName } from './markdown-export';
 import { resolveAppDirs } from './app-dirs';
-import { contentTag, decodeImageDataUrl, extFromDataUrl, sessionAttachmentPath } from './attachments';
+import { contentTag, decodeImageDataUrl, extFromDataUrl, extFromFileName, sessionAttachmentPath } from './attachments';
 import { describeUpdateError, downloadedDialog, isPortableBuild, manualCheckDialog, MANUAL_CHECK_SETTLE_MS, updateErrorForLog, updaterLogText, type UpdateState } from './update-status';
 import { parseMinisdFatal, MinisdFatalError, fatalDialogOptions, withStderrTail } from './minisd-fatal';
 import { TailBuffer, STDERR_TAIL_BYTES, LineSplitter } from './child-output';
@@ -476,6 +476,17 @@ ipcMain.handle('attachments:save', (_e, sessionId: unknown, dataUrl: unknown) =>
   mkdirSync(dirname(abs), { recursive: true });
   writeFileSync(abs, bytes);
   return `attachments/paste-${ts}-${tag}.${ext}`;
+});
+
+// 图片以外的文件（「+」菜单的「添加文件或照片」、拖进来、粘贴进来的）：字节原样落进同一个附件桶，文件名与图片同一套
+// paste-<ts>-<tag>[.<ext>]，扩展名取自原文件名。原文件名不在这里存：它随消息走（chat.prompt 的 attachmentNames → mediaRef.originalFileName）。
+// 大小不在这里判：输入卡在读文件之前就按上限拦了，引擎在发送时再校验一次。
+ipcMain.handle('attachments:saveFile', (_e, sessionId: unknown, fileName: unknown, bytes: unknown) => {
+  if (typeof sessionId !== 'string' || typeof fileName !== 'string' || !(bytes instanceof Uint8Array)) throw new Error('非法参数');
+  const abs = sessionAttachmentPath(dirs, sessionId, Date.now(), extFromFileName(fileName), contentTag(bytes));
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, bytes);
+  return `attachments/${basename(abs)}`;
 });
 
 app.whenReady().then(async () => {

@@ -7,7 +7,8 @@ export type Role = 'user' | 'assistant';
 export type ContentPart =
   | { type: 'text'; value: string }
   | { type: 'toolUse'; value: { toolUseId: string; name: string; input: string; description?: string; thoughtSignature?: string } }
-  | { type: 'toolResult'; value: { toolUseId: string; output: string; success: boolean; status: 'success' | 'failed' | 'cancelled' | 'unknown' } }
+  // pdf：file_read 读到的 PDF 的本机绝对路径（落库）；PDF 原件不落库，只在读它的那一轮由 loop 在请求侧读成 base64 放进 pdfData（绝不落库）
+  | { type: 'toolResult'; value: { toolUseId: string; output: string; success: boolean; status: 'success' | 'failed' | 'cancelled' | 'unknown'; pdf?: string; pdfData?: string } }
   | { type: 'mediaRef'; value: { id: string; relativePath: string; mimeType: string; originalFileName?: string; linuxPath?: string } }
   // 仅请求侧合成、绝不落库：loop 在构建 provider 请求时把 user 消息里的 mediaRef 就地替换成
   // 本形态（读附件桶文件 → base64）。落库它会把图片字节冗余进 parts_json，同步/导出全量放大。

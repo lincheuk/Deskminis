@@ -8,7 +8,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import { createServer, type Server } from 'node:http';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, truncateSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startMinisd } from '../src/minisd/index';
@@ -258,6 +258,49 @@ describe('F01 端到端：配置实例 → 运行时规格 → 实际请求', ()
     expect(t.events.at(-1)?.kind).toBe('turnEnd');
     const list = (await c.call('chat.sessions.list')).result;
     expect(list.find((x: { id: string }) => x.id === sg)?.modelBinding).toBe(`group:${g.id}`);
+    c.close();
+  });
+
+  it('文件附件不算图片：不收图片的配置照样接，请求里是一句带本机路径的文字；图片 5MB、别的文件 32MB 各按各的上限', async () => {
+    const srv = await boot();
+    const c = rpcClient(srv.port, srv.authToken); await c.ready;
+    const b = (await c.call('provider.instances.create', { name: '乙', kind: 'openai-compat', baseUrl: api('vendor-b'), modelId: 'shared-model', apiKey: 'test-key' })).result;
+    const sb = await session(c, `provider:${b.id}`);
+    const dir = join(srv.dataDir, 'sessions', sb, 'attachments');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'paste-1-0a1b2c3d.txt'), '会议纪要正文');
+    writeFileSync(join(dir, 'pic.png'), TINY_PNG);
+
+    // 乙不收图片（验收 3 里带图被拒的就是它）：只带文件时照发
+    const t = await turn(c, { sessionId: sb, text: '读一下', attachments: ['attachments/paste-1-0a1b2c3d.txt'], attachmentNames: { 'attachments/paste-1-0a1b2c3d.txt': '会议纪要.txt' } });
+    expect(t.error).toBeUndefined();
+    expect(t.requests.map(r => r.url)).toEqual(['/vendor-b/v1/chat/completions']);
+    const sent = JSON.stringify(t.requests[0].body.messages);
+    expect(sent).toContain(JSON.stringify(`[附件 会议纪要.txt（18 B）没有随消息附上内容，需要时按路径读取：${join(dir, 'paste-1-0a1b2c3d.txt')}]`).slice(1, -1));
+    expect(sent).not.toContain('会议纪要正文');
+    expect(sent).not.toContain('image_url');
+    expect(t.events.at(-1)?.kind).toBe('turnEnd');
+    const user = (await c.call('chat.messages.list', { sessionId: sb })).result.find((m: { role: string }) => m.role === 'user');
+    expect(user.parts).toMatchObject([{ type: 'text', value: '读一下' },
+      { type: 'mediaRef', value: { relativePath: 'attachments/paste-1-0a1b2c3d.txt', mimeType: 'application/octet-stream', originalFileName: '会议纪要.txt' } }]);
+
+    // 同一条里混着一张图：算图片的只有那张图，乙仍然不接，什么都不落库
+    const before = (await c.call('chat.messages.list', { sessionId: sb })).result.length;
+    const mixed = await turn(c, { sessionId: sb, text: '对照着看', attachments: ['attachments/paste-1-0a1b2c3d.txt', 'attachments/pic.png'] });
+    expect(mixed.error).toContain('不支持图片输入');
+    expect(mixed.requests).toHaveLength(0);
+    expect((await c.call('chat.messages.list', { sessionId: sb })).result).toHaveLength(before);
+
+    // 上限按类型分：图片要整张编进请求，5MB；别的文件只给路径，32MB（与附件同步的单文件上限同一个数）
+    for (const [name, size] of [['big.png', 5 * 1024 * 1024 + 1], ['big.bin', 32 * 1024 * 1024 + 1], ['edge.bin', 32 * 1024 * 1024]] as const) {
+      writeFileSync(join(dir, name), '');
+      truncateSync(join(dir, name), size);
+    }
+    expect((await turn(c, { sessionId: sb, text: 'x', attachments: ['attachments/big.png'] })).error).toContain('附件超过 5MB 上限: big.png');
+    expect((await turn(c, { sessionId: sb, text: 'x', attachments: ['attachments/big.bin'] })).error).toContain('附件超过 32MB 上限: big.bin');
+    const edge = await turn(c, { sessionId: sb, text: '正好 32MB 的收', attachments: ['attachments/edge.bin'] });
+    expect(edge.error).toBeUndefined();
+    expect(JSON.stringify(edge.requests[0].body.messages)).toContain('附件 edge.bin（32.0 MB）');
     c.close();
   });
 

@@ -12,6 +12,9 @@ export const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 export const ATTACHMENT_GUEST_PREFIX = '/var/minis/attachments/';
 /** mediaRef.relativePath 的前缀。 */
 export const ATTACHMENT_REL_PREFIX = 'attachments/';
+/** 非图片附件的单文件上限。和附件同步的单文件上限（sync/attachments/wire.ts 的 MAX_FILE_BYTES）是同一个数：放得进来的文件都同步得过去。
+ *  输入卡在读文件之前按它拦，引擎在发送时按它校验。图片另有 5MB 的上限（发给模型的载荷），在 minisd/index.ts。 */
+export const ATTACHMENT_FILE_MAX_BYTES = 32 * 1024 * 1024;
 
 /** 单层文件名：ASCII 字母数字开头，之后只许字母数字与 . _ -，总长 1–128。 */
 const ATTACHMENT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -39,13 +42,13 @@ export function attachmentNameOf(relativePath: unknown): string | undefined {
 
 /** 本机附件桶里的单层文件名，比同步的名字规则宽：字符集相同，但可以用 . _ - 开头、含 '..'、长到 255。 */
 const LOCAL_NAME_RE = /^[A-Za-z0-9._-]{1,255}$/;
-/** 本机引用的前缀：不分大小写，与 chat.prompt 的白名单同一种比法（那条正则整条带 /i）。只给 localAttachmentNameOf 用。 */
+/** 本机引用的前缀：不分大小写（chat.prompt 一直是这么收的，落了库的引用里有 `Attachments/x.png` 这种写法）。只给 localAttachmentNameOf 用。 */
 const LOCAL_REL_PREFIX_RE = /^attachments\//i;
 
 /**
- * chat.prompt 的附件白名单（minisd/index.ts 的 ATTACHMENT_REL_RE）比同步的名字规则宽：`_shot.png`、`a..b.png` 它照收。
+ * 本机收的附件名比同步的名字规则宽：`_shot.png`、`a..b.png` 照收。chat.prompt 与排队输入校验附件路径用的就是这一条。
  * 这类名字不同步（过不了 validateAttachmentName，不登记、不上线路），但文件就在本机附件桶里，请求构建按文件名读得到。
- * 这里只回答「它是不是桶里的一个单层文件名」，给状态显示与本机预览用，不用于任何与对端有关的判断。
+ * 这里只回答「它是不是桶里的一个单层文件名」，不用于任何与对端有关的判断；状态显示与本机预览也用它。
  * 仍然不认：分隔符与盘符（字符集里没有）、全是点的名字（'.'、'..' 是目录）、结尾的点、Windows 保留设备名。
  */
 export function localAttachmentName(raw: unknown): string | undefined {
@@ -57,7 +60,7 @@ export function localAttachmentName(raw: unknown): string | undefined {
 
 /**
  * 'attachments/<本机单层文件名>' → 文件名；其余形态（多层目录、反斜杠、绝对路径、非字符串）一律 undefined。
- * 前缀不分大小写：chat.prompt 的白名单整条带 /i，`Attachments/x.png` 它照收并原样写进 mediaRef.relativePath，
+ * 前缀不分大小写：`Attachments/x.png` chat.prompt 照收并原样写进 mediaRef.relativePath，
  * 请求构建按 basename 读的是桶里的 x.png——文件在本机、模型读得到，这里就得认。
  * 同步侧的 attachmentNameOf 仍只认全小写的前缀：这种引用照旧不登记、不上线路，对端那边是「引用的文件名不合规」。
  */
@@ -65,6 +68,18 @@ export function localAttachmentNameOf(relativePath: unknown): string | undefined
   if (typeof relativePath !== 'string') return undefined;
   if (!LOCAL_REL_PREFIX_RE.test(relativePath)) return undefined;
   return localAttachmentName(relativePath.slice(ATTACHMENT_REL_PREFIX.length));
+}
+
+/** 从调用方给的「相对路径 → 原文件名」里取出这几个附件的名字：按附件的顺序重建，只留非空字符串；一个都没有就是 undefined。
+ *  输入卡、chat.prompt、排队输入共用。名字只用于显示和告诉模型文件叫什么，不参与任何校验。 */
+export function attachmentNamesFor(attachments: readonly string[], names: unknown): Record<string, string> | undefined {
+  if (typeof names !== 'object' || names === null) return undefined;
+  const out: Record<string, string> = {};
+  for (const rel of attachments) {
+    const name = (names as Record<string, unknown>)[rel];
+    if (typeof name === 'string' && name !== '') out[rel] = name;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export type AttachmentState = 'ready' | 'transferring' | 'pending' | 'paused' | 'held' | 'failed' | 'unavailable';

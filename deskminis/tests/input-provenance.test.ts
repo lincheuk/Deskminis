@@ -45,7 +45,7 @@ describe('F07 request provenance',()=>{
     const full=buildRequestMessages(input,new Map(),resolve);
     expect(ids(full)).toEqual(['img']);expect(ids(buildRequestMessages(input,new Map(),()=>join(root,'missing.png')))).toEqual([]);
     expect(ids(buildRequestMessages(input,new Map(),resolve,{headerOnly:true}))).toEqual([]);
-    expect(ids(shapeMessagesForSlot(full,{imagePlaceholder:true,sendTools:true},'no-image'))).toEqual([]);
+    expect(ids(shapeMessagesForSlot(full,{imagePlaceholder:true,sendTools:true,pdfNative:false},'no-image'))).toEqual([]);
     expect(r.parts[1].type).toBe('mediaRef');
   });
   it('P5 flatten separators preserve whole original text and all three real protocol builders send it',()=>{

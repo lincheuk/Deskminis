@@ -79,14 +79,13 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "supported",
             "catalog": {
               "value": true,
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "app-missing",
-            "reason": "模型支持PDF 输入，但DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "implemented"
           }
         },
         "output": {
@@ -247,14 +246,13 @@
             "reason": "DeskMinis 尚未接入视频上传（音视频适配见 G03）"
           },
           "pdf": {
-            "state": "unavailable",
+            "state": "supported",
             "catalog": {
               "value": true,
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "app-missing",
-            "reason": "模型支持PDF 输入，但DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "implemented"
           }
         },
         "output": {
@@ -423,8 +421,8 @@
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "app-missing",
-            "reason": "模型支持PDF 输入，但DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "模型支持PDF 输入，但DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -593,8 +591,8 @@
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -757,8 +755,8 @@
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -926,8 +924,8 @@
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -1092,8 +1090,8 @@
               "source": "endpoint"
             },
             "endpoint": "confirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -1263,8 +1261,8 @@
               "source": "aggregate"
             },
             "endpoint": "unconfirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -1424,8 +1422,8 @@
               "source": "aggregate"
             },
             "endpoint": "unconfirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -1580,8 +1578,8 @@
               "source": "none"
             },
             "endpoint": "unconfirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -1737,8 +1735,8 @@
               "source": "aggregate"
             },
             "endpoint": "unconfirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -1900,8 +1898,8 @@
               "source": "aggregate"
             },
             "endpoint": "unconfirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -2061,8 +2059,8 @@
               "source": "aggregate"
             },
             "endpoint": "unconfirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -2214,8 +2212,8 @@
               "source": "none"
             },
             "endpoint": "unconfirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {
@@ -2378,8 +2376,8 @@
               "source": "aggregate"
             },
             "endpoint": "unconfirmed",
-            "transport": "app-missing",
-            "reason": "DeskMinis 尚未接入 PDF 原生输入；可用文件工具读取文本"
+            "transport": "protocol-missing",
+            "reason": "DeskMinis 只在 Anthropic 协议的接入上把 PDF 原件发给模型"
           }
         },
         "output": {

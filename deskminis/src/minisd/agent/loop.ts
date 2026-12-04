@@ -1,5 +1,5 @@
 import { carryInputOrigin, fullyCoveredInputIds, observeInputRequest } from './input-provenance';
-import { closeSync, openSync, readFileSync, readSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { IMAGE_HEADER_BYTES } from '../providers/image-tokens';
 import type { AgentMessage, AgentToolDefinition, ContentPart, RawMessage, StopReason, ThinkingLevel, TokenUsage } from '../../shared/types';
@@ -18,7 +18,8 @@ import {
   CompactRejectedError, SUMMARY_MIN_OUTPUT, SUMMARY_SYSTEM_PROMPT, carriedUserTurns, isRealUserTurn, isUselessSummary, isUserTurn, pendingSummaryRange,
   previewSummaryMessage, type CompactEngine, type CompactFailReason, type SummarizeOptions, type SummaryFit,
 } from './compact';
-import { compactionViewOf, mediaName, renderEngineRecord, type ToolKindOf } from './compact-meta';
+import { compactionViewOf, mediaLabel, mediaName, renderEngineRecord, type ToolKindOf } from './compact-meta';
+import { isFileRef } from '../../shared/parts';
 import { pruneOldToolResults, trimForRequest } from './prune';
 import { toAgentMessage } from './agent-message';
 import {
@@ -201,14 +202,14 @@ export function buildRelayDraft(
     lastUser = m.parts.filter(p => p.type === 'text').map(p => String(p.value ?? '')).join('\n').trim();
     if (lastUser) break;
   }
-  // F03：找不到带文字的用户消息、而最新的用户回合是纯图片时照实说（图片进不了草稿，要在新会话重新添加）
-  let lastImage = '';
+  // F03：找不到带文字的用户消息、而最新的用户回合只有附件时照实说（附件进不了草稿，要在新会话重新添加）
+  let lastMedia = '';
   if (!lastUser) {
-    const latest = [...history].reverse().find(isUserTurn);
-    if (latest) lastImage = latest.parts.filter(p => p.type === 'mediaRef').map(p => mediaName(p.value)).join('、');
+    const refs = [...history].reverse().find(isUserTurn)?.parts.filter(p => p.type === 'mediaRef') ?? [];
+    if (refs.length > 0) lastMedia = `${refs.some(isFileRef) ? '附件' : '图片'}：${refs.map(p => mediaName(p.value)).join('、')}`;
   }
   const head = '接续上一个会话（上下文已满）。\n\n之前对话的摘要：\n';
-  const ask = !lastUser ? (lastImage ? `（最后一条消息是图片：${lastImage}，请在新会话重新添加）` : '（上一会话没有找到用户消息）')
+  const ask = !lastUser ? (lastMedia ? `（最后一条消息是${lastMedia}，请在新会话重新添加）` : '（上一会话没有找到用户消息）')
     : lastUser.length > RELAY_USER_MAX ? `${clipUnits(lastUser, RELAY_USER_MAX)}\n…（原话过长，后面的部分已省略）` : lastUser;
   const userPart = `\n\n我最后的请求是：\n${ask}`;
   let summaryPart = summary || '（上一会话还没有生成摘要）';
@@ -224,6 +225,37 @@ export function buildRelayDraft(
  *  逐条映射与 buildEffectiveHistory 共用 toAgentMessage（agent-message.ts）：两处各写一份时，W2a-4 之前一起丢了推理。 */
 export function toAgentMessages(history: RawMessage[]): AgentMessage[] {
   return history.map(toAgentMessage);
+}
+
+/**
+ * 图片以外的附件不进请求：user 消息里这类 mediaRef 换成一句指路的文字——文件叫什么、多大、在本机哪里，模型需要时用文件工具或命令行自己去读。
+ * 与下面的占位、合成同属请求构建边界，排在最前：那两步之后只会见到图片引用。这句话每一轮都带着（只有一行，不随 KEEP_MEDIA_ROUNDS 老化——
+ * 丢了它模型就不知道文件在哪）。给的是宿主绝对路径：文件工具认它，命令行里也只有它能用；会话自己的附件桶读写免审（tools/data-gate.ts）。
+ * 文字以换行开头：OpenAI 兼容的构建器把一条消息的文本段直接拼起来，不隔开就粘在用户的话后面。
+ * 来源标记带过去（carryInputOrigin）：排队的消息要每个 part 都出现在请求里才算送达，没送达的带附件消息还会挡住补充指示。
+ * 文件不在本机（还没同步过来、被删了）时说的是和图片同一句「附件已丢失」，也和图片一样不带来源标记：这条输入不算送达。
+ */
+function pointToFileAttachments(messages: AgentMessage[], resolveAbs: (relativePath: string) => string): AgentMessage[] {
+  if (!messages.some(m => m.role === 'user' && m.parts.some(isFileRef))) return messages;
+  return messages.map(m => {
+    if (m.role !== 'user' || !m.parts.some(isFileRef)) return m;
+    return {
+      ...m,
+      parts: m.parts.map(p => {
+        if (!isFileRef(p)) return p;
+        const abs = resolveAbs((p.value as { relativePath: string }).relativePath);
+        const size = statSync(abs, { throwIfNoEntry: false })?.size;
+        return size === undefined
+          ? { type: 'text' as const, value: `\n[附件已丢失: ${mediaName(p.value)}]` }
+          : carryInputOrigin(p, { type: 'text', value: `\n[${mediaLabel(p.value)}（${sizeText(size)}）没有随消息附上内容，需要时按路径读取：${abs}]` });
+      }),
+    };
+  });
+}
+
+function sizeText(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /**
@@ -285,13 +317,55 @@ function readFileHead(path: string, max: number): Buffer {
 /**
  * 把一段有效历史变成请求消息（F01R 抽出；F02 导出，chat.contextInfo 与循环共用同一套组法）。
  * 发送前在 provider 边界配对 tool_use/tool_result（修中断后会话永久损坏），不改存储。
- * 附件同属请求构建边界：先占位（F2b，resolve 之前——旧轮引用不读盘），再 mediaRef → imageData(base64) 就地合成，raw history 不动。
+ * 附件同属请求构建边界：图片以外的先换成指路的文字；图片先占位（F2b，resolve 之前——旧轮引用不读盘），再 mediaRef → imageData(base64) 就地合成，raw history 不动。
  * headerOnly：每张图只读文件头（量尺寸用，绝不发给模型），见 synthesizeImageData。
  */
 export function buildRequestMessages(
   h: AgentMessage[], cache: Map<string, string | null>, resolveAbs: (relativePath: string) => string, opts: { headerOnly?: boolean } = {},
 ): AgentMessage[] {
-  return pairToolResults(synthesizeImageData(placeholderOldMediaRefs(h), cache, resolveAbs, opts.headerOnly === true));
+  return pairToolResults(attachPdfs(synthesizeImageData(placeholderOldMediaRefs(pointToFileAttachments(h, resolveAbs)), cache, resolveAbs, opts.headerOnly === true), cache));
+}
+
+type ToolResultValue = { toolUseId: string; output: string; success: boolean; status: string; pdf?: string; pdfData?: string };
+const hasPdf = (m: AgentMessage, key: 'pdf' | 'pdfData'): boolean => m.parts.some(p => p.type === 'toolResult' && (p.value as ToolResultValue)[key] !== undefined);
+/** 改写一条消息里带 key 的工具结果；别的 part 原样。 */
+function mapPdfResults(messages: AgentMessage[], key: 'pdf' | 'pdfData', f: (v: ToolResultValue, i: number) => ToolResultValue): AgentMessage[] {
+  if (!messages.some(m => hasPdf(m, key))) return messages;
+  return messages.map((m, i) => !hasPdf(m, key) ? m : {
+    ...m, parts: m.parts.map(p => p.type === 'toolResult' && (p.value as ToolResultValue)[key] !== undefined ? { ...p, value: f(p.value as ToolResultValue, i) } : p),
+  });
+}
+
+/**
+ * file_read 读到的 PDF（工具结果上的 pdf 路径）：只在读它的这一轮（最后一条真正的用户消息之后）把原件读成 base64 放进 pdfData，
+ * 发不发由槽位决定（shapeMessagesForSlot → withoutPdfData）。更早轮次的不再带原件，换成一句「已省略、需要时再读」：
+ * 一份 PDF 动辄几万 token，每轮重带既贵又容易撑满窗口；只带一轮，原件太大让这一轮失败时，下一轮也不会被它卡住。
+ * 原件按路径现读，读不到（被删、被移走、同步来的消息路径是对端的）就照实说。cache 与图片共用 run 级缓存，键加前缀不撞。
+ * 只读这一轮的结果也是边界：路径不再过 file_read 的权限门，这一轮的结果是本机这次运行的 file_read 刚写下的（过了门），
+ * 更早轮次（包括同步来的）里的路径不读。
+ */
+function attachPdfs(messages: AgentMessage[], cache: Map<string, string | null>): AgentMessage[] {
+  let turnStart = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === 'user' && !m.parts.some(p => p.type === 'toolResult')) { turnStart = i; break; }
+  }
+  return mapPdfResults(messages, 'pdf', ({ pdf, ...v }, i) => {
+    if (i < turnStart) return { ...v, output: `${v.output}\n[PDF 原件只随读它的那一轮发送，这里已省略；需要时再读一次]` };
+    const key = `pdf:${pdf}`;
+    if (!cache.has(key)) {
+      let data: string | null = null;
+      try { data = readFileSync(pdf!).toString('base64'); } catch { /* 读不到：照实说，见下 */ }
+      cache.set(key, data);
+    }
+    const data = cache.get(key);
+    return data ? { ...v, pdfData: data } : { ...v, output: `${v.output}\n[PDF 文件已不在原处，内容没有发送]` };
+  });
+}
+
+/** 槽位不能直接读 PDF（模型不支持、接入协议没实现，或这次不带工具）：原件不发，结果里照实说一句。 */
+function withoutPdfData(messages: AgentMessage[], label: string): AgentMessage[] {
+  return mapPdfResults(messages, 'pdfData', ({ pdfData: _drop, ...v }) => ({ ...v, output: `${v.output}\n[${label} 不能直接读 PDF，这份文件的内容没有发给它]` }));
 }
 
 /**
@@ -390,10 +464,11 @@ export function flattenToolHistory(messages: AgentMessage[]): AgentMessage[] {
 }
 
 /** 按槽位的请求计划改写请求消息（F02 把原来写在降级循环里的两步抽成导出函数，循环、预算与 chat.contextInfo 共用）：
- *  不收图片的槽位把历史图片换成说明文字，不带工具的槽位把工具记录转成文字。只改请求侧副本。 */
-export function shapeMessagesForSlot(messages: AgentMessage[], plan: Pick<SlotPlan, 'imagePlaceholder' | 'sendTools'>, label: string): AgentMessage[] {
+ *  不收图片的槽位把历史图片换成说明文字，不能直接读 PDF 的槽位不带 PDF 原件，不带工具的槽位把工具记录转成文字。只改请求侧副本。 */
+export function shapeMessagesForSlot(messages: AgentMessage[], plan: Pick<SlotPlan, 'imagePlaceholder' | 'sendTools' | 'pdfNative'>, label: string): AgentMessage[] {
   let out = messages;
   if (plan.imagePlaceholder) out = placeholderImageData(out, label);
+  if (!plan.pdfNative || !plan.sendTools) out = withoutPdfData(out, label);
   if (!plan.sendTools) return flattenToolHistory(out);
   return out.map(m => !m.parts.some(p => p.type === 'toolResult') ? m : {
     ...m, parts: m.parts.map(p => {
@@ -624,7 +699,7 @@ export async function* runAgentLoop(store: ChatStore, opts: RunOptions): AsyncGe
    *  spaceLimited（F02）：这个 max_tokens 是被上下文剩余空间收紧的（不是偏好）——推理预算要给可见输出留底。 */
   function planOf(slot: ProviderSlot, maxTokens?: number, spaceLimited = false): SlotPlan {
     if (slot.runtime) return planSlot(slot.runtime, requestedThinking, turnNeeds, slot.label, maxTokens, { spaceLimited });
-    return { maxTokens: resolveMaxTokens(slot.provider.modelId), thinking: { level: requestedThinking }, sendTools: true, imagePlaceholder: false, notices: [] };
+    return { maxTokens: resolveMaxTokens(slot.provider.modelId), thinking: { level: requestedThinking }, sendTools: true, imagePlaceholder: false, pdfNative: false, notices: [] };
   }
 
   /** 这个槽位这一轮的系统提示。同一轮同一（槽位, 带不带工具）工厂只调一次：预算与请求用同一份文本。
@@ -1668,7 +1743,7 @@ export async function* runAgentLoop(store: ChatStore, opts: RunOptions): AsyncGe
         : (outcome.success ? 'success' : 'failed');
       // toolEnd 事件广播替换前完整 output（UI 可见）；落库的是 outputToStore（可能是桩，或封顶后的读回内容）
       yield { kind: 'toolEnd', toolUseId: c.toolUseId, success: outcome.success, output: outcome.output, status };
-      resultParts.push({ type: 'toolResult', value: { toolUseId: c.toolUseId, output: fin.outputToStore, success: outcome.success, status } });
+      resultParts.push({ type: 'toolResult', value: { toolUseId: c.toolUseId, output: fin.outputToStore, success: outcome.success, status, ...(outcome.pdf ? { pdf: outcome.pdf } : {}) } });
       // 不带记录器时仍按真实终态计数；保留旧落库的二值 status 契约。
       const guardStatus = toolResultStatusOf(s?.state ?? terminalOf({ end, started, success: outcome.success }, aborted).state);
       toolGuard.record(c, guardStatus, available[i] && !(end === 'refused' && !opts.tools.get(c.name)));

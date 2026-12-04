@@ -72,11 +72,11 @@ describe('F2c approxDataUrlBytes：base64 payload 长度 × 3/4 向下取整（�
   }
 });
 
-describe('F2a 上传路径源码守卫：ChatView.saveImages 走降采样', () => {
-  it('saveImages 调用 downsampleImageFile（canvas 缩放在选图后、saveAttachment 前）', () => {
+describe('F2a 上传路径源码守卫：输入卡的 saveFiles（原 saveImages）对图片走降采样', () => {
+  it('saveFiles 调用 downsampleImageFile（canvas 缩放在选图后、saveAttachment 前）', () => {
     expect(chatView).toContain("from '../lib/attach/downsample'");
     expect(chatView).toMatch(/downsampleImageFile/);
-    // 守卫退役直传路径：saveImages 不再直接 fileToDataUrl（fileToDataUrl 仍是 downsample 模块的内部工具，
+    // 守卫退役直传路径：图片不再直接 fileToDataUrl（fileToDataUrl 仍是 downsample 模块的内部工具，
     // ChatView 内不应再出现对它的调用）
     expect(chatView).not.toMatch(/await fileToDataUrl\(/);
   });
