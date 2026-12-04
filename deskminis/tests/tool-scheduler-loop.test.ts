@@ -282,7 +282,8 @@ describe('F04 结果与调用配对、阶段事件', () => {
     const events = await withDeadline(done, 10000, 'P11 回合结束');
 
     expect(toolEndOf(events, 'W1')).toMatchObject({ success: true });
-    expect(toolEndOf(events, 'W2')).toEqual({ kind: 'toolEnd', toolUseId: 'W2', success: false, output: '[已取消]' });
+    // 改锚（申报）：旧——toolEnd 只有 toolUseId / success / output；新——多带 status（与这一步落库的 toolResult.status 同一个值，界面靠它认出被停下的）；意图不变：排队等锁的调用认取消、文案不变（不带记录器时 status 是二值）
+    expect(toolEndOf(events, 'W2')).toEqual({ kind: 'toolEnd', toolUseId: 'W2', success: false, output: '[已取消]', status: 'failed' });
     expect(gw.requests.map(r => r.preview?.newText)).toEqual(['one']);
     expect(readFileSync(join(env.root, 'skills', 'f04', 'p11.txt'), 'utf8')).toBe('one');
     expect(persistedTools(env, sessionId).results.map(r => [r.toolUseId, r.output, r.status]))
@@ -358,7 +359,8 @@ describe('F04 失败、拦截与排除', () => {
     })), 10000, 'P10 回合结束');
 
     expect(ran).toBe(0);
-    expect(toolEndOf(events, 'H')).toEqual({ kind: 'toolEnd', toolUseId: 'H', success: false, output: '本会话没有启用工具 hidden，没有执行' });
+    // 改锚（申报）：旧——toolEnd 只有 toolUseId / success / output；新——多带 status（与这一步落库的 toolResult.status 同一个值，界面靠它认出被停下的）；意图不变：被排除的不执行、文案不变
+    expect(toolEndOf(events, 'H')).toEqual({ kind: 'toolEnd', toolUseId: 'H', success: false, output: '本会话没有启用工具 hidden，没有执行', status: 'failed' });
     expect(toolEndOf(events, 'W')).toMatchObject({ success: true });
     expect(toolEndOf(events, 'R')).toMatchObject({ success: true, output: 'ok' });
     // 被排除的调用没有排队（它没声明调度元数据，排了队就是 barrier）：只有一个落定事件

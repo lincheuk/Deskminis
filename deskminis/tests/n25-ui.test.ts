@@ -103,14 +103,24 @@ describe('N25 step states and thought lifecycle', () => {
   // 新设计步数不多时收起也逐步列出，成功是带「成功」标签的对勾、进行中是带「进行中」标签的闪动小点，失败与中断直接写成看得见的字。
   // 意图不变：四种状态各有读得出来的名字，展开后实时组头上的进行中记号与步骤行上的是同一种。
   it('four named states (labeled check and pulsing dot, failed and interrupted written out) and matching live heading pending dot', async () => {
-    const v = await view('StepGroup', { live: true, steps: ['pending', 'ok', 'failed', 'interrupted'].map(status => ({ status, name: 'tool', title: status })) });
+    const v = await view('StepGroup', { steps: ['pending', 'ok', 'failed', 'interrupted'].map(status => ({ status, name: 'tool', title: status })) });
     const marks = () => v.render().filter(n => n.props?.role === 'img').map(n => [n.props!.class, n.props!['aria-label']]);
     const words = () => v.render().filter(n => cls(n, 'st') && typeof n.children === 'string').map(n => [n.props!.class, n.children]);
-    expect(marks()).toEqual([['dot', '进行中'], ['st', '成功']]);
-    expect(words()).toEqual([['st bad', '失败'], ['st intr', '已中断 · 结果未知']]);
+    // 改锚（申报）：旧——收起时逐步列出四种状态；新——收起时只有一行按工具种类的摘要（lib/steps/summary），失败与中断写成计数，进行中是行尾那个点；
+    // 意图不变：收起时进行中、失败、中断都看得见，展开后四种状态各有读得出来的名字。
+    expect(marks()).toEqual([['dot', '进行中']]);
+    expect(words()).toEqual([]);
+    expect(v.render().filter(n => (cls(n, 'bad') || cls(n, 'intr')) && typeof n.children === 'string').map(n => n.children)).toEqual(['1 步失败', '1 步已中断']);
     v.render().find(n => n.type === 'button')!.props!.onClick();
     expect(marks()).toEqual([['dot', '进行中'], ['dot', '进行中'], ['st', '成功']]);
     expect(words()).toEqual([['st bad', '失败'], ['st intr', '已中断 · 结果未知']]);
+  });
+  it('stopped step (user pressed stop): counted apart from failures when collapsed, written as 已停止 when expanded', async () => {
+    const v = await view('StepGroup', { steps: ['failed', 'stopped'].map(status => ({ status, name: 'tool', title: status })) });
+    const words = () => v.render().filter(n => cls(n, 'st') && typeof n.children === 'string').map(n => [n.props!.class, n.children]);
+    expect(v.render().filter(n => (cls(n, 'bad') || cls(n, 'intr')) && typeof n.children === 'string').map(n => [cls(n, 'bad') ? 'bad' : 'intr', n.children])).toEqual([['bad', '1 步失败'], ['intr', '1 步已停止']]);
+    v.render().find(n => n.type === 'button')!.props!.onClick();
+    expect(words()).toEqual([['st bad', '失败'], ['st intr', '已停止']]);
   });
   it('live thought stays open and aria disabled, history freely opens with original body then cleans without events', async () => {
     const live = await view('ThinkBlock', { text: 'live body', live: true });

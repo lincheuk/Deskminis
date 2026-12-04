@@ -101,9 +101,11 @@ async function main() {
   const liveInputs = JSON.parse(all(live()).find(n => n.tag === 'probe-steps')?.props.snapshot ?? '[]').map((s: any) => s.input);
   const normal = { body: !!all(live()!).find(n => hasClass(n,'md')), thinking: !!all(live()!).find(n => hasClass(n,'tbody')), steps: !!all(live()!).find(n => n.tag === 'probe-steps') };
   chat.midRun = true;await settle();
-  const midRun = { text: textOf(live()), elapsed: textOf(all(live()).find(n => hasClass(n, 'turn-elapsed'))), body: !!all(live()!).find(n => hasClass(n,'md')), thinking: !!all(live()!).find(n => hasClass(n,'tbody')), steps: !!all(live()!).find(n => n.tag === 'probe-steps') };
+  // 改锚（申报）：旧——「已用 X」在实时块（LiveTurn）里，从实时块里取；新——它在回合头上那一行（LiveHead，挂在这个回合的用户消息下面），从整棵树里取写着「已用」的那一个；意图不变：midRun 时照样走钟、看得见。
+  const liveClock = () => textOf(all(root).find(n => hasClass(n, 'turn-elapsed') && textOf(n).startsWith('已用')));
+  const midRun = { text: textOf(live()), elapsed: liveClock(), body: !!all(live()!).find(n => hasClass(n,'md')), thinking: !!all(live()!).find(n => hasClass(n,'tbody')), steps: !!all(live()!).find(n => n.tag === 'probe-steps') };
   chat.streamingText = '';chat.streamingThinking = '';await settle();const midRunEmpty = textOf(live());
-  const midRunEmptyElapsed = textOf(all(live()).find(n => hasClass(n, 'turn-elapsed')));
+  const midRunEmptyElapsed = liveClock();
   chat.midRun = false;chat.streamingText = expectedText;chat.streamingThinking = expectedThinking;await settle();
   stats.historyParses = 0;
   chat.messages[1].parts[0].value = 'HIST-0 **changed**'; await settle();

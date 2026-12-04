@@ -15,10 +15,18 @@ const arg = (name, fallback) => (process.argv.find(a => a.startsWith(`--${name}=
 
 /** 宽度与配套的高度：窄的按手机竖屏，宽的按桌面窗口。 */
 const SIZES = { 360: 780, 412: 915, 600: 960, 720: 1024, 840: 900, 1024: 768, 1280: 800, 1440: 900 };
-/** 画面：engine = 假引擎摆哪种状态；session = 打开哪个会话；nav = 点左栏哪一项。 */
+/** 画面：engine = 假引擎摆哪种状态；session = 打开哪个会话；nav = 点左栏哪一项；
+ *  send = 在输入框里发这句话（本窗口发起回合，走普通模式而不是重连接上的尾巴模式）；
+ *  last = 截图前点一下命中这个选择器的最后一个元素（对话里最后一行子代理，就是还在做的那个）。 */
 const SCENES = {
   主窗口: { engine: 'idle', session: SESSION },
   批准中: { engine: 'approve', session: SESSION },
+  // 回合在等一个还在做的子代理，面板开着
+  子代理: { engine: 'agent', session: SESSION, last: '.convo .agent-row' },
+  // 那个子代理要批准：宽、超宽档面板开着、状态行说批准条在对话里；中、窄档点开后自动切回对话
+  子代理批准: { engine: 'agent-approve', session: SESSION, last: '.convo .agent-row' },
+  // 本窗口发起的回合里派出一个子代理：委派那一行由 toolStart 建的卡画出（LiveTurn），面板不开，看行在实时回合里的摆法
+  子代理实时: { engine: 'agent-live', session: SESSION, send: '重启之前，先确认这一周是不是每次都是同一个原因' },
   设置: { engine: 'idle', nav: '设置' },
   新会话: { engine: 'idle' },
   长对话: { engine: 'idle', session: 'sess-invoice' },
@@ -82,6 +90,17 @@ app.whenReady().then(async () => {
         if (sc.nav) {
           await js(`(() => { const b = [...document.querySelectorAll('nav button')].find(x => x.textContent.trim().startsWith(${JSON.stringify(sc.nav)})); if (b) b.click(); return !!b; })()`);
           await sleep(400);
+        }
+        if (sc.send) {
+          // 照用户的做法：往输入框里填字（v-model 听 input 事件），等发送键亮起再点
+          if (!await js(`(() => { const t = document.querySelector('.dockbox textarea'); if (!t) return false; t.value = ${JSON.stringify(sc.send)}; t.dispatchEvent(new Event('input', { bubbles: true })); return true; })()`)) console.error('没有找到输入框');
+          await sleep(200);
+          if (!await js(`(() => { const b = document.querySelector('.dockbox button.go:not([disabled])'); if (b) b.click(); return !!b; })()`)) console.error('发送键没有亮起');
+          await sleep(800);
+        }
+        if (sc.last) {
+          if (!await js(`(() => { const all = document.querySelectorAll(${JSON.stringify(sc.last)}); const el = all[all.length - 1]; if (el) el.click(); return !!el; })()`)) console.error(`没有找到要点的元素：${sc.last}`);
+          await sleep(500);
         }
         for (const selector of clicks) {
           if (!await js(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (el) el.click(); return !!el; })()`)) console.error(`没有找到要点的元素：${selector}`);

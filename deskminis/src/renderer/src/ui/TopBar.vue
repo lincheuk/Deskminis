@@ -1,16 +1,20 @@
 <script setup lang="ts">
 /** 顶栏：无边框窗口的标题栏，整条可拖拽，交互元素逐个 no-drag。
+ *  对话视图（会话、新会话页）里顶栏只有两头的开关，会话标题在对话列顶部、气泡上方（StageChat、AppShell）；
+ *  管理页的页名才放在这里（title 为空就不画）。
  *
  *  排法跟着下面的三栏走：.cols 用同一套宽度令牌把 左栏 / 舞台 / 右栏 的列再摆一遍，
- *  标题落在舞台那一列里、与面板的文字左缘对齐。左右两组按钮浮在这层之上：
+ *  页名落在舞台那一列里、与面板的文字左缘对齐。左右两组按钮浮在这层之上：
  *  左栏开关固定在左上角，右侧两个按钮贴着右栏那一列的左缘；右栏不占列时退到右上角，
  *  给系统画的 最小化/最大化/关闭 让出 --inset-wco。 */
 import { computed } from 'vue';
 import { useChat } from '../stores/chat';
 import { waitingSessionIds } from '../lib/perm/scope';
 import UiIcon from './UiIcon.vue';
+import TitleLine from './TitleLine.vue';
 
 const props = defineProps<{
+  /** 管理页的页名；对话视图传空串。 */
   title: string;
   railOpen: boolean; asideOpen: boolean; termOpen: boolean;
   /** 左栏此刻在三栏里占的列：整栏、图标条，或不占（收起、抽屉）。 */
@@ -29,26 +33,14 @@ const chat = useChat();
  *  没人去批，那张卡 90 秒后被自动拒绝。 */
 const railWaiting = computed(() => !props.railOpen && waitingSessionIds(chat.pendingPerms).size > 0);
 
-/** 设备间同步的状态用标题后面的一个小点表示，靠形状区分，不靠颜色：
- *  实心 = 已连接，实心闪动 = 正在同步，空心 = 已暂停，淡点 = 没有连接其它设备。 */
-const syncDot = computed(() => {
-  // Y3：暂停优先于三态。暂停是用户主动设的，别让它伪装成「未连接」
-  if (chat.syncPaused) return { k: 'paused', t: '已暂停设备间同步' };
-  if (chat.syncState === 'syncing') return { k: 'syncing', t: '正在与其它设备同步' };
-  if (chat.syncState === 'idle') return { k: 'on', t: '已连接其它设备' };
-  return { k: 'off', t: '未连接其它设备' };
-});
 </script>
 
 <template>
   <header class="bar" :class="{ 'no-rail': !props.railCol, 'no-aside': !props.asideCol, nav: props.navTitle }">
-    <div class="cols">
+    <div v-if="props.title" class="cols">
       <div v-if="props.railCol" class="c-rail" :class="props.railCol"></div>
       <div class="c-stage">
-        <div class="mid">
-          <h1 class="ttl">{{ props.title }}</h1>
-          <span class="dot" :class="syncDot.k" role="img" :aria-label="syncDot.t" :title="syncDot.t"></span>
-        </div>
+        <TitleLine class="mid" :title="props.title" />
       </div>
       <div v-if="props.asideCol" class="c-aside"></div>
     </div>
@@ -100,22 +92,11 @@ const syncDot = computed(() => {
 .c-aside { flex: 0 0 var(--w-aside); }
 .c-stage { flex: 1; min-width: 0; display: flex; justify-content: center; }
 /* 与面板同宽、同样居中，再让出面板的内留白：标题的左缘就是面板里文字的左缘 */
-.mid {
-  width: min(100%, var(--w-stage)); min-width: 0;
-  display: flex; align-items: center; gap: 10px; padding-left: var(--pad-pane);
-}
+.mid { width: min(100%, var(--w-stage)); padding-left: var(--pad-pane); }
 /* 左栏不占列时，标题要让开固定在左上角的开关；右栏不占列时，让开右上角的按钮和系统按钮 */
 .bar.nav .mid { width: min(100%, var(--w-settings)); padding-left: var(--sp-3); }
 .bar.no-rail .mid { padding-left: max(var(--pad-pane), 52px); }
 .bar.no-aside .mid { padding-right: calc(76px + var(--inset-wco)); }
-.ttl {
-  min-width: 0; font-size: var(--t-body-size); line-height: var(--t-body-lh); font-weight: var(--w-bd);
-  color: var(--c-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.dot { width: 6px; height: 6px; border-radius: 50%; flex: 0 0 auto; background: var(--c-ink-2); }
-.dot.syncing { animation: dm-think-pulse 1.4s ease-in-out infinite; }
-.dot.paused { background: none; box-shadow: inset 0 0 0 1.5px var(--c-ink-2); }
-.dot.off { background: var(--c-ink-4); }
 
 .left, .right {
   position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 6px;

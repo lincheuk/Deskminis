@@ -275,7 +275,13 @@ describe('F05 不传 recorder 时工具段与 F04 相同', () => {
       toolTurn([{ id: 'C1', name: 'fx_unknown', input: { tag: 'C1', hold: true } }, { id: 'C2', name: 'fx_unknown', input: { tag: 'C2' } }]),
     ]);
     const tools = [fxUnknown({ trace, gateOf: i => (i.hold ? gate : undefined) }), gatedTool({ name: 'fx_bad', trace, fail: 'outcome' })];
-    const normalize = (events: LoopEvent[]): unknown[] => events.map(e => (e.kind === 'messagePersisted' ? { kind: e.kind } : e));
+    // 改锚（申报）：旧 normalize 只抹掉 messagePersisted 的 messageId；新 toolStart 带的 messageId 也抹掉（两次各建各的库，消息 id 是随机的；index 仍逐项比）；
+    // 意图不变：两种跑法的事件序列除随机 id 之外逐项相同
+    const normalize = (events: LoopEvent[]): unknown[] => events.map(e => {
+      if (e.kind === 'messagePersisted') return { kind: e.kind };
+      if (e.kind === 'toolStart') { const { messageId: _id, ...rest } = e; return rest; }
+      return e;
+    });
     if (withRecorder) {
       const env = ledgerEnv('g7r');
       for (const t of tools) env.tools.register(t);
@@ -304,7 +310,19 @@ describe('F05 不传 recorder 时工具段与 F04 相同', () => {
   it('G7 事件序列与落库的 output / success 逐项相同；取消类结果的 status 不带时是 failed、带时是 cancelled', async () => {
     const bare = await play(false);
     const ledgered = await play(true);
-    expect(ledgered.events).toEqual(bare.events);
+    // 改锚（申报）：旧——两种跑法的事件逐项相同；新——toolEnd 多带 status，与这一步落库的 status 同一个值（取消类不带记录器是 failed、带时是 cancelled），
+    // 去掉它其余逐项相同；意图不变：不传 recorder 时工具段的事件与 F04 相同，status 跟落库走
+    const strip = (events: unknown[]): unknown[] => events.map(e => {
+      const ev = e as { kind: string; status?: unknown };
+      if (ev.kind !== 'toolEnd') return e;
+      const { status: _s, ...rest } = ev;
+      return rest;
+    });
+    expect(strip(ledgered.events)).toEqual(strip(bare.events));
+    for (const r of [bare, ledgered]) {
+      const ends = (r.events as { kind: string; toolUseId?: string; status?: string }[]).filter(e => e.kind === 'toolEnd').map(e => [e.toolUseId, e.status]);
+      expect(ends).toEqual(r.stored.map(s => [s.toolUseId, s.status]));
+    }
     expect(ledgered.stored.map(r => [r.toolUseId, r.output, r.success])).toEqual(bare.stored.map(r => [r.toolUseId, r.output, r.success]));
     expect(bare.stored.map(r => [r.toolUseId, r.status])).toEqual([['OK', 'success'], ['BAD', 'failed'], ['C1', 'failed'], ['C2', 'failed']]);
     expect(ledgered.stored.map(r => [r.toolUseId, r.status])).toEqual([['OK', 'success'], ['BAD', 'failed'], ['C1', 'cancelled'], ['C2', 'cancelled']]);

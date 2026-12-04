@@ -14,7 +14,8 @@ import { join } from 'node:path';
 import type { PermissionGateway, PermissionOutcome, PermissionRequest } from '../src/minisd/tools/types';
 import { callerHarness, settle, waitFor, type CallerHarness, type ToolCaller } from './permission-fixture';
 
-/** 有副作用、且走权限卡的工具入口（只读的 file_read / office_read / file_list / file_glob / file_grep 不在此列）。 */
+/** 有副作用、且走权限卡的工具入口（只读的 file_read / office_read / file_list / file_glob / file_grep 不在此列）。
+ *  subagent_run 也不在此列：它自己不问权限、本身没有副作用，子代理里每一步由各自的工具在这张表的规则下询问（子代理里只有只读与联网工具）。 */
 const SIDE_EFFECT_CALLERS: ToolCaller[] = ['file_write', 'file_edit', 'office_write', 'shell_execute', 'web_fetch', 'web_search', 'mcp__a__echo'];
 
 let h: CallerHarness;

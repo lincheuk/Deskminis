@@ -52,7 +52,7 @@ import { createRemoteMethods, createAdditionalVerify } from './remote';
 import { RpcMethodRegistry } from './rpc/registry';
 import { SyncCoordinator, createSyncMethods, OutboundClient, createAttachmentSync, compareLifecycle, decideIncoming } from './sync';
 import type { SyncReceiveResult, TombstoneHost, TombstoneOutcome, WireLifecycle } from './sync';
-import type { AgentMessage, AgentStreamEvent, AgentToolDefinition, ContentPart, MessagesHave, MessagesListResult, SessionLifecycleNotice, ThinkingLevel } from '../shared/types';
+import type { AgentMessage, AgentStreamEvent, AgentToolDefinition, ContentPart, MessagesHave, MessagesListResult, RawMessage, SessionLifecycleNotice, ThinkingLevel } from '../shared/types';
 import type { ContextInfo, RequestBudget } from '../shared/request-budget';
 import type { CompactionView, ContextRecoveryView } from '../shared/compaction';
 import { compactionViewOf } from './agent/compact-meta';
@@ -68,12 +68,15 @@ import { MemoryStore } from './store/memory-store';
 import { MemoryInjector } from './store/memory-injector';
 import { memoryWriteTool, memoryGetTool, MEMORY_TOOL_NAMES } from './tools/memory';
 import { planUpdateTool } from './tools/plan';
+import { subagentRunTool } from './tools/subagent';
+import { childSlots, runSubagent } from './agent/subagent';
+import { SUBAGENT_MESSAGES_METHOD, type SubagentMessagesParams } from '../shared/subagent';
 import { makeWebFetchTool } from './tools/web';
 import { makeWebSearchTool } from './tools/web-search';
 import { ContextPolicy, FALLBACK_WINDOW } from './agent/context-policy';
 import { OffloadEngine } from './agent/offload';
 import { CompactEngine } from './agent/compact';
-import { createStableCache, stableIdentityNoTools } from './agent/system-prompt';
+import { createStableCache, stableIdentityNoTools, subagentSystemPrompt } from './agent/system-prompt';
 import { buildDisciplineBlock } from './agent/model-discipline';
 import { buildTitleRequest, cleanTitle } from './agent/auto-title';
 import { createDiagnosticsMethods } from './diagnostics';
@@ -738,6 +741,8 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   tools.register(makeWebSearchTool(() => searchProviderStore.resolve()));
   // 右栏「计划」：模型用它整份写出任务清单，调用本身留在对话记录里（shared/plan.ts），引擎不另存
   tools.register(planUpdateTool);
+  // 委派：把一件界定清楚的调查交给只读的子代理（agent/subagent.ts）。执行入口 runSubagent 在 chat.prompt 里按运行绑定
+  tools.register(subagentRunTool);
   // D5 MCP 管理器：run 开始连接 enabled server，其工具以 mcp__<server>__<tool> 动态进出本 registry
   const mcpManager = new McpManager({ store: mcpServers, chatStore: chat, registry: tools, supervisor: procSupervisor });
   // F04：工具调度器——本引擎实例唯一，所有会话的 run 共用一张资源锁表（两个会话写同一文件、同一工作区里各跑 shell 都要排队）
@@ -1308,6 +1313,13 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       const append = chat.listMessagesAfter(sessionId, p.have);
       return append ? { append } : chat.listMessages(sessionId);
     },
+    // 子代理的过程（agent/subagent.ts）。只读；没有这条记录（别的设备上发起的、没起跑的委派）时 messages 为 null。
+    // 返回的消息 sessionId 已由存储层改写成父会话 id：子代理的历史 id 不出引擎
+    [SUBAGENT_MESSAGES_METHOD]: (p: SubagentMessagesParams): { messages: RawMessage[] | null } => {
+      const sessionId = assertSessionId(p.sessionId);
+      if (typeof p.messageId !== 'string' || !Number.isSafeInteger(p.index) || p.index < 0) throw new Error('非法参数');
+      return { messages: chat.listSubagentMessages(sessionId, p.messageId, p.index) };
+    },
     // F05：promptId（可选）标识一次提交，持久去重；origin 只有进程内调用给得了（RPC 分发只传前两个实参），定时任务用它记来源
     'chat.prompt': async (p: { sessionId: string; text: string; providerId?: string; thinkingLevel?: ThinkingLevel; modelGroupId?: string; attachments?: string[]; attachmentNames?: Record<string, string>; maxOutputTokens?: number; promptId?: string }, _conn?: RpcConnection, origin?: RunOrigin, inputClaim?: QueueClaim): Promise<ChatPromptResult> => {
       const sessionId = assertSessionId(p.sessionId);
@@ -1570,6 +1582,10 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
         // 与 pendingRebind 分开记：那个只认第一次降级（绑定只改一次），这个得跟到最后一跳。
         let activeProvider = provider;
         let activeCatalogProviderId = primaryRuntime?.endpoint.catalogProviderId;
+        // 子代理从父链里这次运行没因故障离开过的槽位起跑（见 childSlots）
+        const forChild = childSlots({ provider, primaryRuntime, primaryLabel, fallbackChain });
+        // 执行隔离：开了命令隔离时，文件工具读写沙箱之外的位置每次都问（完全访问也问），「不许读」的位置由这里给。子代理用同一个
+        const sandboxNoRead = (): readonly string[] | undefined => shells.sandboxed ? wantedSensitive(sensitiveListing(), true) : undefined;
         try {
           for await (const event of runAgentLoop(chat, {
             sessionId, provider, tools,
@@ -1577,8 +1593,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
               sessionId, paths, permissions: gateway,
               // F08：写前检查点的保存方。内置文件 / Office 写入在落盘之前先经它存下原始字节；存不下就不写
               checkpoints: checkpointStore,
-              // 执行隔离：开了命令隔离时，文件工具读写沙箱之外的位置每次都问（完全访问也问），「不许读」的位置由这里给
-              sandboxNoRead: () => shells.sandboxed ? wantedSensitive(sensitiveListing(), true) : undefined,
+              sandboxNoRead,
               // 取消信号透传：chat.cancel 只 abort 循环层不够，正在跑的 shell/文件写必须能立即停下
               signal: controller.signal,
               // use_count 采集点（Task 4 钩子）：仅恰好命中 <skillsRoot>/<id>/SKILL.md 的成功读取计数
@@ -1586,6 +1601,13 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
                 const id = skillIdFromPath(skillsRoot, abs);
                 if (id && skillStore.get(id)) skillStore.bumpUseCount(id);
               },
+              // 委派（subagent_run）：子代理套在这次运行里，事件以这次运行的身份经同一个发布点发出
+              runSubagent: call => runSubagent({
+                store: chat, sessionId, paths, permissions: gateway, sandboxNoRead, signal: controller.signal,
+                systemPrompt: ctx => subagentSystemPrompt(buildDisciplineBlock(ctx.modelId, providers.getPromptConfig().discipline ?? {}), buildAssistantBlock(assistantOf(sessionId))),
+                loop: { ...forChild.current(), tools, scheduler: toolScheduler, thinkingLevel: requestedThinking, contextPolicy, compactEngine, offloadEngine },
+                emit: frame => emitRunEvent(run.ref, frame),
+              }, call),
             },
             systemPrompt: promptFactory, thinkingLevel: requestedThinking,
             // F01：max_tokens、推理参数、窗口、工具与图片都由各槽位的 runtime 决定（手动 > 端点记录 > 汇总 > 内置，
@@ -1631,8 +1653,12 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
               if (target?.instanceId) pendingRebind = target.instanceId;
             }
             if (event.kind === 'fallback') {
-              const slot = fallbackChain.find(s => s.label === event.to);
-              if (slot) { activeProvider = slot.provider; activeCatalogProviderId = slot.runtime?.endpoint.catalogProviderId; }
+              forChild.fallback(event);
+              const at = fallbackChain.findIndex(s => s.label === event.to);
+              if (at >= 0) {
+                const slot = fallbackChain[at];
+                activeProvider = slot.provider; activeCatalogProviderId = slot.runtime?.endpoint.catalogProviderId;
+              }
             }
             // turnEnd：该 slot 真正跑通，执行推迟的改写
             if (event.kind === 'turnEnd' && !rebound && pendingRebind) {

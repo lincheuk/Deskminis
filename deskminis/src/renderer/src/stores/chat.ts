@@ -23,6 +23,7 @@ import { PERM_INVALIDATED_NOTE, permLateNote, permOutcomeNote } from '../lib/per
 import { isInFlightLoss, isWriteMethod } from '../lib/conn/in-doubt';
 import type { AttachResult, OutcomesResult, PendingPermissionView, SnapshotReason, StateSnapshot, WriteRef } from '@shared/event-stream';
 import type { RunView } from '@shared/run';
+import type { AgentRef } from '@shared/subagent';
 import type { LinkStatus, SyncCause, SyncInfo } from '../rpc';
 import type { CompactionView, ContextRecoveryView } from '@shared/compaction';
 import { prunedDetail, readCompactionView, readRecoveryView, recoveryLines, recoveryShort } from '../lib/recovery/format';
@@ -132,8 +133,10 @@ function historyQuery(id: string, messages: UiMessage[]): { params: { sessionId:
   };
 }
 /** 待批的权限卡。sessionId（W2b-2）是卡所属的会话，取自引擎广播的 PermissionRequest.sessionId（必填，设计稿 §3 第 6 条）——
- *  卡按会话分开渲染、超时留条只写给卡所属的会话，都靠它（判据在 lib/perm/scope）。 */
-interface PendingPerm { requestId: string; sessionId: string; detail: string; kind: string; toolTitle: string; timeoutMs?: number; riskClass?: string; bridgeTriggers?: string[]; deadlineMs?: number; preview?: { oldText: string; newText: string }; note?: string }
+ *  卡按会话分开渲染、超时留条只写给卡所属的会话，都靠它（判据在 lib/perm/scope）。
+ *  agent：这张卡是哪个子代理要的（主代理自己要的没有）。卡的 sessionId 仍是父会话，批准条照旧出现在用户正看着的对话里；
+ *  它只用来在卡上写明是谁、把「等你批准」对到那个子代理的一行（按 agent.key）。 */
+interface PendingPerm { requestId: string; sessionId: string; detail: string; kind: string; toolTitle: string; timeoutMs?: number; riskClass?: string; bridgeTriggers?: string[]; deadlineMs?: number; preview?: { oldText: string; newText: string }; note?: string; agent?: AgentRef }
 interface UiProvider {
   id: string; name: string; hasApiKey: boolean; modelId?: string; kind?: string; baseUrl?: string;
   /** F01 实例级手动修正（provider.instances.list 原样带回；设置页编辑时回填）。 */
@@ -188,7 +191,13 @@ export const useChat = defineStore('chat', {
     // 生命周期与 streamingText 一致：send/重试/降级/turnEnd/error/换会话时同步清空——
     // 回合落库后历史侧由消息的 reasoningContent 接管渲染，缓冲若残留会与历史块并存重复。
     streamingThinking: '' as string,
-    toolCards: [] as { toolUseId: string; name: string; title: string; output?: string; success?: boolean; startedAt?: number; endedAt?: number; input?: string }[],
+    // messageId / index：这次调用是哪条 assistant 消息的第几个工具调用（toolStart 带来）。那条消息在实时回合里还不在 messages 里，
+    // 委派卡靠这一对值得到子代理的身份（lib/agents/collect）；toolUseId 在有的端点上逐轮重复，分不开两次委派
+    toolCards: [] as { toolUseId: string; name: string; title: string; output?: string; success?: boolean; status?: string; startedAt?: number; endedAt?: number; input?: string; messageId?: string; index?: number }[],
+    /** 当前会话里各个子代理此刻的进展，键是 agentKey。rev：它的记录里落过几条消息（面板据此重取）；done：它报了结束，值是做没做完。
+     *  条目只在收到子代理的事件时才有：这一行开没开始、是不是先于整批做完，行的状态靠它细分（lib/agents/collect 的 agentState）。
+     *  记的是「开始过、落过消息、结束过」这种不会变假的事实，键全局唯一，所以断线、装快照时不清，只在 open() 换会话时清空。 */
+    agentNow: {} as Record<string, { rev: number; done?: boolean }>,
     pendingPerms: [] as PendingPerm[],
     // MU2b Task 2：进度面板「去处理」点击写入目标权限卡 requestId，ChatView watch 后滚动定位并清空
     permFocusRequestId: null as string | null,
@@ -456,6 +465,8 @@ export const useChat = defineStore('chat', {
           // W1b-2：数据根内走卡的文件操作带一句说明（改应用配置 / 其它会话 / 读会话数据库…）。
           // 这里逐字段拷贝，不写这一行 note 就在渲染端丢了
           note: req.note,
+          // 子代理要的卡带着它的标识；同样是不写这一行就在渲染端丢了，卡上看不出是谁在要
+          agent: req.agent,
           deadlineMs: typeof meta?.timeoutMs === 'number' ? Date.now() + meta.timeoutMs : undefined,
         };
         const i = this.pendingPerms.findIndex(x => x.requestId === requestId);
@@ -902,6 +913,7 @@ export const useChat = defineStore('chat', {
         // 只在换会话时取：同一会话的自刷新（turnEnd / error 后的 open）不能覆盖用户刚点、还没发出去的选择
         this.welcomeAssistantId = this.sessions.find(s => s.id === id)?.assistantId ?? '';
         this.joinedTail = false; // F06：尾巴模式随会话走；这个会话在跑的话由下面的 joinRun 重新接上
+        this.agentNow = {}; // 子代理的进展是上一个会话的
       }
       const hq = historyQuery(id, this.messages); // Q14：能续取就只取增量
       this.activeId = id; this.messages = hq.merge(await rpc.call('chat.messages.list', hq.params)); _histOf = id; this.streamingText = ''; this.streamingThinking = ''; this.toolCards = [];
@@ -1793,8 +1805,19 @@ export const useChat = defineStore('chat', {
       else if (e.kind === 'toolStart' && this.joinedTail) { /* 见上 */ }
       // F06 尾巴模式：一条消息落库了——重取历史，并把缓冲里已落库的那一段切掉。普通模式不消费这个事件（与以前相同）
       else if (e.kind === 'messagePersisted') { if (this.joinedTail) void this.refreshJoinedHistory(); }
-      else if (e.kind === 'toolStart') this.toolCards.push({ toolUseId: e.toolUseId, name: e.name, title: e.title, startedAt: Date.now(), input: e.input });
-      else if (e.kind === 'toolEnd') { const c = this.toolCards.find(x => x.toolUseId === e.toolUseId); if (c) { c.output = e.output; c.success = e.success; c.endedAt = Date.now(); } }
+      else if (e.kind === 'toolStart') this.toolCards.push({ toolUseId: e.toolUseId, name: e.name, title: e.title, startedAt: Date.now(), input: e.input, messageId: e.messageId, index: e.index });
+      // 记到最早一张还没有结果的同 id 卡上：toolUseId 逐轮重复的端点上，同一回合里第二次 call_0 的结果不能盖掉第一张卡；
+      // 一批的 toolStart 先全部发出、toolEnd 再按调用顺序到，同一批里同 id 的几张卡也是这样逐张对上
+      else if (e.kind === 'toolEnd') { const c = this.toolCards.find(x => x.toolUseId === e.toolUseId && x.success === undefined); if (c) { c.output = e.output; c.success = e.success; c.status = e.status; c.endedAt = Date.now(); } }
+      // 子代理的事件包在父运行的事件里（shared/subagent 的 AgentFrame）：它落了一条消息、它做完了。只记进 agentNow，
+      // 不碰 streamingText / toolCards / running——那些是主代理这个回合的，子代理结束不是回合结束。
+      // 结束可以先于任何一条落库通知被本窗口看到（重载、切回来之后才收到），所以条目不一定已经在；
+      // 反过来不会：结束是一个子代理的最后一条事件，落库通知到的时候它还没有 done
+      else if (e.kind === 'agent') {
+        const cur = this.agentNow[e.agent];
+        if (e.event.kind === 'messagePersisted') this.agentNow[e.agent] = { rev: (cur?.rev ?? 0) + 1 };
+        else if (e.event.kind === 'end') this.agentNow[e.agent] = { rev: cur?.rev ?? 0, done: e.event.success };
+      }
       else if (e.kind === 'retry') {
         // 循环会整回合重来，已缓冲的半截文本是过期的（不清就会和重试后的正文拼在一起）
         this.streamingText = '';

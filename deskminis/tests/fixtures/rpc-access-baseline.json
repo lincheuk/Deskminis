@@ -293,6 +293,18 @@
         "allowed": true
       }
     },
+    "chat.subagent.messages": {
+      "local": {
+        "allowed": true
+      },
+      "pairing": {
+        "allowed": false,
+        "error": "chat.subagent.messages 在 pairing 模式下不可用（配对期仅可调 remote.pair.complete）"
+      },
+      "remote": {
+        "allowed": true
+      }
+    },
     "chat.prompt": {
       "local": {
         "allowed": true

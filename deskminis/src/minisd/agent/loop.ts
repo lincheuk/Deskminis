@@ -41,8 +41,11 @@ import { terminalOf, toolResultStatusOf } from '../../shared/run';
 export type LoopEvent =
   | { kind: 'textDelta'; text: string }
   | { kind: 'thinkingDelta'; text: string }
-  | { kind: 'toolStart'; toolUseId: string; name: string; title: string; input: string }
-  | { kind: 'toolEnd'; toolUseId: string; success: boolean; output: string }
+  // messageId / index：这次调用是「哪条 assistant 消息（刚落库的那条）的第几个 toolUse（从 0 起）」。
+  // toolUseId 认不出一次调用——OpenAI 兼容端点逐轮重复（每轮都是 call_0）或给空串是常态；界面用 agentKey(messageId, index) 区分
+  | { kind: 'toolStart'; toolUseId: string; name: string; title: string; input: string; messageId: string; index: number }
+  /** status 与这一步落库的 toolResult.status 同一个值：界面靠它把用户按停止停下的（cancelled）和出错的分开写。 */
+  | { kind: 'toolEnd'; toolUseId: string; success: boolean; output: string; status: 'success' | 'failed' | 'cancelled' | 'unknown' }
   | { kind: 'messagePersisted'; messageId: string }
   // outputLimit（F02）：只在 stopReason === 'maxTokens' 且这次请求有预算时带——截断时说得出这次 max_tokens 是多少、为什么是这个数
   | { kind: 'turnEnd'; stopReason: StopReason; outputLimit?: OutputLimitInfo }
@@ -128,7 +131,9 @@ export interface RunOptions {
   contextPolicy?: ContextPolicy;       // 上下文水位分层决策（Task 4）
   compactEngine?: CompactEngine;       // LLM 压缩摘要（Task 6）
   offloadEngine?: OffloadEngine;       // 大工具结果卸载（Task 5）
-  excludedToolNames?: Set<string>;     // 按会话排除的工具（memory_enabled=false 时的记忆工具、会话禁用的 MCP 台）：不列给模型，调用了也不执行（W2a-8）
+  /** 按会话排除的工具（memory_enabled=false 时的记忆工具、会话禁用的 MCP 台）：不列给模型，调用了也不执行（W2a-8）。
+   *  只要求 has：每轮列工具、每次执行前都现问一遍，所以可以是谓词——子代理传「不在白名单里」，运行中才注册的工具（MCP）一样进不来。 */
+  excludedToolNames?: { has(name: string): boolean };
   /** F04：工具调度器。生产由 index.ts 传入本引擎实例唯一的一个（所有会话共用一张资源锁表）；
    *  不传时用进程级缺省实例——漏接线也不会退化成「每个 run 一把锁」。 */
   scheduler?: ToolScheduler;
@@ -1698,13 +1703,19 @@ export async function* runAgentLoop(store: ChatStore, opts: RunOptions): AsyncGe
     // 工具交给调度器（F04）：按副作用与资源冲突排队——互不冲突的并行（每会话上限 10），写同一路径、shell / MCP 这类
     // 说不清会动什么的按调用顺序串行，别的会话正在写的资源要等；取消后还没启动的调用不再执行。
     // 每个调用恒有一个结果（取消、等锁超时、被拒的也有），按原顺序拼回
-    for (const c of calls) yield { kind: 'toolStart', toolUseId: c.toolUseId, name: c.name, title: extractTitle(c.input), input: c.input };
+    for (const [index, c] of calls.entries()) {
+      yield { kind: 'toolStart', toolUseId: c.toolUseId, name: c.name, title: extractTitle(c.input), input: c.input, messageId: assistant.id, index };
+    }
     // 入队时查表；等锁期间被摘除的工具在 refused 结果处再复核。
     const available = calls.map(c => !!opts.tools.get(c.name) && !opts.excludedToolNames?.has(c.name));
     toolGuard.beginBatch();
     const results = await scheduler.runBatch({
-      // 会话 id 取 toolContext.sessionId：锁的归属与工具执行时用的是同一个值
-      calls, registry: opts.tools, ctx: opts.toolContext,
+      // 执行身份取 toolContext.sessionId：路径解析、权限、事件与工具执行时用的是同一个值。
+      // 锁组取历史 id（opts.sessionId）：主代理两者相等；子代理的历史 id 是它自己的，于是它的批次自成一组，
+      // 不与父那次委派调用持有的 session 写互等（理由见 resource-locks.ts 文件头）
+      calls, registry: opts.tools, ctx: opts.toolContext, lockGroup: opts.sessionId,
+      // 工具经 ctx.call.messageId 与 ctx.call.index 知道自己是「哪条 assistant 消息的第几个调用」（与 toolStart 带的是同一对值）
+      messageId: assistant.id,
       signal: opts.signal ?? opts.toolContext.signal,
       // W2a-8：按会话排除的工具（关掉记忆的会话里的记忆工具、会话禁用的 MCP 台）执行侧也拒绝。只从工具表里剔除不够：
       // 历史里留着以前的调用，模型照着再叫一次，provider 照样把它交回来，registry 里又有这个工具，就会真的执行
@@ -1723,14 +1734,15 @@ export async function* runAgentLoop(store: ChatStore, opts: RunOptions): AsyncGe
       // 落库形态：卸载（大结果换成桩，设计 §4.2）或读回封顶（W2a-5），规则在 tool-output.ts。
       // 带记录器时优先取它在调用落定那一刻算好的——账本里存的、恢复会补写的，与这里落库的是同一个字符串，卸载文件也只写一次
       const s = opts.recorder?.settledOf(i);
-      const fin = s?.output ?? finalizeToolOutput(opts.offloadEngine, opts.sessionId, c, outcome);
+      // 卸载桶跟执行身份走：模型用 file_read 读回时路径按 toolContext.sessionId 解析，写在别处就读不回
+      const fin = s?.output ?? finalizeToolOutput(opts.offloadEngine, opts.toolContext.sessionId, c, outcome);
       if (fin.offloadedPath) yield { kind: 'offloaded', toolUseId: c.toolUseId, relativePath: fin.offloadedPath };
-      // toolEnd 事件广播替换前完整 output（UI 可见）；落库的是 outputToStore（可能是桩，或封顶后的读回内容）
-      yield { kind: 'toolEnd', toolUseId: c.toolUseId, success: outcome.success, output: outcome.output };
       // 落库 status：带记录器按账本终态（取消类写 cancelled）；不带记录器保持 F04 的二值
       const status = opts.recorder
         ? toolResultStatusOf(s?.state ?? terminalOf({ end, started, success: outcome.success }, aborted).state)
         : (outcome.success ? 'success' : 'failed');
+      // toolEnd 事件广播替换前完整 output（UI 可见）；落库的是 outputToStore（可能是桩，或封顶后的读回内容）
+      yield { kind: 'toolEnd', toolUseId: c.toolUseId, success: outcome.success, output: outcome.output, status };
       resultParts.push({ type: 'toolResult', value: { toolUseId: c.toolUseId, output: fin.outputToStore, success: outcome.success, status, ...(outcome.pdf ? { pdf: outcome.pdf } : {}) } });
       // 不带记录器时仍按真实终态计数；保留旧落库的二值 status 契约。
       const guardStatus = toolResultStatusOf(s?.state ?? terminalOf({ end, started, success: outcome.success }, aborted).state);

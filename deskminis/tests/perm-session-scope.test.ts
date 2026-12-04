@@ -402,7 +402,10 @@ describe('W2b-2 界面：卡只在自己的会话里渲染，别处给提示与�
     // 这一处的行为（别的会话的卡不算、只落在进行中的那步）由 renderer-plan-panel.test.ts 真跑守着。
     // 意图不变：右栏里「有卡在等」的提示只看当前会话的卡，个数只在 TaskPanel 里数一次，右栏不另数一份。
     expect(`${ws.script}\n${ws.template}`.match(/\bpendingPerms\b/g), '右栏读卡恰好一处').toHaveLength(1);
-    expect(ws.script).toMatch(/const awaitingYou = computed\(\(\) => permsOf\(chat\.pendingPerms, chat\.activeId\)\.length > 0\)/);
+    // 改锚（申报，子代理）：旧——awaitingYou 直接写成 permsOf(chat.pendingPerms, chat.activeId).length > 0；新——那一处读卡先取进 cardsHere，
+    // awaitingYou 从它算「有没有」，「子代理」分组的行从它按 agent.key 认「是哪个子代理要的」；意图不变：右栏读卡恰好一处、经 permsOf 只取当前会话的，有没有由 awaitingYou 判。
+    expect(ws.script).toMatch(/const cardsHere = computed\(\(\) => permsOf\(chat\.pendingPerms, chat\.activeId\)\)/);
+    expect(ws.script).toMatch(/const awaitingYou = computed\(\(\) => cardsHere\.value\.length > 0\)/);
     expect(`${ws.script}\n${ws.template}`, '右栏不另数一份卡').not.toMatch(/\bpermsHere\b/);
     // 按模板 AST 判，注释喂不饱：任务面板在右栏里恰好挂一次，自身和祖先链上都没有条件（旧 tab 的 v-if / v-show 没有换个写法留下来）；
     // 任务面板里「等你批准」那一行除了自己的 v-if="permsHere.length"，祖先链上也没有条件——它不在默认收起的「用量明细」分组里

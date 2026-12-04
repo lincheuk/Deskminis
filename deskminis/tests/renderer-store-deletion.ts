@@ -6,6 +6,7 @@ export const deletionSentinels = {
   sessions: [{ id: 'A', title: 'A' }], activeId: 'A',
   messages: [{ id: 'old', role: 'user', parts: [{ type: 'text', value: '旧消息' }], createdAt: 1 }],
   streamingText: '正文', streamingThinking: '思考', toolCards: [{ toolUseId: 'T', name: 'tool', title: '工具' }],
+  agentNow: { 'old:0': { rev: 2, done: true } },
   pendingPerms: [{ requestId: 'P', sessionId: 'B', detail: '审批', kind: 'file-write', toolTitle: '写文件' }],
   permFocusRequestId: 'P', pendingFilePreview: 'file.txt', draft: { text: '草稿', attachments: [] },
   attachmentNames: { 'attachments/paste-1-0a1b2c3d.txt': '原名.txt' },

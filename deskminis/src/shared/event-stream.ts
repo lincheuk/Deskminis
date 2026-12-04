@@ -16,6 +16,7 @@ import type { RunView, ToolExecState, ToolExecutionView } from './run';
 import type { PermissionSettledInfo } from './permission';
 import type { RawMessage, SessionMeta } from './types';
 import type {InputView} from './inputs';
+import type { AgentRef } from './subagent';
 
 export const STATE_PROTOCOL = 1;
 
@@ -55,6 +56,8 @@ export function judgeFrame(c: Pick<StreamCursor, 'epoch' | 'lastSeq'>, ev: Event
 export interface PermissionRequestWire {
   sessionId: string; kind: string; detail: string; toolTitle: string;
   preview?: { oldText: string; newText: string }; note?: string;
+  /** 这张卡是哪个子代理要的（主代理自己要的没有）。sessionId 仍是父会话。 */
+  agent?: AgentRef;
 }
 /** 待批权限卡：requestId / req / meta 与当初 permission.request 广播的 params 相同。 */
 export interface PendingPermissionView {

@@ -341,9 +341,15 @@ export class ChatStore {
     // 运行期防线：登记不是奇数就不许物理删行——没有墓碑的删除，下一次对账就会被对端的旧副本带回来
     if (!this.isDeleted(id)) throw new Error('purgeSessionRows：登记不是已删除');
     this.db.prepare('DELETE FROM session_inputs WHERE session_id=?').run(id); // F07: inbox follows every physical deletion path
-    this.db.prepare('DELETE FROM messages WHERE session_id=?').run(id);
-    this.db.prepare('DELETE FROM compact_markers WHERE session_id=?').run(id);
-    this.db.prepare('DELETE FROM compact_marker_meta WHERE session_id=?').run(id); // F03: local marker metadata follows all physical deletion paths
+    // 子代理的过程（它的消息与压缩记录）落在各自的历史 id 名下、只在本机，随这个会话一起清。
+    // 保留副本不走这里：父被隐藏时子代理的行与父的内容一起留着，恢复后还在
+    const subagentIds = (this.db.prepare('SELECT id FROM subagents WHERE session_id=?').all(id) as { id: string }[]).map(r => r.id);
+    for (const history of [id, ...subagentIds]) {
+      this.db.prepare('DELETE FROM messages WHERE session_id=?').run(history);
+      this.db.prepare('DELETE FROM compact_markers WHERE session_id=?').run(history);
+      this.db.prepare('DELETE FROM compact_marker_meta WHERE session_id=?').run(history); // F03: local marker metadata follows all physical deletion paths
+    }
+    this.db.prepare('DELETE FROM subagents WHERE session_id=?').run(id);
     // 孤儿摘要此前不在删除链路里（留下的行再也没人清），一并补上
     this.db.prepare('DELETE FROM sync_orphan_markers WHERE session_id=?').run(id);
     this.db.prepare('DELETE FROM annotations WHERE session_id=?').run(id);
@@ -646,7 +652,7 @@ export class ChatStore {
           .run(m.id, m.sessionId, meta.v, JSON.stringify(meta), m.createdAt);
       }
     })();
-    this.onDirty?.(sessionId);
+    if (!this.isSubagentHistory(sessionId)) this.onDirty?.(sessionId);
     return m;
   }
 
@@ -683,7 +689,7 @@ export class ChatStore {
         full.reasoningContent ?? null, full.streamInterruptCount, full.errorInfo ?? null,
         full.originDeviceId, full.createdLocallyAt);
     this.db.prepare('UPDATE sessions SET updated_at=? WHERE id=?').run(full.updatedAt, full.sessionId);
-    this.onDirty?.(full.sessionId);
+    if (!this.isSubagentHistory(full.sessionId)) this.onDirty?.(full.sessionId);
     return full;
   }
 
@@ -744,6 +750,32 @@ export class ChatStore {
     const r = this.db.prepare('SELECT id, role, created_at FROM messages WHERE session_id=? ORDER BY created_at DESC, id DESC LIMIT 1').get(sessionId) as
       { id: string; role: string; created_at: number } | undefined;
     return r ? { id: r.id, role: r.role as RawMessage['role'], createdAt: r.created_at } : undefined;
+  }
+
+  // ── 子代理的过程记录（契约见 shared/subagent.ts）──
+  // 子代理自己的消息与压缩记录落在 messages / compact_markers 里一个新生成的历史 id 名下；subagents 表记这个 id
+  // 属于父会话里哪条 assistant 消息的第几个工具调用。历史 id 没有 sessions 行：会话列表、同步清单、推、拉都从会话行出发，
+  // 所以看不到它，不用逐处过滤。它只在本机，随父会话物理清除（purgeSessionRows）。
+  // 历史 id 不出引擎：交出去的消息已改写成父会话 id。
+
+  /** 给父会话里的一次委派开一份过程记录，返回它的历史 id（子循环拿它当 sessionId 落消息与压缩记录）。 */
+  createSubagent(sessionId: string, messageId: string, index: number): string {
+    this.assertNotDeleted(sessionId);
+    const id = this.newId();
+    this.db.prepare('INSERT INTO subagents (id, session_id, message_id, call_index) VALUES (?,?,?,?)').run(id, sessionId, messageId, index);
+    return id;
+  }
+
+  /** 这次委派的全部过程（与 listMessages 同一排序）；这台设备上没有这条记录时返回 null。 */
+  listSubagentMessages(sessionId: string, messageId: string, index: number): RawMessage[] | null {
+    const r = this.db.prepare('SELECT id FROM subagents WHERE session_id=? AND message_id=? AND call_index=?').get(sessionId, messageId, index) as { id: string } | undefined;
+    return r ? this.listMessages(r.id).map(m => ({ ...m, sessionId })) : null;
+  }
+
+  /** 子代理的过程不同步，落消息、落压缩记录时据此不发脏信号：协调器收到脏信号会把这个 id 经 sync.dirty 广播给对端。
+   *  判在存储层，哪个调用方都绕不过。 */
+  private isSubagentHistory(id: string): boolean {
+    return this.db.prepare('SELECT 1 FROM subagents WHERE id=?').get(id) !== undefined;
   }
 
   // ===== M3b 同步接口 =====

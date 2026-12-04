@@ -21,6 +21,7 @@ import StageWelcome from './StageWelcome.vue';
 import StageChat from './StageChat.vue';
 import PreviewPane from './PreviewPane.vue';
 import ChangeReview from './ChangeReview.vue';
+import AgentPane from './AgentPane.vue';
 import TabBar from './TabBar.vue';
 import WorkspacePanel from './WorkspacePanel.vue';
 import StageSettings from './StageSettings.vue';
@@ -30,6 +31,7 @@ import StageDevices from './StageDevices.vue';
 import StageSearch from './StageSearch.vue';
 import StageMarket from './StageMarket.vue';
 import TerminalPane from './TerminalPane.vue';
+import TitleLine from './TitleLine.vue';
 
 const chat = useChat();
 /** 主视图：chat（欢迎/会话由 activeId 决定）| cron | assistants | settings | devices */
@@ -84,11 +86,22 @@ const termOpen = ref(false);
 const previewPath = ref<string | null>(null);
 /** F08：正在审阅的那次改动（检查点 id）。有值时主舞台的分栏里挂审阅面板（前后对比、恢复、另存），不挂文件预览。 */
 const reviewId = ref<string | null>(null);
+/** 分栏里打开的子代理（agentKey）。与审阅、预览同一个槽位、互斥，不进标签栏：它是对话里一行的展开，不是一份产出物。 */
+const agentAt = ref<string | null>(null);
 /** 打开过的产出物：每个一个标签，来回对照不用重新找（agent 一轮常产出好几个文件）。 */
 const openDocs = ref<string[]>([]);
 function openDoc(p: string): void {
   if (!openDocs.value.includes(p)) openDocs.value.push(p);
   previewPath.value = p;
+  reviewId.value = null;
+  agentAt.value = null;
+  closeScrimmed();
+}
+/** 点了对话里、右栏里的一行子代理，或计划里归到它的那一步：分栏换成它（另一行就换成另一个）。
+ *  预览路径一并清掉：留着的话关掉面板会回到那份预览，而用户是从对话点进来的。窄档从底部面板点开时先收起底部面板。 */
+function openAgent(key: string): void {
+  agentAt.value = key;
+  previewPath.value = null;
   reviewId.value = null;
   closeScrimmed();
 }
@@ -102,19 +115,24 @@ function closeDoc(p: string): void {
 function pickTab(p: string | null): void {
   previewPath.value = p;
   reviewId.value = null;
+  agentAt.value = null;
 }
 /** 标签栏把哪一个标成当前。审阅面板开着时舞台上既不是哪个文档也不是纯对话：一个都不标（undefined 对不上任何标签）。 */
-const activeTab = computed(() => (reviewId.value ? undefined : previewPath.value));
+const activeTab = computed(() => (reviewId.value || agentAt.value ? undefined : previewPath.value));
 
-/** 顶栏标题：管理页显示页名，会话显示会话名，欢迎态显示「新会话」。 */
+/** 顶栏标题：只有管理页有（页名）。对话视图里顶栏只剩两头的开关：会话名由对话列画在气泡上方（StageChat），别的情形见 stageTitle。 */
 const PAGE_TITLE = { search: '搜索会话', cron: '定时任务', assistants: '助手', market: '扩展市场', devices: '设备', settings: '设置' } as const;
-const title = computed(() => {
-  if (view.value !== 'chat') return PAGE_TITLE[view.value];
-  return (inChat.value && chat.sessions.find(x => x.id === chat.activeId)?.title) || '新会话';
+const title = computed(() => (view.value === 'chat' ? '' : PAGE_TITLE[view.value]));
+/** 舞台顶上的标题行，两种时候有：新会话页（没有对话列）；中、窄档分栏面板独占一屏时——对话列连同它顶上的会话标题与设备连接点
+ *  都不在画面里，这里补上，标题和连接点不丢。其余时候为空串（会话标题在对话列里）。 */
+const stageTitle = computed(() => {
+  if (!inChat.value) return '新会话';
+  const covered = paneOpen.value && (tier.value === 'narrow' || tier.value === 'medium');
+  return covered ? chat.sessions.find(x => x.id === chat.activeId)?.title || '新会话' : '';
 });
-/** 产出物预览打开时左栏收成图标条，把宽度让给并排的对话列和预览；抽屉形态不收。
+/** 产出物预览、子代理面板打开时左栏收成图标条，把宽度让给并排的对话列和面板；抽屉形态不收。
  *  新会话页上预览独占舞台，没有对话列要让，不收。 */
-const railMini = computed(() => !!previewPath.value && inChat.value && !railFloats.value);
+const railMini = computed(() => (!!previewPath.value || !!agentAt.value) && inChat.value && !railFloats.value);
 const railCol = computed(() => (railFloats.value || !railOpen.value ? null : railMini.value ? 'mini' : 'full'));
 /** 右栏只在对话视图里有（会话和新会话页），管理页没有。新会话页也要打得开：绑定工作目录、
  *  粘贴路径、恢复默认沙箱的入口都在右栏里，发第一条消息之前就用得上。 */
@@ -140,9 +158,9 @@ onScopeDispose(subscribeTrayMenu((window as any).deskminis, {
 }));
 
 // 会话切换：上一会话的预览路径在新会话里没有意义
-watch(() => chat.activeId, () => { previewPath.value = null; openDocs.value = []; reviewId.value = null; });
-// 审阅面板和预览一样要从遮罩后面露出来（模板里是内联赋值，接在这里）
-watch(reviewId, (id) => { if (id) closeScrimmed(); });
+watch(() => chat.activeId, () => { previewPath.value = null; openDocs.value = []; reviewId.value = null; agentAt.value = null; });
+// 审阅面板和预览一样要从遮罩后面露出来（模板里是内联赋值，接在这里）；它占了分栏，子代理面板让出来
+watch(reviewId, (id) => { if (id) { closeScrimmed(); agentAt.value = null; } });
 // 产物卡/其它入口写入的待预览路径（store 既有字段）——消费即清空
 watch(() => chat.pendingFilePreview, (p) => {
   if (!p) return;
@@ -152,7 +170,9 @@ watch(() => chat.pendingFilePreview, (p) => {
 
 /** 本机分栏偏好。默认不写内联宽度，保留主题原有的逐像素布局。 */
 const split = ref<HTMLElement | null>(null);
-const paneOpen = computed(() => !!previewPath.value || !!reviewId.value);
+const paneOpen = computed(() => !!previewPath.value || !!reviewId.value || !!agentAt.value);
+/** 分栏里的子代理有卡在等：面板的状态行要说批准条在对话里。 */
+const agentWaiting = computed(() => permsOf(chat.pendingPerms, chat.activeId).some(p => p.agent?.key === agentAt.value));
 // 窄、中两档预览独占，对话列连同批准条不在画面里（样式见 .split.withPreview .chatcol）。当前会话有请求等着时
 // 回到对话：看不见就没人去批，那张卡 90 秒后被自动拒绝。文档的标签留着，批完点一下回去。
 watch(
@@ -267,6 +287,8 @@ onScopeDispose(() => {
 
       <main class="stage">
         <template v-if="view === 'chat'">
+          <!-- 没有对话列可放标题时（新会话页、中窄档面板独占一屏）标题落在舞台顶上；新会话页上与欢迎区的文字同一条左缘 -->
+          <TitleLine v-if="stageTitle" class="stage-title" :class="{ welcome: !inChat }" :title="stageTitle" />
           <TabBar
             v-if="openDocs.length" :open="openDocs" :active="activeTab"
             @pick="pickTab" @close="closeDoc"
@@ -274,7 +296,10 @@ onScopeDispose(() => {
           <!-- 新会话页（会话建了、还没发消息）也能从右栏的文件树点开文件：没有对话列，预览独占。
                新会话页这时只是藏起来（v-show）：卸掉的话输入卡里打了一半的字就没了 -->
           <div v-if="inChat || paneOpen" ref="split" class="split" :class="{ withPreview: paneOpen }" :data-pane-dragging="paneDragging ? '' : undefined">
-            <StageChat v-if="inChat" class="chatcol" :narrow="!!previewPath || !!reviewId" :style="columnStyle" />
+            <StageChat
+              v-if="inChat" class="chatcol" :narrow="!!previewPath || !!reviewId || !!agentAt" :agent="agentAt" :style="columnStyle"
+              @agent="openAgent"
+            />
             <div v-if="inChat && paneOpen" class="pane-handle" :style="handleStyle" role="separator" tabindex="0"
               aria-orientation="vertical" aria-label="调整对话列宽度"
               :aria-valuenow="columnWidth" :aria-valuemin="320" :aria-valuemax="maxColumnWidth"
@@ -282,8 +307,10 @@ onScopeDispose(() => {
               @pointercancel="finishColumnDrag(false)" @lostpointercapture="finishColumnDrag(false)"
               @keydown="columnKey" @dblclick="resetColumnWidth"
             ></div>
+            <!-- 三者互斥（打开哪个都清掉另外两个），谁排前面无所谓 -->
             <ChangeReview v-if="reviewId" :id="reviewId" @close="reviewId = null" @open="openDoc" />
             <PreviewPane v-else-if="previewPath" :path="previewPath" @close="closeDoc(previewPath)" />
+            <AgentPane v-else-if="agentAt" :agent-key="agentAt" :waiting="agentWaiting" @close="agentAt = null" />
           </div>
           <StageWelcome v-if="!inChat" v-show="!paneOpen" @view="v => (view = v)" />
         </template>
@@ -308,8 +335,8 @@ onScopeDispose(() => {
           :aria-label="sheetFull ? '收成半屏' : '拉满'" @click="sheetFull = !sheetFull"
         ></button>
         <WorkspacePanel
-          :selected="previewPath" :reviewing="reviewId"
-          @open="openDoc" @review="id => (reviewId = id)"
+          :selected="previewPath" :reviewing="reviewId" :agent="agentAt"
+          @open="openDoc" @review="id => (reviewId = id)" @agent="openAgent"
         />
       </aside>
       <!-- 遮罩「点空白处收起」的键盘等价物是 Esc（overlayKey）；写成 .self 表明它是遮罩而不是一个控件 -->
@@ -327,6 +354,12 @@ onScopeDispose(() => {
 /* 定稿：三栏左右各留一个列距，底下留 16 */
 .body { position: relative; flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: 0 var(--gap) var(--sp-4); }
 .stage { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: var(--gap); }
+
+/* 舞台顶上的标题：与对话列同宽、同样居中、让出面板的内留白；高度与上沿和左栏的「DeskMinis」同一行（NavRail 的 .brand） */
+.stage-title { flex: 0 0 auto; width: min(100%, var(--w-stage)); height: 30px; margin: 6px auto 0; padding-left: var(--pad-pane); }
+/* 新会话页：下面是欢迎区，照它的列宽与左留白排（StageWelcome 的 .col 与 .hero），标题和问候语同一条左缘。
+   面板留白按档变、欢迎区的不变，套用面板那一套只在最宽一档碰巧对齐 */
+.stage-title.welcome { width: min(100%, 784px); padding-left: var(--sp-6); }
 
 /* 管理页的面板：宽度封顶后居中，高度跟着内容走，顶到头才在里面滚 */
 .page {

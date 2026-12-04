@@ -1,27 +1,28 @@
 <script setup lang="ts">
 /** T 波：工具调用折叠组（AionUi「View Steps」的中文位）。
  *  旧 UI 把每次工具调用摊成一条独立胶囊行，十几步下来正文被切得七零八落；
- *  这里只留安静的小字行：步数不多时每步一行（标题 + 行尾状态），多了收成一行摘要；
- *  整块是一个开关，点开才有参数、输出、差分——**对话的主角是对话**。 */
+ *  这里收起时只占一行：按工具种类写的一句话（「读了文件，运行了 2 条命令」，措辞在 lib/steps/summary），带失败与中断的步数；
+ *  整块是一个开关，点开才有每一步的标题、参数、输出、差分——**对话的主角是对话**。 */
 import { computed, ref } from 'vue';
 import UiIcon from './UiIcon.vue';
 import UiDiff from './UiDiff.vue';
 import { extractEditPair } from '../lib/diff/payload';
 import { diffLines, countAddDel } from '../lib/diff/lcs';
 import type { StepStatus } from '../lib/steps/status';
+import { countsText, stepsSummary } from '../lib/steps/summary';
 
 /** status 由调用方经 lib/steps/status 的 stepStatus 算好：ok / failed 看结果，interrupted 是回合已不在跑却没有结果，
  *  pending 是所在回合还在跑、结果没到，画成闪动的小点与成功的对勾区分。 */
 interface Step { name: string; title: string; status: StepStatus; output?: string | null; input?: string }
-const props = defineProps<{ steps: Step[]; live?: boolean }>();
+const props = defineProps<{ steps: Step[] }>();
 const open = ref(false);
-/** 收起时直接列出各步的上限；再多就只给一行摘要，免得步骤行盖过正文。 */
-const LIST_MAX = 5;
-const statusLabel: Record<StepStatus, string> = { pending: '进行中', ok: '成功', failed: '失败', interrupted: '已中断 · 结果未知' };
-const failed = () => props.steps.filter(s => s.status === 'failed').length;
-/** W2b-11a：没等到结果、回合已经不在跑的步骤（引擎崩溃、强退时正在执行的那几步）。单独计数、单独画：
- *  它不是失败（工具可能已经做完了，只是结果没落库），更不是成功，行尾照实写「已中断 · 结果未知」。 */
-const interrupted = () => props.steps.filter(s => s.status === 'interrupted').length;
+const statusLabel: Record<StepStatus, string> = { pending: '进行中', ok: '成功', failed: '失败', stopped: '已停止', interrupted: '已中断 · 结果未知' };
+const summary = computed(() => stepsSummary(props.steps));
+/** W2b-11a：没等到结果、回合已经不在跑的步骤（引擎崩溃、强退时正在执行的那几步）单独计数：
+ *  它不是失败（工具可能已经做完了，只是结果没落库），更不是成功。失败与中断收起时也要看得见。 */
+const counts = computed(() => countsText(props.steps.map(s => s.status)));
+/** 还有步骤在等结果：行尾一个闪动的小点。 */
+const working = computed(() => props.steps.some(s => s.status === 'pending'));
 
 /** 参数区：单行 JSON 人眼读不了，pretty 打印；不是 JSON 就原样给（别把坏载荷吞成空白）。 */
 function pretty(raw?: string | null): string {
@@ -42,19 +43,10 @@ const views = computed(() => (open.value ? props.steps : []).map(s => {
 <template>
   <div class="grp">
     <button class="head" type="button" :aria-expanded="open" @click="open = !open">
-      <span v-if="!open && props.steps.length <= LIST_MAX" class="rows">
-        <span v-for="(s, i) in props.steps" :key="i" class="row">
-          <span class="stitle">{{ s.title || s.name }}</span>
-          <span v-if="s.status === 'ok'" class="st" role="img" :aria-label="statusLabel.ok"><UiIcon name="check" :size="12" /></span>
-          <span v-else-if="s.status === 'pending'" class="st"><span class="dot" role="img" :aria-label="statusLabel.pending"></span></span>
-          <span v-else class="st" :class="s.status === 'failed' ? 'bad' : 'intr'">{{ statusLabel[s.status] }}</span>
-        </span>
-      </span>
-      <span v-else class="sum">
-        <span>{{ props.live ? '正在执行…' : `已执行 ${props.steps.length} 步` }}</span>
-        <span v-if="failed()" class="bad">{{ failed() }} 步失败</span>
-        <span v-if="interrupted()" class="intr">{{ interrupted() }} 步已中断</span>
-        <span v-if="props.live" class="dot" role="img" aria-label="进行中"></span>
+      <span class="sum">
+        <span>{{ summary }}</span>
+        <span v-for="c in counts" :key="c.kind" :class="c.kind === 'failed' ? 'bad' : 'intr'">{{ c.text }}</span>
+        <span v-if="working" class="dot" role="img" aria-label="进行中"></span>
         <UiIcon :name="open ? 'chevronDown' : 'chevronRight'" :size="12" />
       </span>
     </button>
@@ -97,10 +89,6 @@ const views = computed(() => (open.value ? props.steps : []).map(s => {
   color: var(--c-ink-2); font-size: var(--t-item-size); line-height: 26px;
 }
 .head:hover { color: var(--c-ink); }
-/* 各步的状态排成一列，紧跟在最长的标题后面，不甩到行尾 */
-.rows { display: grid; grid-template-columns: minmax(0, auto) auto; column-gap: 18px; align-items: center; }
-.row { display: contents; }
-.rows .stitle { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .st { display: inline-flex; align-items: center; color: var(--c-ink-3); white-space: nowrap; }
 .st :deep(svg) { stroke-width: 2.2; }
 .bad { color: var(--c-err); }

@@ -48,21 +48,22 @@ describe('内容区形态（4 例）', () => {
     // 改锚（申报，阶段 2 新界面）：旧设计进行中的组整圈描边变品牌色（.grp.live 的 --c-brand-line）；新设计步骤组没有外框，
     // 状态不靠颜色：还没出结果的那一步后面是一个闪动的小点，步数多收成一行摘要时写「正在执行…」并带同一个小点。
     // 意图不变。改为按默认（收起）状态真渲染，看那个带「进行中」标签的小点在不在。
-    const group = (live: boolean, n: number, last: string) => renderSfc(GROUP_FILE, {
-      live, steps: Array.from({ length: n }, (_, i) => ({ name: 'tool', title: `步骤 ${i + 1}`, status: i === n - 1 ? last : 'ok', output: null })),
+    const group = (n: number, last: string) => renderSfc(GROUP_FILE, {
+      steps: Array.from({ length: n }, (_, i) => ({ name: 'tool', title: `步骤 ${i + 1}`, status: i === n - 1 ? last : 'ok', output: null })),
     });
     const DOT = /<span\b[^>]*\bclass="dot"[^>]*\baria-label="进行中"[^>]*>/g;
-    // 步数少：逐步列出，只有还在跑的那一步带点
-    expect((await group(true, 3, 'pending')).match(DOT)).toHaveLength(1);
-    // 步数多：一行摘要「正在执行…」加一个点
-    const many = await group(true, 8, 'pending');
-    expect(visibleText(many)).toMatch(/正在执行/);
+    // 步数少：收起时同样只有一行摘要，还在跑由行尾的一个点表示
+    expect((await group(3, 'pending')).match(DOT)).toHaveLength(1);
+    // 改锚（申报）：旧——步数多时摘要写「正在执行…」；新——收起时不论步数都是一行按工具种类的摘要，还在跑由行尾的点表示，
+    // 跑完的组写成过去式（这里的工具没有声明种类，是「调用了 N 次其他工具」）；意图不变：跑着的时候看得出来，跑完了不说还在跑。
+    const many = await group(8, 'pending');
     expect(many.match(DOT)).toHaveLength(1);
-    // 跑完的组没有这个点，也不说正在执行
+    expect(visibleText(many)).toMatch(/调用了 7 次其他工具/);
+    // 跑完的组没有这个点
     for (const n of [3, 8]) {
-      const done = await group(false, n, 'ok');
+      const done = await group(n, 'ok');
       expect(done.match(DOT)).toBeNull();
-      expect(visibleText(done)).not.toMatch(/正在执行/);
+      expect(visibleText(done)).toMatch(new RegExp(`调用了 ${n} 次其他工具`));
     }
     // 小点是闪动的，动画在 theme.css 里有定义；它不用只表示「等用户动手」的信号色
     expect(rule(steps, '.dot')).toMatch(/animation:\s*dm-think-pulse\b/);

@@ -8,9 +8,12 @@ export type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T ext
 export type Chat = ReturnType<typeof useChat>;
 export type SessionRow = { id: string; title: string; updatedAt?: number; pinnedAt?: number; memoryEnabled?: boolean; modelBinding?: string; assistantId?: string; mcpDisabled?: string[] };
 export type AssistantRow = { id: string; name: string; avatar: string; rules: string; modelBinding?: string; skillIds: string[]; prompts: string[]; sortOrder: number };
-export type ToolCard = { toolUseId: string; name: string; title: string; output?: string; success?: boolean; startedAt?: number; endedAt?: number; input?: string };
+// 改锚（申报）：旧——卡片没有 messageId / index；新——加上这两项（toolStart 带来的「哪条消息的第几个调用」，委派卡的身份靠它）；意图不变：store 的卡片类型逐字段钉住
+// 改锚（申报）：旧——卡片没有 status；新——加上 status（toolEnd 带来的落库 status，认出用户按停止停下的那一步）；意图不变：同上
+export type ToolCard = { toolUseId: string; name: string; title: string; output?: string; success?: boolean; status?: string; startedAt?: number; endedAt?: number; input?: string; messageId?: string; index?: number };
 export type EventKind = 'fallback' | 'compacted' | 'offloaded' | 'retry' | 'error' | 'synced' | 'pruned' | 'compactFailed' | 'capability' | 'contextRecovery';
-export type PendingCard = { requestId: string; sessionId: string; detail: string; kind: string; toolTitle: string; timeoutMs?: number; riskClass?: string; bridgeTriggers?: string[]; deadlineMs?: number; preview?: { oldText: string; newText: string }; note?: string };
+// 改锚（申报）：旧——待批卡没有 agent；新——加上 agent（哪个子代理要的）；意图不变：store 的待批卡类型逐字段钉住
+export type PendingCard = { requestId: string; sessionId: string; detail: string; kind: string; toolTitle: string; timeoutMs?: number; riskClass?: string; bridgeTriggers?: string[]; deadlineMs?: number; preview?: { oldText: string; newText: string }; note?: string; agent?: { key: string; title: string } };
 export interface StoreRpcProbe { call: Mock; on: Mock; handlers: Map<string, (params: any) => unknown>; lost: Mock; connect: Mock }
 
 /** 应答闸没有计时器；测试在已知入口自行放行。 */

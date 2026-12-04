@@ -17,6 +17,7 @@ import {
 import { anchorIndexOf, carriedUserTurns, isUselessSummary, isUserTurn } from './compact-turns';
 import { sanitizeLiteral } from './sanitize';
 import { PLAN_TOOL_NAME, readPlanSteps, type PlanStep } from '../../shared/plan';
+import { SUBAGENT_TOOL_NAME } from '../../shared/subagent';
 import { isFileRef, isImageMime } from '../../shared/parts';
 
 // ───────────────────────── 提示词 ─────────────────────────
@@ -147,7 +148,7 @@ export function parseSummaryReply(raw: string): ParsedReply {
 export type ToolKindOf = (toolName: string) => 'write' | 'effect' | 'read';
 
 const WRITE_TOOLS = new Set(['file_write', 'file_edit', 'office_write']);
-const READ_TOOLS = new Set(['file_read', 'file_list', 'file_glob', 'file_grep', 'office_read', 'memory_get', 'web_fetch', 'web_search', PLAN_TOOL_NAME]);
+const READ_TOOLS = new Set(['file_read', 'file_list', 'file_glob', 'file_grep', 'office_read', 'memory_get', 'web_fetch', 'web_search', PLAN_TOOL_NAME, SUBAGENT_TOOL_NAME]);
 /** 内置名单：循环按注册表的 scheduling 给分类，没有注册表的调用方（单测、旧调用方）用它。说不清的一律按有副作用。 */
 export function defaultToolKindOf(name: string): 'write' | 'effect' | 'read' {
   return WRITE_TOOLS.has(name) ? 'write' : READ_TOOLS.has(name) ? 'read' : 'effect';
@@ -349,7 +350,7 @@ function claimPredicate(text: string, paths: readonly string[]): string {
 
 /**
  * 陈述核对（确定性，不调模型）：把结构化答复里没有工具记录佐证的路径陈述与验证结论移除或改放。
- *  - 证据串：覆盖区间内工具调用入参里的全部字符串值（解析不了取原文）。分两张表：「出现过」是全部调用的入参；
+ *  - 证据串：覆盖区间内工具调用入参里的全部字符串值（解析不了取原文）。分两张表：「出现过」是全部调用的入参，加上成功的委派（subagent_run）的结果正文；
  *    「动过」只是成功的写入与其它有副作用的调用的入参；
  *  - 【已完成】【进行中】的一条里，路径样记号这样判（unbacked）：
  *      有记号哪一次调用的入参里都没有（工具从没碰过这个路径）→ 没有佐证；
@@ -366,7 +367,8 @@ function claimPredicate(text: string, paths: readonly string[]): string {
  * 一条里既有动过的路径又有只读过的路径时整条留下，分不清修改类字眼说的是哪一个（「已修改 A 和 B」，A 只读过）——
  * 哪些文件确实被工具改过，以程序记录的文件变更为准；只读过的路径上用词表之外的说法声称改过（「已拆成两段」）；
  * 验证结论只要覆盖区间内有任意一次成功的有副作用调用就保留并加注（程序分不清哪条命令是在验证）；换个说法的验证结论。
- * 误删：只读过的路径上，如实的条目里出现了修改类字眼（「检查了 X，无需修改」「定位到根因：写入前没有加锁」）；只出现在工具输出里的路径。
+ * 误删：只读过的路径上，如实的条目里出现了修改类字眼（「检查了 X，无需修改」「定位到根因：写入前没有加锁」）；只出现在工具输出里的路径
+ * （成功的委派交回的要点除外，见下面「出现过」一表）。
  * 它保证的是：请求里不出现工具从没碰过的路径上的陈述、不出现只读过（或写入没成功）的路径上带修改类字眼的陈述，
  * 以及没有任何成功调用可依的验证结论。
  * 幂等：对结果再跑一遍不再变化（validateCompactMeta 靠这一点复核）。
@@ -386,6 +388,9 @@ export function checkClaims<P extends Omit<CompactModelPart, 'carriedConstraints
     if (c.input) stringsIn(c.input, own); else own.push(c.use.input);
     for (const s of own) seen.push(s);
     if (kinds[i] !== 'read' && settledOk(c.result)) for (const s of own) acted.push(s);
+    // 成功的委派交回的要点也算「出现过」：主代理没读过那些文件，路径只在子代理交回的要点里——不认的话，压缩之后
+    // 「查清了 X」的条目与【涉及文件】被当成没有佐证删掉。只进「出现过」：「已修改 X」仍要主代理自己的写入佐证
+    if (c.use.name === SUBAGENT_TOOL_NAME && settledOk(c.result)) seen.push(c.result!.output);
   });
   const E = seen.map(normPath).filter(e => e);
   const A = acted.map(normPath).filter(e => e);

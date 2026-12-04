@@ -46,17 +46,20 @@ describe('历史用时',()=>{
 describe('实时用时不驱动正文',()=>{
   it.each([false,true])('每秒走钟，结束和卸载清理，midRun=%s',async midRun=>{
     vi.useFakeTimers();vi.setSystemTime(172000);chat.messages=[m('u','user',100)];chat.running=true;chat.midRun=midRun;chat.streamingText='稳定正文';
-    const v=await setup('LiveTurn.vue');expect(clock(v.render())).toEqual(['已用 1 分 12 秒']);const parsed=probe.parse.mock.calls.length;expect(parsed).toBe(midRun?0:1);
-    await vi.advanceTimersByTimeAsync(1000);expect(clock(v.render())).toEqual(['已用 1 分 13 秒']);await vi.advanceTimersByTimeAsync(1000);expect(clock(v.render())).toEqual(['已用 1 分 14 秒']);expect(probe.parse).toHaveBeenCalledTimes(parsed);
+    // 改锚（申报）：旧——钟在 LiveTurn 里，挂 LiveTurn 看钟；新——钟挪进 LiveHead（「正在处理 · 已用 X」挂在回合的用户消息下面），钟看 LiveHead、正文看同时挂着的 LiveTurn；意图不变：每秒走钟、不重新解析正文、结束与卸载清掉计时器。
+    const body=await setup('LiveTurn.vue');const v=await setup('LiveHead.vue');expect(clock(body.render())).toEqual([]);expect(clock(v.render())).toEqual(['已用 1 分 12 秒']);const parsed=probe.parse.mock.calls.length;expect(parsed).toBe(midRun?0:1);
+    await vi.advanceTimersByTimeAsync(1000);expect(clock(v.render())).toEqual(['已用 1 分 13 秒']);await vi.advanceTimersByTimeAsync(1000);expect(clock(v.render())).toEqual(['已用 1 分 14 秒']);expect(probe.parse).toHaveBeenCalledTimes(parsed);body.run.unmount();mounted.splice(mounted.indexOf(body.run),1);
     expect(vi.getTimerCount()).toBe(1);chat.running=false;await nextTick();expect(clock(v.render())).toEqual([]);expect(vi.getTimerCount()).toBe(0);
     chat.running=true;await nextTick();expect(clock(v.render())).toEqual(['已用 1 分 14 秒']);expect(vi.getTimerCount()).toBe(1);v.run.unmount();mounted.pop();expect(vi.getTimerCount()).toBe(0);
   });
+  // 改锚（申报）：旧——挂 LiveTurn；新——钟在 LiveHead；意图不变：起点的取法。
   it('无真实user时从显示时刻起算，不把工具结果载体当起点',async()=>{
     vi.useFakeTimers();vi.setSystemTime(172000);chat.messages=[m('r','user',1,[{type:'toolResult',value:{}}])];chat.running=true;
-    const v=await setup('LiveTurn.vue');expect(clock(v.render())).toEqual(['已用 不到 1 秒']);await vi.advanceTimersByTimeAsync(1000);expect(clock(v.render())).toEqual(['已用 1 秒']);
+    const v=await setup('LiveHead.vue');expect(clock(v.render())).toEqual(['已用 不到 1 秒']);await vi.advanceTimersByTimeAsync(1000);expect(clock(v.render())).toEqual(['已用 1 秒']);
   });
+  // 改锚（申报）：旧——挂 LiveTurn；新——钟在 LiveHead；意图不变。
   it('负的本机时间差不显示',async()=>{
-    vi.useFakeTimers();vi.setSystemTime(99000);chat.messages=[m('u','user',100)];chat.running=true;expect(clock((await setup('LiveTurn.vue')).render())).toEqual([]);
+    vi.useFakeTimers();vi.setSystemTime(99000);chat.messages=[m('u','user',100)];chat.running=true;expect(clock((await setup('LiveHead.vue')).render())).toEqual([]);
   });
 });
 

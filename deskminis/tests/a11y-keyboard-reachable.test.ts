@@ -83,7 +83,13 @@ describe('键盘可达：div 型控件必须能用 Tab + Enter/Space 操作', ()
         // 新设计把一批入口收进弹出菜单（输入区 Composer 的「…」.more-menu 与新会话页的默认模型菜单 .model-menu、定时任务行的 .jmenu），菜单容器上挂了
         // 「点了任何一项就收起」的委托 @click。它是第 ③ 类非控件，按 isDisclosurePopup 的结构判据豁免；
         // 意图不变：凡是用户要点的东西都有键盘通路——菜单由原生按钮开合、项是原生按钮、Esc 能关。
-        if (onlyStop || isBackdrop || isDisclosurePopup(f, tpl, attrs)) continue;
+        // 改锚（申报）：旧：带 @click 的 div 只有控件、冒泡拦截层、遮罩、菜单委托四类；新：对话流 .flow 上挂了 @click.capture，
+        // 在里面的原生开关按钮改状态之前量好位置，展开后把按钮摆回原处（StageChat 的 holdToggle）。它只旁听、点空白处什么也不做，
+        // 键盘按 Enter/Space 触发的 click 一样经过它，是第 ④ 类非控件。只按名单豁免这一处（文件、类名、处理器都对上），不按结构判据：
+        // 「只挂 @click.capture」看不出处理器做什么，以后有人在 div 上用它做真正的点击控件，结构判据会把它一并放过；
+        // 意图不变：凡是用户要点的东西都有键盘通路——真正的控件仍是里面的原生按钮。
+        const isHoldToggle = f.replace(/\\/g, '/') === 'ui/StageChat.vue' && /^\s*class="flow"\s+@click\.capture="holdToggle"\s*$/.test(attrs);
+        if (onlyStop || isBackdrop || isHoldToggle || isDisclosurePopup(f, tpl, attrs)) continue;
         const hasTab = /tabindex=/.test(attrs);
         const hasKey = /@keydown\.enter/.test(attrs) && /@keydown\.space/.test(attrs);
         if (!hasTab || !hasKey) {

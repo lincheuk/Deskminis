@@ -84,6 +84,10 @@ describe('V3 — 思考块', () => {
   it('流式思考与历史 reasoningContent 都有去处（不然推理 token 是白烧的）', () => {
     expect(existsSync(join(UI, 'ThinkBlock.vue'))).toBe(true);
     expect(chatv).toContain('streamingThinking');
-    expect(chatv).toContain('reasoningContent');
+    // 改锚（申报）：旧——reasoningContent 这个词在 StageChat.vue 里（回合切分写在组件里）；新——切分抽成了 lib/steps/turns 的 buildTurns，
+    // 这个词在那里，StageChat 这边钉它调 buildTurns、模板里把 think 块交给 ThinkBlock；意图不变：历史里落库的推理内容有去处
+    expect(read('../lib/steps/turns.ts')).toContain('reasoningContent');
+    expect(chatv).toContain('buildTurns(chat.messages');
+    expect(chatv).toContain(`<ThinkBlock v-else-if="b.kind === 'think'"`);
   });
 });

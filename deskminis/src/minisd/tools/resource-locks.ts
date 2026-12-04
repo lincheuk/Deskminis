@@ -7,6 +7,13 @@
  * 规则（冲突判定见 requestsConflict）：
  *  - 一个请求的全部资源在同一个同步步骤里一起授予，从不「拿着一部分等另一部分」——等待关系只从后到的指向先到的
  *    或已持有的，持有者不再向锁表要锁，所以没有死锁。持锁的工具不得再经调度器发起工具调用。
+ *    唯一的例外是委派（subagent_run）：它持着父组的 session 写，期间子代理的循环经同一个调度器发起调用。
+ *    这仍然没有死锁，因为子代理的批次在自己的组里（BatchOptions.lockGroup = 它的历史 id），能用的工具全是只读声明：
+ *    一次调用取的是路径读与 session:<自己的组> 的读；路径解析失败时它是组内 barrier，取 session:<自己的组> 的写——
+ *    这个键别的组没有人取。跨组只有同一处资源上的写-写才冲突，所以它的请求不与别的组的任何请求冲突——包括父那次
+ *    委派持有的写、父同批里排在后面等着的调用。组内它照常按顺序等自己组的 barrier 和并发名额，而挡着它的只会是
+ *    子代理自己的只读调用：它们不委派（不嵌套），拿到锁后不再要锁。
+ *    这个理由只在子代理只读时成立：放开写之前要重新论证。
  *  - 先到先得、不插队：后到的请求只要与某个更早、仍在等的请求冲突就得等；与前面都不冲突的可以越过去。
  *    这同时给出同批的调用顺序和跨会话的先后，写者不会被后来的读者饿死。
  *  - 每会话并发上限是授予条件：拿到锁就可以执行，不存在「拿着锁等名额」。
@@ -24,7 +31,8 @@ export type LockClaim =
   | { ns: 'path'; root: string; segs: string[]; mode: ResourceMode; display: string }
   | { ns: 'named' | 'session'; key: string; mode: ResourceMode; display: string };
 
-/** group = 会话 id。同一会话同时只有一个 run、一批调用（index.ts 的 inFlight 守卫）。 */
+/** group = 会话 id，同一会话同时只有一个 run、一批调用（index.ts 的 inFlight 守卫）；
+ *  子代理的批次例外，group 是它自己的历史 id（见文件头的规则第一条）。 */
 export interface LockRequest { group: string; label: string; claims: LockClaim[]; signal?: AbortSignal }
 /** display：本请求自己那条被挡住的 claim（给模型看的是它自己给的路径，不带对方会话的任何信息）。 */
 export interface LockBlocker { label: string; display: string }
@@ -41,7 +49,9 @@ export interface LockSnapshot {
 /** 每会话同时在跑的工具调用上限（沿用循环原来的并发数）。 */
 export const MAX_CONCURRENT_PER_SESSION = 10;
 /** 等别的会话放锁的上限。必须大于权限兜底时限（index.ts 的 PERM_TIMEOUT_MS，90 秒）：
- *  一次跨会话阻塞的正常上界是一张权限卡加一条 shell 命令（默认 120 秒）。 */
+ *  一次跨会话阻塞的正常上界是一张权限卡加一条 shell 命令（默认 120 秒）。
+ *  委派（subagent_run）不在这个上界之内：它没有墙钟时限，而先到先得之下等着的请求也挡后来的——父同批里排在委派后面
+ *  等着的写，会让别的会话对同一路径的写等满这个上限，拿到「等待资源超时，没有执行，可以稍后重试」。 */
 export const LOCK_WAIT_TIMEOUT_MS = 300_000;
 
 export function claimKey(c: LockClaim): string {
