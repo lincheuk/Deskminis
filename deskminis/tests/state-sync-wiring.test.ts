@@ -102,12 +102,12 @@ describe('F06 W 组：引擎侧', () => {
     }
   }, 60000);
 
-  it('W2 引擎里拼通知帧（jsonrpc 加 method、没有 id）的地方只有 rpc/server.ts 与 rpc/event-log.ts（mcp/ 是对外的另一套协议，不算）', () => {
+  it('W2 引擎里拼通知帧（jsonrpc 加 method、没有 id）的地方只有 rpc/server.ts 与 rpc/event-log.ts（mcp/ 与 acp/ 是对外的另一套协议，不算）', () => {
     const minisd = join(root, 'minisd');
     const hits: string[] = [];
     for (const f of walk(minisd)) {
       const rel = relative(minisd, f).replace(/\\/g, '/');
-      if (rel.startsWith('mcp/')) continue;
+      if (rel.startsWith('mcp/') || rel.startsWith('acp/')) continue;
       if (/jsonrpc: '2\.0',\s*method\b/.test(stripComments(readFileSync(f, 'utf8')))) hits.push(rel);
     }
     expect(hits.sort()).toEqual(['rpc/event-log.ts', 'rpc/server.ts']);

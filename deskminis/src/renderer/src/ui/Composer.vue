@@ -18,7 +18,7 @@ import { atToken, atMatch, applyAt, collectFiles } from '../lib/composer/at-file
 import { downsampleImageFile } from '../lib/attach/downsample';
 import { isImageMime } from '@shared/parts';
 import { ATTACHMENT_FILE_MAX_BYTES } from '@shared/attachments';
-import { describeBinding, normalizeBinding } from '../lib/models/binding';
+import { describeBinding, isAgentBinding, normalizeBinding } from '../lib/models/binding';
 import type { RuntimeModel, ThinkingPreview } from '@shared/runtime-model';
 import type { ThinkingLevel } from '@shared/types';
 import { assistantToApply, applyStateOf, previewBinding } from '../lib/welcome/assistant';
@@ -80,6 +80,7 @@ const heroModelText = computed(() => (modelView.value.kind === 'default' ? model
 /** 与模型胶囊使用同一绑定预览；模型组取首个仍存在的槽位，降级时由后台重新裁决。 */
 const thinkingProvider = computed(() => {
   const b = normalizeBinding(effectiveBinding.value);
+  if (isAgentBinding(b)) return undefined;
   if (b.startsWith('group:')) {
     const g = chat.modelGroups.find(g => g.id === b.slice(6));
     return g?.memberIds.map(id => chat.providers.find(p => p.id === id)).find(p => p !== undefined);

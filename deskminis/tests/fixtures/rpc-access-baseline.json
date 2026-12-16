@@ -1,6 +1,54 @@
 {
   "base": "c31495825249f8d154549bb7e2861ef628bfaaaa",
   "matrix": {
+    "antigravity.login": {
+      "local": {
+        "allowed": true
+      },
+      "pairing": {
+        "allowed": false,
+        "error": "antigravity.login 在 pairing 模式下不可用（配对期仅可调 remote.pair.complete）"
+      },
+      "remote": {
+        "allowed": true
+      }
+    },
+    "antigravity.session.setConfig": {
+      "local": {
+        "allowed": true
+      },
+      "pairing": {
+        "allowed": false,
+        "error": "antigravity.session.setConfig 在 pairing 模式下不可用（配对期仅可调 remote.pair.complete）"
+      },
+      "remote": {
+        "allowed": true
+      }
+    },
+    "antigravity.setPath": {
+      "local": {
+        "allowed": true
+      },
+      "pairing": {
+        "allowed": false,
+        "error": "antigravity.setPath 在 pairing 模式下不可用（配对期仅可调 remote.pair.complete）"
+      },
+      "remote": {
+        "allowed": true
+      }
+    },
+    "antigravity.status": {
+      "local": {
+        "allowed": true
+      },
+      "pairing": {
+        "allowed": false,
+        "error": "antigravity.status 在 pairing 模式下不可用（配对期仅可调 remote.pair.complete）"
+      },
+      "remote": {
+        "allowed": true
+      }
+    },
     "assistants.create": {
       "local": {
         "allowed": true

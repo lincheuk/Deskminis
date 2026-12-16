@@ -480,6 +480,17 @@ export const MIGRATIONS: readonly string[] = Object.freeze([
   );
   CREATE INDEX idx_subagents_call ON subagents(session_id, message_id, call_index);
   `,
+  // [20] Antigravity ACP 会话映射与本会话选定的 model / thought_level / mode
+  `
+  CREATE TABLE antigravity_sessions (
+    session_id TEXT PRIMARY KEY,
+    agy_session_id TEXT,
+    selected_model TEXT,
+    thought_level TEXT,
+    last_mode TEXT,
+    updated_at REAL NOT NULL
+  );
+  `,
 ]);
 
 /** 库的 user_version 比本应用认识的迁移条数还大：这份数据是更新版本的 DeskMinis 写的。

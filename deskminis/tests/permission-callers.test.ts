@@ -517,6 +517,8 @@ describe('C7 源码守卫（先剥注释）', () => {
 
   it('(b) 调 askPermission / decidePermission 的文件集合固定', () => {
     expect(filesMatching(/\b(askPermission|decidePermission)\(/)).toEqual([
+      // 任务包 1：Antigravity ACP 的 session/request_permission 统一经 decidePermission 走网关
+      'acp/turn.ts',
       // F05：运行记录器的权限接缝（套在真实网关外、取消赛跑层内）同样只经 decidePermission 这一个入口问
       'agent/run-recorder.ts',
       'bridge/handlers.ts', 'mcp/manager.ts', 'tools/files.ts', 'tools/permission-outcome.ts', 'tools/scheduler.ts',

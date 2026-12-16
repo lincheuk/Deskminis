@@ -7,8 +7,8 @@
  * 时间字段（startedAt、stopAt、endedAt、takenAt）都是 Unix 秒（带小数），与 F05 运行账本同一个单位。
  */
 
-/** G02 追加 'browser'：库里这一列是无约束的 TEXT，加值不需要迁移。 */
-export const PROC_TREE_KINDS = ['shell', 'terminal', 'mcp'] as const;
+/** G02 追加 'browser' / ACP 追加 'acp'：库里这一列是无约束的 TEXT，加值不需要迁移。 */
+export const PROC_TREE_KINDS = ['shell', 'terminal', 'mcp', 'acp'] as const;
 export type ProcTreeKind = (typeof PROC_TREE_KINDS)[number];
 
 /** pending：根已起，归属结论还没到。

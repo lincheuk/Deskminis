@@ -124,8 +124,9 @@ describe('迁移：subagents', () => {
     });
     const before = dump();
 
-    runMigrations(db);
-    expect(db.pragma('user_version', { simple: true })).toBe(MIGRATIONS.length);
+    // 只推进到 [19]（subagents）单步验收旧表结构不被改动，避免后续 [20+] 追加迁移建表混入对比
+    runMigrations(db, MIGRATIONS.slice(0, idx + 1));
+    expect(db.pragma('user_version', { simple: true })).toBe(idx + 1);
     expect(dump()).toEqual(before);
 
     const cols = db.prepare(`PRAGMA table_info('subagents')`).all() as Array<{ name: string; type: string; notnull: number; pk: number }>;

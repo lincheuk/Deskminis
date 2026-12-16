@@ -6,20 +6,23 @@
  *  为什么收成一处：这套判断此前在 NavRail（bindingValue）与 StageAssistants（providerNameOf）各写一份，
  *  J2 修过的「前缀格式分叉」在 T 波换壳时回过一次魂（T6a2）。再加上模型组，第三份就该是这里。 */
 
+import { ANTIGRAVITY_BINDING, isAgentBinding } from '../../../../shared/antigravity';
+export { isAgentBinding };
+
 export interface ProviderLite { id: string; name: string; modelId?: string }
 export interface GroupLite { id: string; name: string; memberIds: string[] }
 
 /** label：胶囊上那几个字；short：列表标签 / 下拉里的短名；title：鼠标停上去的完整交代；
  *  missing：绑定指向的东西已经没了（发送会报错）——界面必须变色，不能照常显示。 */
 export interface BindingView {
-  kind: 'default' | 'provider' | 'group';
+  kind: 'default' | 'provider' | 'group' | 'agent';
   label: string; short: string; title: string; missing: boolean;
 }
 
-/** 空 → ''；带前缀原样；裸 id 补 'provider:'（不补就会被当成「跟随默认」错显）。 */
+/** 空 → ''；带前缀（provider:/group:/agent:）原样；裸 id 补 'provider:'（不补就会被当成「跟随默认」错显）。 */
 export function normalizeBinding(b: string | null | undefined): string {
   if (!b) return '';
-  if (b.startsWith('provider:') || b.startsWith('group:')) return b;
+  if (b.startsWith('provider:') || b.startsWith('group:') || isAgentBinding(b)) return b;
   return 'provider:' + b;
 }
 
@@ -55,6 +58,24 @@ export function describeBinding(
       };
     }
     return { kind: 'group', label: g.name, short: `组 · ${g.name}`, title: `模型组「${g.name}」：${names.join(' → ')}（按顺序降级）`, missing: false };
+  }
+  if (isAgentBinding(b)) {
+    if (b === ANTIGRAVITY_BINDING) {
+      return {
+        kind: 'agent',
+        label: 'Antigravity',
+        short: 'Antigravity',
+        title: '已绑定：Antigravity（由 agy acp 托管运行）',
+        missing: false,
+      };
+    }
+    return {
+      kind: 'agent',
+      label: b.slice('agent:'.length) || '未知智能体',
+      short: '未知智能体',
+      title: `未识别的智能体绑定：${b}`,
+      missing: true,
+    };
   }
   if (b.startsWith('provider:')) {
     const p = providers.find(x => x.id === b.slice('provider:'.length));
