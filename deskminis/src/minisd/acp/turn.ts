@@ -21,7 +21,7 @@ import type { ChatStore } from '../store/chat-store';
 import { decidePermission } from '../tools/permission-outcome';
 import type { ScheduledCall, ScheduledResult } from '../tools/scheduler';
 import type { PermissionGateway, ToolOutcome } from '../tools/types';
-import type { AcpClient } from './client';
+import type { AcpClient, AcpPromptResult } from './client';
 import {
   extractToolDiffs,
   extractToolOutputText,
@@ -63,10 +63,12 @@ interface TrackedToolCall {
   settledEmitted: boolean;
 }
 
+type ToolResultStatus = 'success' | 'failed' | 'cancelled';
+
 interface OpenToolBatch {
   messageId: string;
   calls: TrackedToolCall[];
-  results: Map<number, ScheduledResult>;
+  results: Map<number, { result: ScheduledResult; status: ToolResultStatus }>;
 }
 
 export type AcpLoopEvent =
@@ -212,7 +214,6 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
   let openBatch: OpenToolBatch | undefined;
   let pendingPlanSteps: PlanStep[] | undefined;
   let syntheticSeq = 1;
-  let sawCancelStopReason = false;
 
   const maybeUpdateTitle = (candidate: string): void => {
     const cleaned = cleanTitle(candidate) || candidate.trim().slice(0, MAX_TITLE_LEN);
@@ -300,15 +301,21 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
     pushEvent({ kind: 'messagePersisted', messageId: userMsg.id });
   };
 
-  const settleCallInOpenBatch = (call: TrackedToolCall, forcedCancelled = false): void => {
+  /** forced：'cancelled' = 回合被停止；'unreported' = 回合已结束但 agy 没有回报这一步的结果。
+   *  两种都要补一条 toolResult，否则这一步在界面上一直转，重开会话看到的也和实时不一样。 */
+  const settleCallInOpenBatch = (call: TrackedToolCall, forced?: 'cancelled' | 'unreported'): void => {
     if (!openBatch || call.batchIndex === undefined || call.settledEmitted) return;
-    if (!forcedCancelled && call.status !== 'completed' && call.status !== 'failed') return;
+    if (!forced && call.status !== 'completed' && call.status !== 'failed') return;
 
     call.settledEmitted = true;
-    const isCancel = forcedCancelled;
-    const isSuccess = !isCancel && call.status === 'completed';
+    const isCancel = forced === 'cancelled';
+    const isSuccess = !forced && call.status === 'completed';
+    // 已在 agy 那边跑起来的步骤（in_progress）不能记成「没开始、没有副作用」
+    const started = !(isCancel && call.status === 'pending');
     const rawOut = extractToolOutputText(call.content, call.rawOutput);
-    const output = isCancel ? (rawOut ? `${rawOut}\n[已取消]` : '[已取消]') : (rawOut || (isSuccess ? '（已完成）' : '工具执行失败'));
+    const output = isCancel ? (rawOut ? `${rawOut}\n[已取消]` : '[已取消]')
+      : forced === 'unreported' ? (rawOut ? `${rawOut}\n[Antigravity 没有回报这一步的结果]` : '[Antigravity 没有回报这一步的结果]')
+      : (rawOut || (isSuccess ? '（已完成）' : '工具执行失败'));
 
     if (isSuccess && opts.checkpointStore) {
       const diffs = extractToolDiffs(call.content);
@@ -327,35 +334,37 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
     }
 
     const outcome: ToolOutcome = { output, success: isSuccess };
-    const end = isCancel ? 'cancelled-before-start' : 'completed';
-    const status = isCancel ? 'cancelled' : isSuccess ? 'success' : 'failed';
+    const end = started ? 'completed' : 'cancelled-before-start';
+    const status: ToolResultStatus = isCancel ? 'cancelled' : isSuccess ? 'success' : 'failed';
     opts.recorder.journal.settled(
       { sessionId: opts.sessionId, index: call.batchIndex, toolUseId: call.toolCallId },
-      { end, started: !isCancel, outcome },
+      { end, started, outcome },
     );
     pushEvent({ kind: 'toolEnd', toolUseId: call.toolCallId, success: isSuccess, output, status });
     openBatch.results.set(call.batchIndex, {
-      call: { toolUseId: call.toolCallId, name: call.name, input: call.inputJson },
-      outcome,
-      end,
-      started: !isCancel,
-      waitedMs: Math.max(0, Date.now() - call.startedMs),
+      result: {
+        call: { toolUseId: call.toolCallId, name: call.name, input: call.inputJson },
+        outcome,
+        end,
+        started,
+        waitedMs: Math.max(0, Date.now() - call.startedMs),
+      },
+      status,
     });
   };
 
-  const maybeCloseOpenBatch = (forcedCancelled = false): void => {
+  const maybeCloseOpenBatch = (forced?: 'cancelled' | 'unreported'): void => {
     if (!openBatch) return;
-    if (forcedCancelled) {
-      for (const call of openBatch.calls) settleCallInOpenBatch(call, true);
+    if (forced) {
+      for (const call of openBatch.calls) settleCallInOpenBatch(call, forced);
     }
     if (openBatch.results.size < openBatch.calls.length) return;
 
     const orderedResults: ScheduledResult[] = [];
     const resultParts: ContentPart[] = [];
     for (let i = 0; i < openBatch.calls.length; i++) {
-      const r = openBatch.results.get(i)!;
+      const { result: r, status } = openBatch.results.get(i)!;
       orderedResults.push(r);
-      const status = r.end === 'cancelled-before-start' ? 'cancelled' : r.outcome.success ? 'success' : 'failed';
       resultParts.push({
         type: 'toolResult',
         value: {
@@ -379,9 +388,10 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
     );
     openBatch = undefined;
     pushEvent({ kind: 'messagePersisted', messageId: msg.id });
-    if (!forcedCancelled) {
+    if (!forced) {
       flushPendingPlan();
       flushBatches();
+      trySteerNow();
     }
   };
 
@@ -451,10 +461,10 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
 
       for (const c of batchCalls) {
         if (c.status === 'completed' || c.status === 'failed') {
-          settleCallInOpenBatch(c, false);
+          settleCallInOpenBatch(c);
         }
       }
-      maybeCloseOpenBatch(false);
+      maybeCloseOpenBatch();
     }
   };
 
@@ -499,8 +509,8 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
 
     flushBatches();
     if (openBatch && openBatch.calls.includes(call) && (call.status === 'completed' || call.status === 'failed')) {
-      settleCallInOpenBatch(call, false);
-      maybeCloseOpenBatch(false);
+      settleCallInOpenBatch(call);
+      maybeCloseOpenBatch();
     }
   };
 
@@ -509,6 +519,7 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
       case 'agent_message_chunk': {
         const text = extractTextFromChunk(update.content);
         if (text) {
+          replyOpen = true;
           textBuf += text;
           pushEvent({ kind: 'textDelta', text });
         }
@@ -517,6 +528,7 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
       case 'agent_thought_chunk': {
         const text = extractTextFromChunk(update.content);
         if (text) {
+          replyOpen = true;
           thinkingBuf += text;
           pushEvent({ kind: 'thinkingDelta', text });
         }
@@ -549,11 +561,70 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
         if (typeof u.used === 'number' && typeof u.size === 'number' && u.size > 0) {
           opts.onUsage?.({ used: u.used, size: u.size });
         }
+        // agy 每段模型回复以 usage_update 收尾：这里是插话的落点
+        replyOpen = false;
+        trySteerNow();
         break;
       }
       default:
         break;
     }
+  };
+
+  /** 这一轮最近发出的那条 session/prompt。插话会换掉它；只有最近一条答完才算这一轮结束。 */
+  let inflight: Promise<AcpPromptResult> | undefined;
+  /** 当前这段模型回复还没以 usage_update 收尾（插话不插进半截回复里） */
+  let replyOpen = false;
+  let turnClosed = false;
+
+  const sendPrompt = (blocks: AcpContentBlock[], steerIds?: ReadonlySet<string>): void => {
+    const p = opts.client.prompt(opts.agySessionId, blocks);
+    if (steerIds && steerIds.size > 0) {
+      p.then(res => {
+        if (res.stopReason !== 'cancelled' && !opts.signal.aborted) opts.steer.delivered(steerIds);
+      }, () => { /* 失败由等这条 prompt 的回合收口 */ });
+    }
+    inflight = p;
+  };
+
+  /** 把排着的补充指示落成 user 消息，返回要发给 agy 的内容；没有就 undefined。 */
+  const admitSteers = (): { blocks: AcpContentBlock[]; ids: Set<string> } | undefined => {
+    if (!opts.steer.hasPending()) return undefined;
+    const admitted = opts.steer.admit(text => {
+      const m = opts.chat.appendMessage({
+        id: opts.chat.newId(),
+        sessionId: opts.sessionId,
+        role: 'user',
+        parts: [{ type: 'text', value: text }],
+        createdAt: nextTs(),
+        streamInterruptCount: 0,
+      });
+      pushEvent({ kind: 'messagePersisted', messageId: m.id });
+      return m;
+    });
+    const ids = new Set<string>();
+    const blocks: AcpContentBlock[] = [];
+    for (const item of admitted) {
+      if (item.historyMessageId) ids.add(item.historyMessageId);
+      if (item.text.trim()) blocks.push({ type: 'text', text: item.text });
+    }
+    if (blocks.length > 0) return { blocks, ids };
+    if (ids.size > 0) opts.steer.delivered(ids);
+    return undefined;
+  };
+
+  /**
+   * 插话：回合还在跑时再发一条 session/prompt，agy 把它当作对当前回合的引导，不打断工具和它自己的子代理。
+   * 只在落点上发：当前回复已收尾（usage_update 之后），且没有等结果的工具批（user 消息不能插在 toolUse 与 toolResult 之间）。
+   * 不在落点上就先不动，等下一个落点；回合结束时还没发出去的，由 runWorker 接着发。
+   */
+  const trySteerNow = (): void => {
+    if (!inflight || turnClosed || opts.signal.aborted || openBatch || replyOpen) return;
+    if (!opts.steer.hasPending()) return;
+    flushPendingPlan();
+    flushBufferedAssistantText(false);
+    const steer = admitSteers();
+    if (steer) sendPrompt(steer.blocks, steer.ids);
   };
 
   const handlePermission = async (params: AcpRequestPermissionParams): Promise<AcpRequestPermissionOutcome> => {
@@ -579,14 +650,10 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
     return pickAcpPermissionOutcome(params.options, 'deny');
   };
 
-  let steerWake: (() => void) | undefined;
   const unregister = opts.registerTurnHooks({
     onUpdate: handleUpdate,
     onPermission: handlePermission,
-    onSteerArrived: () => {
-      steerWake?.();
-      steerWake = undefined;
-    },
+    onSteerArrived: () => trySteerNow(),
   });
 
   if (opts.initialNotices && opts.initialNotices.length > 0) {
@@ -611,26 +678,21 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
 
   const runWorker = (async (): Promise<void> => {
     try {
-      let currentBlocks: AcpContentBlock[] = opts.promptBlocks;
-      let admittedHistoryIds: ReadonlySet<string> | undefined;
-
+      sendPrompt(opts.promptBlocks);
       while (true) {
-        if (opts.signal.aborted) break;
-        const promptRes = await opts.client.prompt(opts.agySessionId, currentBlocks);
+        const current = inflight!;
+        const promptRes = await current;
+        // 等的这段时间里发出了插话：agy 已把前一条 prompt 以 end_turn 答掉、在新的那条下继续这一轮，接着等新的
+        if (inflight !== current) continue;
 
-        if (admittedHistoryIds && admittedHistoryIds.size > 0 && promptRes.stopReason !== 'cancelled' && !opts.signal.aborted) {
-          opts.steer.delivered(admittedHistoryIds);
-          admittedHistoryIds = undefined;
-        }
+        if (promptRes.stopReason === 'cancelled' || opts.signal.aborted) break;
 
-        if (promptRes.stopReason === 'cancelled' || opts.signal.aborted) {
-          sawCancelStopReason = true;
-          break;
-        }
-
-        // 先落定本段所有在途工具与文案
+        // 收尾期间不另发插话（否则会在发出 turnEnd 之后还有一条 prompt 在跑）
+        turnClosed = true;
+        // 先落定本段所有在途工具与文案；agy 没回报结果的步骤补一条，免得界面一直转
         flushBatches();
-        if (openBatch) maybeCloseOpenBatch(false);
+        if (openBatch) maybeCloseOpenBatch();
+        if (openBatch) maybeCloseOpenBatch('unreported');
         flushPendingPlan();
         flushBufferedAssistantText(false);
 
@@ -643,34 +705,12 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
           return;
         }
 
-        // 若运行中收到了补充指示（steer），先落库用户补充消息，再在同一 agy_session_id 发下一轮 prompt
-        if (opts.steer.hasPending()) {
-          const admitted = opts.steer.admit(text => {
-            const m = opts.chat.appendMessage({
-              id: opts.chat.newId(),
-              sessionId: opts.sessionId,
-              role: 'user',
-              parts: [{ type: 'text', value: text }],
-              createdAt: nextTs(),
-              streamInterruptCount: 0,
-            });
-            pushEvent({ kind: 'messagePersisted', messageId: m.id });
-            return m;
-          });
-          if (admitted.length > 0) {
-            const ids = new Set<string>();
-            const nextBlocks: AcpContentBlock[] = [];
-            for (const item of admitted) {
-              if (item.historyMessageId) ids.add(item.historyMessageId);
-              if (item.text.trim()) nextBlocks.push({ type: 'text', text: item.text });
-            }
-            if (nextBlocks.length > 0) {
-              admittedHistoryIds = ids;
-              currentBlocks = nextBlocks;
-              continue;
-            }
-            if (ids.size > 0) opts.steer.delivered(ids);
-          }
+        // 回合中没找到落点的插话（agy 一直没收尾当前回复，或刚好在回合结束时才到）：这一轮答完后接着发
+        const late = admitSteers();
+        if (late) {
+          turnClosed = false;
+          sendPrompt(late.blocks, late.ids);
+          continue;
         }
 
         // 全部结束：若仍是默认标题且是首轮，用用户首句截断补上标题（不发任何标题模型请求）
@@ -684,25 +724,19 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
       }
 
       // 取消收尾：清理半截工具与已输出文案
+      turnClosed = true;
       flushBatches();
-      if (openBatch) maybeCloseOpenBatch(true);
+      if (openBatch) maybeCloseOpenBatch('cancelled');
       flushBufferedAssistantText(true);
-      if (sawCancelStopReason || opts.signal.aborted) {
-        const msg = opts.signal.aborted && cancelCauseOf(opts.signal) === 'user-stop'
-          ? '已取消'
-          : (opts.signal.aborted ? '已取消' : '已取消');
-        pushEvent({ kind: 'error', message: msg });
-      }
+      pushEvent({ kind: 'error', message: '已取消' });
     } catch (e) {
-      if (opts.signal.aborted || sawCancelStopReason) {
-        flushBatches();
-        if (openBatch) maybeCloseOpenBatch(true);
-        flushBufferedAssistantText(true);
+      turnClosed = true;
+      flushBatches();
+      if (openBatch) maybeCloseOpenBatch('cancelled');
+      flushBufferedAssistantText(true);
+      if (opts.signal.aborted) {
         pushEvent({ kind: 'error', message: '已取消' });
       } else {
-        flushBatches();
-        if (openBatch) maybeCloseOpenBatch(true);
-        flushBufferedAssistantText(true);
         const translated = translateAcpError(e);
         pushEvent({
           kind: 'error',
@@ -711,6 +745,7 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
         });
       }
     } finally {
+      turnClosed = true;
       if (cancelTimer) clearTimeout(cancelTimer);
       opts.signal.removeEventListener('abort', onAbort);
       unregister();

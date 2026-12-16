@@ -374,7 +374,7 @@ describe('Antigravity ACP 引擎（minisd 全链路集成）', () => {
     await waitFor('假死超时强杀收尾', () => eventsOf(h.client, sid).slice(evStart2).some(e => e.kind === 'error'));
   });
 
-  it('运行中 steer：先落已收到文本与用户补充消息，再在同一 agy_session_id 发第二次 session/prompt 并标记 delivered', async () => {
+  it('运行中插话：回合没结束就在同一 agy_session_id 上再发一条 session/prompt，落库顺序为前段回答、补充、后段回答，并标记 delivered', async () => {
     const h = await setupMinisdWithFakeAgy();
     const sid = await createAntigravitySession(h.client, h.workspace);
 
@@ -396,9 +396,12 @@ describe('Antigravity ACP 引擎（minisd 全链路集成）', () => {
 
     await waitFor('steer 全部完成后 turnEnd', () => eventsOf(h.client, sid).some(e => e.kind === 'turnEnd'));
 
-    const prompts = h.readLogs().filter(e => e.type === 'rpc' && e.method === 'session/prompt');
+    const logs = h.readLogs();
+    const prompts = logs.filter(e => e.type === 'rpc' && e.method === 'session/prompt');
     expect(prompts).toHaveLength(2);
     expect(prompts[0].params.sessionId).toBe(prompts[1].params.sessionId);
+    // 第二条是在第一条还没答完时发出的（假代理在回合进行中收到它）
+    expect(logs.some(e => e.type === 'steer-accepted' && String(e.text).includes('补充：请用要点格式输出'))).toBe(true);
 
     const msgs = (await h.client.call('chat.messages.list', { sessionId: sid })).result as any[];
     const texts = msgs.map(m => ({ role: m.role, text: m.parts.filter((p: any) => p.type === 'text').map((p: any) => p.value).join('') }));
@@ -406,11 +409,65 @@ describe('Antigravity ACP 引擎（minisd 全链路集成）', () => {
       { role: 'user', text: '[STEER_SLOW]' },
       { role: 'assistant', text: '第一段未带补充的回答。' },
       { role: 'user', text: '补充：请用要点格式输出' },
-      { role: 'assistant', text: expect.stringContaining('补充：请用要点格式输出') },
+      { role: 'assistant', text: '已按补充调整：补充：请用要点格式输出' },
     ]);
+    expect(eventsOf(h.client, sid).filter(e => e.kind === 'turnEnd')).toHaveLength(1);
 
     const inputs = (await h.client.call('chat.input.list', { sessionId: sid })).result.inputs as any[];
     expect(inputs.find(i => i.messageId === 'steer-msg-1')?.state).toBe('delivered');
+  });
+
+  it('工具还没回结果时到的插话不插进 toolUse 与 toolResult 之间，等这一批工具落定后再发', async () => {
+    const h = await setupMinisdWithFakeAgy();
+    const sid = await createAntigravitySession(h.client, h.workspace);
+
+    const promptRes = (await h.client.call('chat.prompt', {
+      sessionId: sid,
+      promptId: 'p-steer-tool',
+      text: '[STEER_TOOL]',
+    })).result;
+    await waitFor('工具开始', () => eventsOf(h.client, sid).some(e => e.kind === 'toolStart'));
+
+    const steerRes = await h.client.call('chat.input.send', {
+      sessionId: sid,
+      mode: 'steer',
+      runId: promptRes.runId,
+      messageId: 'steer-msg-tool',
+      text: '补充：顺便看看日志',
+    });
+    expect(steerRes.error).toBeUndefined();
+
+    await waitFor('turnEnd', () => eventsOf(h.client, sid).some(e => e.kind === 'turnEnd'));
+
+    const logs = h.readLogs();
+    expect(logs.some(e => e.type === 'steer-during-tool')).toBe(false);
+    expect(logs.some(e => e.type === 'steer-accepted')).toBe(true);
+
+    const msgs = (await h.client.call('chat.messages.list', { sessionId: sid })).result as any[];
+    const shape = msgs.map(m => `${m.role}:${m.parts.map((p: any) => p.type).join('+')}`);
+    // 和普通循环一样：补充落在工具结果之后、下一段回复之前
+    expect(shape).toEqual([
+      'user:text',
+      'assistant:toolUse',
+      'user:toolResult',
+      'user:text',
+      'assistant:text',
+    ]);
+    expect(msgs[3].parts[0].value).toBe('补充：顺便看看日志');
+  });
+
+  it('回合结束时 agy 还没回报结果的工具：补一条失败的 toolResult 并发 toolEnd，实时与重开一致', async () => {
+    const h = await setupMinisdWithFakeAgy();
+    const sid = await createAntigravitySession(h.client, h.workspace);
+    await h.client.call('chat.prompt', { sessionId: sid, promptId: 'p-lost', text: '[TOOL_UNREPORTED]' });
+    await waitFor('turnEnd', () => eventsOf(h.client, sid).some(e => e.kind === 'turnEnd'));
+
+    const end = eventsOf(h.client, sid).find(e => e.kind === 'toolEnd' && e.toolUseId === 'tc-lost');
+    expect(end?.status).toBe('failed');
+    const msgs = (await h.client.call('chat.messages.list', { sessionId: sid })).result as any[];
+    const result = msgs.flatMap(m => m.parts).find((p: any) => p.type === 'toolResult' && p.value.toolUseId === 'tc-lost');
+    expect(result?.value.status).toBe('failed');
+    expect(result?.value.output).toContain('没有回报这一步的结果');
   });
 
   it('重开引擎后先调 session/resume（带 cwd 与 mcpServers:[]）；-32603 回退 session/new 并回灌历史与固定提示，-32000 保留原映射', async () => {

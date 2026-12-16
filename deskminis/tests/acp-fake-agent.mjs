@@ -136,6 +136,20 @@ let nextServerReqId = 1;
 const pendingServerReqs = new Map();
 const liveSessions = new Map();
 let activePromptCancel = null;
+/** 正在等插话的回合（按会话）：回合进行中再来一条 session/prompt 就交给它（照 agy：把前一条以 end_turn 答掉，在新的那条下继续这一轮） */
+const steerableTurns = new Map();
+
+function waitForSteer(sessionId, ms) {
+  return new Promise(resolve => {
+    const t = setTimeout(() => { steerableTurns.delete(sessionId); resolve(null); }, ms);
+    steerableTurns.set(sessionId, (rpcId, text) => {
+      clearTimeout(t);
+      steerableTurns.delete(sessionId);
+      appendLog({ type: 'steer-accepted', text });
+      resolve({ rpcId, text });
+    });
+  });
+}
 
 function askClientPermission(sessionId, toolCall, options) {
   const id = `srv-perm-${nextServerReqId++}`;
@@ -171,6 +185,12 @@ async function handlePrompt(rpcId, params) {
 
   if (!st.loggedIn) {
     send({ jsonrpc: '2.0', id: rpcId, error: { code: -32000, message: 'Authentication required' } });
+    return;
+  }
+
+  const steerable = steerableTurns.get(sessionId);
+  if (steerable) {
+    steerable(rpcId, joinedText);
     return;
   }
 
@@ -376,10 +396,39 @@ async function handlePrompt(rpcId, params) {
       return;
     }
 
-    if (joinedText.includes('[STEER_SLOW]')) {
-      sendUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '第一段未带补充的回答。' } });
-      await delay(250);
+    if (joinedText.includes('[TOOL_UNREPORTED]')) {
+      // 工具开始后 agy 没再回报它的结果，回合就结束了
+      sendUpdate(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'tc-lost', title: '后台任务', kind: 'execute', status: 'in_progress', rawInput: { command: 'serve' } });
+      sendUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '后台任务已启动。' } });
       send({ jsonrpc: '2.0', id: rpcId, result: { stopReason: 'end_turn' } });
+      return;
+    }
+
+    if (joinedText.includes('[STEER_SLOW]') || joinedText.includes('[STEER_TOOL]')) {
+      if (joinedText.includes('[STEER_TOOL]')) {
+        // 工具在跑的这段时间里插话到达：客户端不能把补充插在 toolUse 与 toolResult 之间
+        sendUpdate(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'tc-steer', title: '跑一会儿的命令', kind: 'execute', status: 'in_progress', rawInput: { command: 'sleep 1' } });
+        const early = waitForSteer(sessionId, 400);
+        const steerDuringTool = await early;
+        if (steerDuringTool) appendLog({ type: 'steer-during-tool' });
+        sendUpdate(sessionId, { sessionUpdate: 'tool_call_update', toolCallId: 'tc-steer', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: '命令跑完了' } }] });
+        if (steerDuringTool) {
+          send({ jsonrpc: '2.0', id: rpcId, result: { stopReason: 'end_turn' } });
+          send({ jsonrpc: '2.0', id: steerDuringTool.rpcId, result: { stopReason: 'end_turn' } });
+          return;
+        }
+      }
+      sendUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '第一段未带补充的回答。' } });
+      sendUpdate(sessionId, { sessionUpdate: 'usage_update', used: 10, size: 100000 });
+      const steer = await waitForSteer(sessionId, 3000);
+      if (!steer) {
+        send({ jsonrpc: '2.0', id: rpcId, result: { stopReason: 'end_turn' } });
+        return;
+      }
+      send({ jsonrpc: '2.0', id: rpcId, result: { stopReason: 'end_turn' } });
+      sendUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: `已按补充调整：${steer.text}` } });
+      sendUpdate(sessionId, { sessionUpdate: 'usage_update', used: 20, size: 100000 });
+      send({ jsonrpc: '2.0', id: steer.rpcId, result: { stopReason: 'end_turn' } });
       return;
     }
 
