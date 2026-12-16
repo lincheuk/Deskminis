@@ -41,7 +41,6 @@ import type {
   AcpToolCallLocation,
 } from './protocol-types';
 
-const MAX_TITLE_LEN = 50;
 const DEFAULT_TITLE = '新会话';
 
 interface TrackedToolCall {
@@ -168,9 +167,8 @@ export function firstSentenceTitle(text: string, fallbackAttachment?: string): s
   const raw = text.trim() || fallbackAttachment?.trim() || '';
   if (!raw) return '';
   const firstClause = raw.split(/[。！？!?\r\n]+/)[0]?.trim() || raw;
-  const cleaned = cleanTitle(firstClause);
-  if (cleaned) return cleaned.slice(0, MAX_TITLE_LEN);
-  return firstClause.slice(0, MAX_TITLE_LEN).trim();
+  // 上限与 auto-title.ts 一致（cleanTitle 按同一个 TITLE_LIMIT 截）
+  return cleanTitle(firstClause) ?? '';
 }
 
 function mapStopReason(stopReason: AcpStopReason): StopReason {
@@ -216,7 +214,7 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
   let syntheticSeq = 1;
 
   const maybeUpdateTitle = (candidate: string): void => {
-    const cleaned = cleanTitle(candidate) || candidate.trim().slice(0, MAX_TITLE_LEN);
+    const cleaned = cleanTitle(candidate);
     if (!cleaned) return;
     const cur = opts.chat.getSession(opts.sessionId);
     if (!cur || cur.title !== DEFAULT_TITLE) return;

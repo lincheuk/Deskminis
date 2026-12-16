@@ -7,7 +7,6 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import {
-  ACP_CLIENT_INFO,
   ACP_CLOSE_TIMEOUT_MS,
   ACP_PROTOCOL_VERSION,
   ANTIGRAVITY_ERROR_CODES,
@@ -17,7 +16,7 @@ import {
 } from '../../shared/antigravity';
 import type { ProcStopCause } from '../../shared/proc';
 import { directCommand } from '../proc/win-cmdline';
-import { killTree, system32, type ProcOpts } from '../proc/win-exec';
+import { killTree, type ProcOpts } from '../proc/win-exec';
 import { spawnCommandOwned, type OwnedTree } from '../proc/owned';
 import { buildAgyEnv, resolveAgyBinary, type AcpTestOverrides } from './env';
 import { AcpError, AcpRpcError, parseConfigOptions } from './protocol';
@@ -90,7 +89,8 @@ export interface AcpPromptResult {
 }
 
 export interface AcpClientStartOpts {
-  sessionId: string;
+  /** 进程账本里按会话归属；登录用的临时进程不属于任何会话 */
+  sessionId?: string;
   cwd: string;
   configuredPath?: string | null;
   procOpts?: ProcOpts;
@@ -151,9 +151,7 @@ export class AcpClient {
     const env = buildAgyEnv(this.sysEnv, this.opts.overrides?.env);
 
     const direct = (): Promise<ChildProcess> => new Promise((resolve, reject) => {
-      const cmdline = this.platform === 'win32' && /\.(cmd|bat)$/i.test(command)
-        ? { file: system32('cmd.exe', this.sysEnv), args: ['/d', '/s', '/c', command, ...args] }
-        : directCommand(command, args, this.platform, this.sysEnv);
+      const cmdline = directCommand(command, args, this.platform, this.sysEnv);
       const child = this.spawnImpl(cmdline.file, cmdline.args, {
         shell: false,
         cwd: this.opts.cwd,
@@ -174,7 +172,7 @@ export class AcpClient {
     let spawned: { child: ChildProcess; tree?: OwnedTree };
     if (supervisor) {
       spawned = await spawnCommandOwned({
-        meta: { kind: 'acp', sessionId: this.opts.sessionId, ownerRef: 'antigravity' },
+        meta: { kind: 'acp', ...(this.opts.sessionId ? { sessionId: this.opts.sessionId } : {}), ownerRef: 'antigravity' },
         command,
         args,
         cwd: this.opts.cwd,
@@ -227,7 +225,8 @@ export class AcpClient {
       protocolVersion: ACP_PROTOCOL_VERSION,
       // 按任务包 1 边界，不声明 fs / terminal / elicitation 能力
       clientCapabilities: {},
-      clientInfo: ACP_CLIENT_INFO,
+      // 如实报 Deskminis 的名字和版本：版本由主进程经 DESKMINIS_APP_VERSION 传下来（同 providers/session-headers.ts）
+      clientInfo: { name: 'deskminis', title: 'Deskminis', version: process.env.DESKMINIS_APP_VERSION?.trim() || 'dev' },
     }, DEFAULT_CALL_TIMEOUT_MS) as AcpInitializeResult;
 
     const ver = res?.agentInfo?.version;

@@ -4,6 +4,7 @@
 import {
   ANTIGRAVITY_ERROR_CODES,
   ANTIGRAVITY_NOT_LOGGED_IN_MESSAGE,
+  type AcpCommandView,
   type AcpConfigOptionView,
   type AcpConfigSelectOption,
   type AntigravityErrorCode,
@@ -66,9 +67,8 @@ function asObj(v: unknown): Record<string, unknown> | undefined {
 }
 
 /**
- * 兼容解析 ACP configOptions：
- * - option 主键可能是 `id` 或 `configId`；
- * - 候选项 `options` 既支持扁平 `[{ value, name }]`，也支持分组 `[{ group/groupId, name, options: [...] }]`。
+ * 解析 ACP configOptions。ACP v1 的字段名是 `id` / `group`，v2 草案是 `configId` / `groupId`（agy 的回包两种都出现过），都认。
+ * 候选项 `options` 可能是扁平的 `[{ value, name }]`，也可能分组 `[{ group, name, options: [...] }]`。
  */
 export function parseConfigOptions(raw: unknown): AcpConfigOptionView[] {
   if (!Array.isArray(raw)) return [];
@@ -81,9 +81,7 @@ export function parseConfigOptions(raw: unknown): AcpConfigOptionView[] {
       : typeof o.configId === 'string' ? o.configId : '';
     if (!id) continue;
     const name = typeof o.name === 'string' && o.name.trim() ? o.name : id;
-    const currentValue = typeof o.currentValue === 'string'
-      ? o.currentValue
-      : typeof o.value === 'string' ? o.value : '';
+    const currentValue = typeof o.currentValue === 'string' ? o.currentValue : '';
     const category = typeof o.category === 'string' ? o.category : undefined;
     const description = typeof o.description === 'string' ? o.description : undefined;
 
@@ -127,6 +125,18 @@ export function parseConfigOptions(raw: unknown): AcpConfigOptionView[] {
     });
   }
   return result;
+}
+
+/** `available_commands_update` 的 availableCommands → 斜杠命令列表（只留名字和说明）。 */
+export function parseAvailableCommands(raw: unknown): AcpCommandView[] {
+  if (!Array.isArray(raw)) return [];
+  const out: AcpCommandView[] = [];
+  for (const item of raw) {
+    const o = asObj(item);
+    if (!o || typeof o.name !== 'string' || !o.name) continue;
+    out.push({ name: o.name, ...(typeof o.description === 'string' && o.description ? { description: o.description } : {}) });
+  }
+  return out;
 }
 
 /** Deskminis 权限档位 → Antigravity ACP `mode` 配置值。 */
@@ -306,23 +316,15 @@ export function mapAcpPermissionRequest(
 
 /**
  * 无论用户在 Deskminis 点「允许一次」还是「本会话允许」，回传给 AGY 的一律只用 `allow_once`
- * （拒绝返回 `reject_once`，绝不选 `allow_always` 让 AGY 内部永久放行绕过 Deskminis 档位控制）。
+ * （「本会话允许」由 Deskminis 自己的会话授权记住；不选 `allow_always`，免得写进用户的 agy 配置）。拒绝、超时回 `reject_once`。
+ * 卡上没有对应的选项（agy 1.5.31 实测总是给 allow_once 与 reject_once 两项）就回 cancelled：工具不执行。
  */
 export function pickAcpPermissionOutcome(
   options: readonly AcpPermissionOption[] | undefined,
   decision: 'allow' | 'deny' | 'cancel',
 ): AcpRequestPermissionOutcome {
   if (decision === 'cancel') return { outcome: 'cancelled' };
-  const targetKind = decision === 'allow' ? 'allow_once' : 'reject_once';
-  const matched = options?.find(o => o.kind === targetKind);
-  if (matched?.optionId) {
-    return { outcome: 'selected', optionId: matched.optionId };
-  }
-  const fallbackOption = decision === 'allow'
-    ? options?.find(o => typeof o.optionId === 'string' && o.optionId.includes('allow') && o.kind !== 'allow_always')
-    : options?.find(o => typeof o.optionId === 'string' && (o.optionId.includes('reject') || o.optionId.includes('deny')) && o.kind !== 'reject_always');
-  return {
-    outcome: 'selected',
-    optionId: fallbackOption?.optionId ?? targetKind,
-  };
+  const kind = decision === 'allow' ? 'allow_once' : 'reject_once';
+  const matched = options?.find(o => o.kind === kind);
+  return matched?.optionId ? { outcome: 'selected', optionId: matched.optionId } : { outcome: 'cancelled' };
 }

@@ -12,6 +12,7 @@ import { delimiter, join } from 'node:path';
 import {
   ACP_STATUS_CACHE_TTL_MS,
   ANTIGRAVITY_NOT_FOUND_MESSAGE,
+  ANTIGRAVITY_NOT_LOGGED_IN_MESSAGE,
   formatAgyVersionTooLowMessage,
   isAgyVersionSupported,
   parseAgyVersion,
@@ -80,15 +81,11 @@ function findOnPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string |
   const pathVal = env.PATH ?? env.Path ?? '';
   if (!pathVal) return undefined;
   const dirs = pathVal.split(delimiter).map(s => s.trim()).filter(Boolean);
-  // Windows 下优先试 .exe，最后试 .cmd/.bat，避免无谓拉起 cmd.exe 外壳
-  const candidates = platform === 'win32'
-    ? ['agy.exe', 'agy.cmd', 'agy.bat', 'agy']
-    : ['agy'];
+  // agy 在 Windows 上只发 agy.exe（官方 install.ps1），不找 .cmd/.bat：那要经 cmd.exe 转一道
+  const name = platform === 'win32' ? 'agy.exe' : 'agy';
   for (const dir of dirs) {
-    for (const name of candidates) {
-      const full = join(dir, name);
-      if (isRunnableFile(full, platform)) return full;
-    }
+    const full = join(dir, name);
+    if (isRunnableFile(full, platform)) return full;
   }
   return undefined;
 }
@@ -96,14 +93,8 @@ function findOnPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string |
 function findInLocalAppData(env: NodeJS.ProcessEnv): string | undefined {
   const localAppData = env.LOCALAPPDATA ?? env.LocalAppData;
   if (!localAppData) return undefined;
-  const candidates = [
-    join(localAppData, 'agy', 'bin', 'agy.exe'),
-    join(localAppData, 'Programs', 'agy', 'bin', 'agy.exe'),
-  ];
-  for (const p of candidates) {
-    if (isRunnableFile(p, 'win32')) return p;
-  }
-  return undefined;
+  const p = join(localAppData, 'agy', 'bin', 'agy.exe');
+  return isRunnableFile(p, 'win32') ? p : undefined;
 }
 
 /**
@@ -172,11 +163,9 @@ function runShortCli(
   command: string,
   args: readonly string[],
   env: NodeJS.ProcessEnv,
-  platform: NodeJS.Platform,
   timeoutMs = 8_000,
 ): Promise<ShortRunResult> {
   return new Promise(resolve => {
-    const needsCmdShell = platform === 'win32' && /\.(cmd|bat)$/i.test(command);
     let settled = false;
     const finish = (res: ShortRunResult): void => {
       if (settled) return;
@@ -189,7 +178,6 @@ function runShortCli(
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
-      ...(needsCmdShell ? { shell: true } : {}),
     });
 
     const outChunks: Buffer[] = [];
@@ -238,35 +226,10 @@ function runShortCli(
   });
 }
 
-function parseLoginStatusOutput(res: ShortRunResult): { loggedIn: boolean; account?: string; reason?: string } {
-  const combined = `${res.stdout}\n${res.stderr}`.trim();
-  if (res.error) {
-    return { loggedIn: false, reason: `检查登录状态失败：${res.error.message}` };
-  }
-  // 先试结构化 JSON 输出（测试桩或新版 CLI 可能给出）
-  if (res.stdout.trim().startsWith('{')) {
-    try {
-      const obj = JSON.parse(res.stdout.trim()) as Record<string, unknown>;
-      const loggedIn = Boolean(obj.loggedIn ?? obj.authenticated);
-      const account = typeof obj.account === 'string'
-        ? obj.account
-        : typeof obj.email === 'string' ? obj.email : undefined;
-      return { loggedIn, ...(account ? { account } : {}) };
-    } catch { /* 回退文本解析 */ }
-  }
-
-  const unauthRe = /\bnot\s+logged\s+in\b|\bunauthenticated\b|\blogged\s+out\b|\bno\s+active\s+account\b|未登录/i;
-  if (res.code !== 0 || unauthRe.test(combined)) {
-    return {
-      loggedIn: false,
-      ...(combined ? { reason: combined.split(/\r?\n/)[0] } : {}),
-    };
-  }
-  const emailMatch = /[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/.exec(combined);
-  return {
-    loggedIn: true,
-    ...(emailMatch ? { account: emailMatch[0] } : {}),
-  };
+/** `agy login --status`：登录了退出码 0，没登录 1（agy 1.5.28 起）。只认退出码，不猜输出文字。 */
+function loginStatusOf(res: ShortRunResult): { loggedIn: boolean; reason?: string } {
+  if (res.error) return { loggedIn: false, reason: `检查登录状态失败：${res.error.message}` };
+  return res.code === 0 ? { loggedIn: true } : { loggedIn: false };
 }
 
 export class AgyStatusProber {
@@ -311,15 +274,15 @@ export class AgyStatusProber {
 
       const env = buildAgyEnv(process.env, this.deps.overrides?.env);
       const [verRes, loginRes] = await Promise.all([
-        runShortCli(resolved.command, [...resolved.argsPrefix, '--version'], env, platform),
-        runShortCli(resolved.command, [...resolved.argsPrefix, 'login', '--status'], env, platform),
+        runShortCli(resolved.command, [...resolved.argsPrefix, '--version'], env),
+        runShortCli(resolved.command, [...resolved.argsPrefix, 'login', '--status'], env),
       ]);
 
       const rawVer = `${verRes.stdout} ${verRes.stderr}`.trim();
       const parsedVer = parseAgyVersion(rawVer);
       const version = parsedVer ? `${parsedVer[0]}.${parsedVer[1]}.${parsedVer[2]}` : (rawVer.split(/\r?\n/)[0] || undefined);
       const supported = verRes.error === undefined && isAgyVersionSupported(rawVer);
-      const auth = parseLoginStatusOutput(loginRes);
+      const auth = loginStatusOf(loginRes);
 
       let reason: string | undefined;
       if (verRes.error) {
@@ -327,7 +290,7 @@ export class AgyStatusProber {
       } else if (!supported) {
         reason = formatAgyVersionTooLowMessage(version);
       } else if (!auth.loggedIn) {
-        reason = auth.reason ?? '没有登录 Antigravity，请先执行登录授权';
+        reason = auth.reason ?? ANTIGRAVITY_NOT_LOGGED_IN_MESSAGE;
       }
 
       const res: AntigravityStatusResult = {
@@ -336,7 +299,6 @@ export class AgyStatusProber {
         ...(version ? { version } : {}),
         supported,
         loggedIn: auth.loggedIn,
-        ...(auth.account ? { account: auth.account } : {}),
         ...(reason ? { reason } : {}),
         checkedAt: nowMs(),
       };

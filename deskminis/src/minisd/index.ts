@@ -1282,9 +1282,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       const sessionId = assertSessionId(p.sessionId);
       const prev = chat.getSession(sessionId)?.modelBinding;
       chat.setModelBinding(sessionId, p.binding);
-      if (isAntigravityBinding(prev) && !isAntigravityBinding(p.binding)) {
-        void acpManager.closeSession(sessionId, 'rebind');
-      }
+      if (isAntigravityBinding(prev) && !isAntigravityBinding(p.binding)) void acpManager.detach(sessionId);
       return { ok: true };
     },
     // ── H1 文本选区注释（免批：本地会话数据操作，与 rename 同级；变更广播供多窗口一致）──
@@ -1404,6 +1402,8 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       if (!p.modelGroupId && !p.providerId && !useAntigravity && isAgentBinding(binding)) {
         throw new Error(`未识别的智能体绑定: ${binding}`);
       }
+      // 绑定是 Antigravity、这一条却显式指定了别的模型：这几轮 AGY 看不到，下次走 AGY 时开新会话带记录
+      if (!useAntigravity && isAntigravityBinding(binding)) void acpManager.detach(sessionId);
 
       let provider: AgentProvider | undefined;
       let fallbackChain: (ProviderSlot & { instanceId?: string })[] = [];
@@ -1439,7 +1439,13 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
         } else if (binding?.startsWith('provider:')) {
           useProvider(binding.slice('provider:'.length));
         } else if (binding) {
-          // J2 随动修缺（兼容分支）：旧库存量裸 provider id 照 instantiate 语义解
+          // J2 随动修缺（兼容分支）：MU6 起 SessionList 曾把**裸 provider id**（无前缀）写进
+          // model_binding——本分支此前不存在，裸值静默落到默认 provider，绑定形同虚设。
+          // 旧库存量按 provider 解；查无（provider 已删）则照 instantiate 语义抛错可见，
+          // 好过继续无声用错模型。
+          // T6a2 更正：这条注释一度说「新数据不再走到这里」——T 波换壳后 StageAssistants
+          // 又写回了裸 id，本分支从兜底变成了主路径，注释因此有一段时间是假话。
+          // 现已改回写前缀，但 T→W 期间产生的助手绑定仍是裸值，本分支继续兜着。
           useProvider(binding);
         } else {
           // 未绑定 → 默认 provider（M1 既有行为）

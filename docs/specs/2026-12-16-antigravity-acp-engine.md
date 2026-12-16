@@ -1,39 +1,78 @@
-# Antigravity ACP 客户端与会话引擎设计说明（任务包 1）
+# Antigravity 会话引擎(任务包 1)
 
-> **实现范围**：仅涵盖任务包 1（ACP 客户端、Antigravity 会话引擎、模型绑定兼容、外部 diff 文件检查点、零依赖测试替身与预留 RPC）。不包含任务包 2（前端 UI 设置与控制栏）、任务包 3（Deskminis 内置 HTTP MCP 服务端）与任务包 4（Antigravity 子代理协同）。
+> 范围:ACP 客户端、Antigravity 会话、绑定、权限、改动记录、给界面用的 RPC。界面与提问卡(任务包 2)、Deskminis MCP 服务器(任务包 3)、AGY 子代理(任务包 4)不在这里。
+> 依据:agy 1.5.31 与 2026-12-16 在 Windows 上的真机探针。条款红线:只把 AGY 当一个完整的代理来用(ACP 会话),不当模型代理,不碰它的凭据和私有文件。
 
-## 1. 核心目标与绑定契约
+## 接入点
 
-- 引入系统级智能体绑定 `agent:antigravity`（定义于 [antigravity.ts](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/shared/antigravity.ts)）。
-- 渲染端绑定读取统一经过 [binding.ts](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/renderer/src/lib/models/binding.ts) 与 [Composer.vue](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/renderer/src/ui/Composer.vue)：`normalizeBinding` 保留 `agent:` 前缀，`describeBinding` 识别为 `kind: 'agent'`，禁止将其拆作 `provider:` 或在找不到槽位时回落为默认模型。
-- 后端 `chat.prompt` 与 `chat.contextInfo` 在 [index.ts](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/minisd/index.ts) 内按会话绑定直接分支，**不复制**幂等去重、运行中互斥锁、附件校验、`RunLedger`、用户消息落库和终态提交链；普通模型与 Antigravity 共用同一个 `emitRunEvent` 与 `inputQueue`。
+| 地方 | 做法 |
+| --- | --- |
+| 绑定 | 新绑定值 `agent:antigravity`(`src/shared/antigravity.ts`)。渲染端 `lib/models/binding.ts` 保留 `agent:` 前缀,不再补成 `provider:`;`Composer.vue` 对它不找思考档的 provider。 |
+| 发消息 | `index.ts` 的 `chat.prompt`:幂等、运行中守卫、附件校验、运行账本、落 user 消息、收尾照旧;认出这个绑定后跳过 provider 解析、能力预检和 Deskminis 自己的 MCP 连接,只把 `runAgentLoop` 换成 `AcpSessionManager.runTurn`。不另调模型取标题。 |
+| 上下文占用 | `chat.contextInfo` 回最近一次 `usage_update` 的 used / size,没有就回 `null`(渲染端按空处理)。 |
+| 换绑 | 从 Antigravity 换到别的模型(或这一条显式指定了别的模型)时关掉这个会话的 agy 进程并丢掉 AGY 会话 id;再换回来开新的 AGY 会话、带上 Deskminis 的记录,否则 AGY 看不到中间那几轮。 |
+| 进程 | 每个 Deskminis 会话一个 `agy acp`,经 `spawnCommandOwned`(kind `acp`)进进程账本和不许脱离的作业,正常完整性,不进低完整性沙箱。找 agy:PATH → `%LOCALAPPDATA%\agy\bin\agy.exe` → 设置里的 `antigravity.cliPath`。环境:`childEnv` 再去掉 6 个谷歌密钥变量,加 `AGY_CLI_DISABLE_AUTO_UPDATE=true`。不加 `--disable-telemetry`、`--process-per-session` 等参数。 |
+| 存储 | 迁移 [20] 新表 `antigravity_sessions`(会话 → AGY 会话 id、选的模型、思考档、上次的模式),只在本机,不同步;删会话、彻底删除、墓碑清除时一并删。 |
+| 关停 | `session/close`,再关 stdin,4 秒没退再经进程账本结束进程树。引擎退出时这一步和别的回收共用 1 秒的预算(见「已知限制」)。 |
 
-## 2. `agy` 进程管理、环境变量与合规红线
+## 握手、登录与会话
 
-- **查找顺序**：显式测试注入 → `PATH`（Windows 优先 `.exe`，兜底 `.cmd/.bat`）→ Windows `%LOCALAPPDATA%\agy\bin\agy.exe` → `settings` 中的 `antigravity.cliPath` 手工路径（[env.ts](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/minisd/acp/env.ts)）。
-- **状态检查按需触发**：`antigravity.status` 仅启动一次性短进程运行 `agy --version` 与 `agy login --status` 并做短时内存缓存，**绝不**为查看状态预先拉起常驻 `agy acp` 进程。
-- **环境隔离与普通权限运行**：通过 `childEnv` 剥离全部 `DESKMINIS_*` 变量，同时剥离 `GEMINI_API_KEY`、`GOOGLE_API_KEY`、`GOOGLE_APPLICATION_CREDENTIALS`、`GOOGLE_GENAI_USE_VERTEXAI`、`GOOGLE_CLOUD_PROJECT`、`GOOGLE_CLOUD_LOCATION`，并注入 `AGY_CLI_DISABLE_AUTO_UPDATE=true`。
-- **作业对象托管**：通过 `spawnCommandOwned`（`kind: 'acp'`）在 Windows 作业对象内以普通完整性运行 `agy acp`（不启用低完整性命令隔离沙箱，保证内置浏览/认证与子工具能力正常），且在 [SecDiagnostics.vue](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/renderer/src/ui/settings/SecDiagnostics.vue) 补齐显示名称。
-- **参数与访问红线**：严格禁止传入 `--process-per-session`、`--disable-telemetry`、`--dangerously-skip-permissions`、`--ide-mcp-port`，且永不读取 `~/.gemini` 等 Antigravity 私有目录。
+- `initialize`:`protocolVersion: 1`,`clientInfo` 报 Deskminis 的名字和版本(版本取主进程传下来的 `DESKMINIS_APP_VERSION`),不声明文件、终端和提问能力。`agentInfo.version` 低于 1.5.31 就拒绝并提示升级。
+- 会话方法回 `-32000` 时报「没有登录 Antigravity」(错误码 `ANTIGRAVITY_AUTH_REQUIRED`)。`antigravity.login` 起一个临时的 `agy acp`,发 `authenticate`(`oauth-personal`),agy 自己开浏览器,Deskminis 只等结果。
+- 有存下的 AGY 会话 id 就 `session/resume`(重传 `cwd` 与 `mcpServers: []`)。回 `-32000` 时保留 id、报没登录(登录后还能接上原会话);回别的错误(实测找不到会话是 `-32603`)就丢掉 id、`session/new`,把 Deskminis 的记录按约 16k token(留最新的)拼在这条消息前面,并在对话里提示「原来的 Antigravity 会话已经不在,已用 Deskminis 的记录接上」。没有 id 时直接 `session/new`,有记录就带上。
+- 每次建好或接上会话,用 `session/set_config_option` 依次对齐 `mode`(规划档 `plan`,其余 `default`)、`model`、`thought_level`(按这个会话存下的选择,没有就用当前值),之后以 `config_option_update` 刷新。会话中途换档位就再切一次 `mode`。配置项的字段名认 ACP v1(`id` / `group`)和 v2 草案(`configId` / `groupId`)两种,模型选项扁平和分组都能解析。
 
-## 3. ACP v1 协议交互与会话生命周期
+## 事件与落库对照
 
-- **握手与版本门禁**（[client.ts](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/minisd/acp/client.ts)）：发 `{ protocolVersion: 1, clientCapabilities: {}, clientInfo }`（暂不声明 `fs`/`terminal`/`elicitation`）；若服务端 `agentInfo.version` 低于 `1.5.31` 则关闭进程并抛出明确升级错误（`ANTIGRAVITY_VERSION_TOO_LOW`）。
-- **未登录保护**：JSON-RPC `-32000` 统一翻译为「没有登录 Antigravity」（错误码 `ANTIGRAVITY_AUTH_REQUIRED`），且当 `session/resume` 返回 `-32000` 时**保留**数据库记录的 `agy_session_id` 不清除。
-- **会话持久化与恢复回退**（[MIGRATIONS[20]](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/minisd/store/db.ts) & [manager.ts](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/minisd/acp/manager.ts)）：
-  - 新增 `antigravity_sessions` 表记录 `session_id`、`agy_session_id`、`selected_model`、`thought_level`、`last_mode`；删除会话、彻底删除保留副本或对端墓碑物理清除时同步清理。
-  - 重用或重连时携带 `cwd` 与 `mcpServers: []` 调用 `session/resume`；若返回 `-32603` 等非未登录错误，自动回退 `session/new`，向流推送提示「原来的 Antigravity 会话已经不在，已用 Deskminis 的记录接上」，并在首条消息前按约 `16k` tokens 预算逆序截取近期有效历史（[prompt-content.ts](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/minisd/acp/prompt-content.ts)）。
-  - 每次 `session/new` / `session/resume` 后**必显式调用 `session/set_config_option`**：按权限档设置 `mode`（`plan` 档传 `'plan'`，其余传 `'default'`，覆盖 `1.5.7+` 默认的 `'auto'`），并显式对齐 `model`（同时兼容扁平与分组选项，以及 `id` / `configId`）与 `thought_level`。
+| ACP | Deskminis |
+| --- | --- |
+| `agent_message_chunk` / `agent_thought_chunk` | `textDelta` / `thinkingDelta`;落库时 thinking 在 text 前面 |
+| `tool_call` / `tool_call_update` | `toolStart` / `toolEnd`(只显示,执行在 AGY)。落成 assistant 的 `toolUse`(input 是带 `tool_title` 的 JSON)加紧跟的 user `toolResult`;一批没落定前到的新工具先排队。agy 自己的子代理(`invoke_subagent`)照普通步骤显示 |
+| 回合结束时 agy 还没回报结果的工具 | 补一条失败的 `toolResult`(写明「Antigravity 没有回报这一步的结果」),界面不会一直转 |
+| `plan` | 落成一次 `plan_update` 调用,右栏照常还原;多个 `in_progress` 只留第一个 |
+| `session_info_update` | 会话标题(只在还是「新会话」时改);首轮结束还没有就截第一句话,上限同 `auto-title.ts` |
+| `usage_update` | 记下上下文占用;也是插话的落点(见下) |
+| `config_option_update` / `available_commands_update` | 刷新配置项 / 斜杠命令,经 `antigravity.status` 给界面 |
+| `session/prompt` 回包 | `end_turn` → `endTurn`,`max_tokens` → `maxTokens`,`refusal` → `refusal`,`cancelled` 走停止路径(界面写「已停止」),`max_turn_requests` 报错「Antigravity 单轮请求次数已达上限」,其余按 `endTurn` |
 
-## 4. 消息不可变、权限桥接与外部 diff 检查点
+消息只追加不改写;`toolStart` 带已落库的 assistant 消息 id;换回普通模型时 Deskminis 自己的循环可以直接回放这段记录(测试里实跑了一次)。
 
-- **历史可读性与不可变**（[turn.ts](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/minisd/acp/turn.ts)）：消息一经 `chat.appendMessage` 落库永不修改；思考块始终排在文本与 `toolUse` 前；含 `toolUse` 的 `assistant` 消息必紧跟一一配对的 `user(toolResult)`（并发或嵌套到达的新工具暂存队列等待当前批次落定），确保中途切回普通模型 100% 合法可直发；工具输入序列化成带 `tool_title` 的合法 JSON 对象；`plan` 通知转为 `plan_update` 调用（只保留至多 1 个 `in_progress` 以匹配 `readPlanSteps`）。
-- **权限四档映射**（[protocol.ts](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/minisd/acp/protocol.ts)）：`mcp_*` / `call_mcp_tool` / `_meta.is_mcp_tool_call` 映射为 `kind: 'mcp'`；`execute` 映射为 `'shell'`；文件改写映射为 `'file-write'`。在 Deskminis「本会话允许」或「完全访问」放行时向 AGY 回 `allow_once`（绝不选 `allow_always`）；拒绝或超时回 `reject_once`；取消回 `cancelled`。
-- **外部检查点与 CRLF 对齐**（[store.ts](file:///home/antigravity/lincheuk/Deskminis/deskminis/src/minisd/checkpoints/store.ts)）：工具 `completed` 且带 `diff` 时通过 `CheckpointStore.recordExternalWrite` 直接记录 `applied` 行（支持新建文件 `oldText = null` 与磁盘 CRLF/LF 自动对齐），可经既有的 `checkpoints.list` / `checkpoints.restore` 一键还原。
-- **取消与运行中 Steer**：取消时先将全部挂起权限回 `cancelled`，发无 `id` 的 `session/cancel` 通知并启动 15 秒强杀兜底；退出会话时先发 `session/close` 再关 `stdin`。Steer 在前段 `prompt` 收尾后将已收片段与用户补充落库，再在同一 `agy_session_id` 上发送后续 `session/prompt` 并标 `delivered`。
+**插话**:回合还在跑时再发一条 `session/prompt`。agy 把前一条以 `end_turn` 答掉,在新的那条下继续这一轮,不打断工具和它自己的子代理(T3 Code 的 Antigravity 适配器按这个行为实现)。只在落点上发:当前回复已以 `usage_update` 收尾,且没有等结果的工具批(补充不能插在 `toolUse` 与 `toolResult` 之间,和普通循环一样落在工具结果之后)。回合结束时还没发出去的,答完后接着发。只有最近一条 prompt 答完才算这一轮结束;那条 prompt 答完才把补充标为已投递。
 
-## 5. 为任务包 2 / 3 / 4 预留的对齐点
+**停止**:`chat.cancel` → 挂着的权限请求回 `cancelled`,发 `session/cancel` 通知;15 秒内 `session/prompt` 没以 `cancelled` 返回就按已停止收尾并结束这个会话的 agy 进程。已在 agy 那边跑起来的步骤记为已开始(不记成「没开始、没有副作用」)。
 
-- **任务包 2（设置与界面）**：提供业务 RPC `antigravity.status({ force? })`、`antigravity.setPath({ path })`、`antigravity.login()`、`antigravity.session.setConfig({ sessionId, configId, value })`；`chat.contextInfo` 在无 `usage_update` 时返回 `null`、有值时返回 `{ windowTokens, usedTokens, remaining }`；`chat.event` 失败带 `ANTIGRAVITY_AUTH_REQUIRED` / `ANTIGRAVITY_VERSION_TOO_LOW` / `ANTIGRAVITY_NOT_FOUND` 错误码。
-- **任务包 3（内置 HTTP MCP）**：`client.ts` 中的 `newSession` 与 `resumeSession` 均在同一入口传入 `mcpServers: []`，后续只需接入真实描述符数组。
-- **任务包 4（子代理）**：`turn.ts` 当前将 AGY 内部调用记作标准步序并已通过 `runRecorder` 记入 `tool_executions`，保留扩展位。
+## 权限对照
+
+`session/request_permission` 一律交给现有网关的 `decidePermission`,档位和会话授权由网关管。
+
+| ACP | `PermissionRequest.kind` | detail |
+| --- | --- | --- |
+| name 以 `mcp_` 开头、`call_mcp_tool`、`_meta.is_mcp_tool_call` | `mcp` | 服务器名 |
+| kind `execute` | `shell` | 命令 |
+| kind `edit` / `write` / `delete` / `move`,或带路径 / diff 的其它 | `file-write` | 路径;有改前内容时 diff 进 `preview` |
+| kind `read` / `search` | `file-read` | 路径或查询 |
+| kind `fetch` | `web-fetch` | 网址 |
+| 其余 | `mcp` | 工具名 |
+
+允许(一次或本会话)都回 `allow_once`,不回 `allow_always`(免得写进用户的 agy 配置);拒绝、超时回 `reject_once`;回合被停止回 `cancelled`;卡上没有对应选项也回 `cancelled`。真机实测:default 模式下 agy 写工作区文件、读工作区外的文件不来问,跑命令和调 MCP 会问,所以 Deskminis 不能承诺 AGY 写文件前一定弹卡,改动记录是兜底。
+
+## 改动记录
+
+`status` 为 completed、带 `type: "diff"` 的 `tool_call_update`(实测是整份文件的改前改后)经 `CheckpointStore.recordExternalWrite` 记成一条已应用的检查点:读磁盘上的当前内容,和 `newText` 对得上才记(只差换行符也算);磁盘是 CRLF、diff 是 LF 时改前内容按 CRLF 存;`oldText` 为 null 记为新建(恢复即删除)。内容存储、大小上限、恢复前的核对都复用现有的,右栏「改动」清单和恢复照常用。`run_command` 造成的改动没有 diff,不在内。
+
+## 给界面用的接口(任务包 2 接)
+
+- `antigravity.status({ force? })`:agy 在不在、路径、版本、是否够新、是否登录(`agy --version` 与 `agy login --status` 两个短进程,只认退出码;不启动 `agy acp`,结果缓存 30 秒),以及最近一次会话给出的配置项(模型、思考档、模式)与斜杠命令。
+- `antigravity.setPath({ path })`:手填 agy 路径,存进设置并重新探测。
+- `antigravity.login()`:见上。
+- `antigravity.session.setConfig({ sessionId, configId, value })`:设这个会话的模型、思考档或模式;会话开着就立刻切,没开就存下来,下次建会话时对齐。
+
+## 不做的事
+
+界面与提问卡(任务包 2,建会话时不声明提问能力,agy 会把问题写在正文里);Deskminis MCP 服务器(任务包 3,`mcpServers` 先传空);AGY 子代理(任务包 4);客户端的文件与终端能力(agy 不调);额度显示;卡死超时(1.5.31 修了回合卡住,真卡住按停止);托管安装 agy;多账号;读 agy 的私有文件;钩子;`run_command` 造成的改动进改动记录。
+
+## 已知限制与留到真机上验的
+
+- 引擎退出时关 agy 和别的回收共用 1 秒的预算(`REAP_WAIT_MS`),agy 没在这之内退出,引擎退出时会随作业被结束。探针实测 `session/close` 加关 stdin 后 0.3 到 0.8 秒退出,一般来得及。
+- 换绑只在本机生效:另一台设备上接着聊了、再回到这台用 Antigravity,这台仍会接上旧的 AGY 会话。
+- 真机上要验:插话时 agy 的实际回包;Windows 上 agy 报的 diff 是不是 LF(决定换行符那条处理对不对);新建文件时 `oldText` 是 null 还是空串(空串会被当成「改了一个空文件」,恢复时写回空文件而不是删除)。

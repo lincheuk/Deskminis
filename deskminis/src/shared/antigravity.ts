@@ -12,13 +12,8 @@ export const MIN_AGY_VERSION = '1.5.31' as const;
 /** 设置表中保存手动指定 agy 可执行文件路径的键名。 */
 export const ANTIGRAVITY_PATH_SETTING_KEY = 'antigravity.cliPath' as const;
 
-/** ACP 握手协议版本与客户端声明。 */
+/** ACP 握手协议版本。 */
 export const ACP_PROTOCOL_VERSION = 1 as const;
-export const ACP_CLIENT_INFO = {
-  name: 'deskminis',
-  title: 'Deskminis',
-  version: '0.3.0',
-} as const;
 
 /** 文件类附件走内嵌 text resource 的大小上限（1 MiB），超出改附路径提示由 agy 自行读取。 */
 export const ACP_TEXT_RESOURCE_MAX_BYTES = 1024 * 1024;
@@ -100,6 +95,11 @@ export interface AcpConfigOptionView {
   options: AcpConfigSelectOption[];
 }
 
+export interface AcpCommandView {
+  name: string;
+  description?: string;
+}
+
 export interface AntigravitySessionRecord {
   sessionId: string;
   agySessionId: string | null;
@@ -115,9 +115,12 @@ export interface AntigravityStatusResult {
   version?: string;
   supported: boolean;
   loggedIn: boolean;
-  account?: string;
   reason?: string;
   checkedAt: number;
+  /** 最近一次会话给出的配置项（模型、思考档、模式）；还没开过会话时为空 */
+  configOptions?: AcpConfigOptionView[];
+  /** 最近一次会话给出的斜杠命令（available_commands_update）；还没开过会话时为空 */
+  commands?: AcpCommandView[];
 }
 
 export interface AntigravitySetPathResult {

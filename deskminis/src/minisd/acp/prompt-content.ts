@@ -12,7 +12,8 @@ import type { AgentMessage } from '../../shared/types';
 import { localAttachmentNameOf } from '../../shared/attachments';
 import type { AcpContentBlock } from './protocol-types';
 
-const EXTRA_MIME_BY_EXT: Record<string, string> = {
+/** 作内嵌资源原样发给 agy 的媒体类型（agy 1.5.27 起收 PDF、音频、视频）。文本文件不靠扩展名认，按能否 UTF-8 解码认。 */
+const MEDIA_MIME_BY_EXT: Record<string, string> = {
   '.pdf': 'application/pdf',
   '.mp3': 'audio/mpeg',
   '.wav': 'audio/wav',
@@ -24,40 +25,6 @@ const EXTRA_MIME_BY_EXT: Record<string, string> = {
   '.webm': 'video/webm',
   '.mov': 'video/quicktime',
   '.mkv': 'video/x-matroska',
-  '.txt': 'text/plain',
-  '.md': 'text/markdown',
-  '.markdown': 'text/markdown',
-  '.json': 'application/json',
-  '.yaml': 'text/yaml',
-  '.yml': 'text/yaml',
-  '.toml': 'text/plain',
-  '.xml': 'text/xml',
-  '.html': 'text/html',
-  '.css': 'text/css',
-  '.js': 'text/javascript',
-  '.mjs': 'text/javascript',
-  '.cjs': 'text/javascript',
-  '.ts': 'text/typescript',
-  '.tsx': 'text/typescript',
-  '.jsx': 'text/javascript',
-  '.vue': 'text/plain',
-  '.py': 'text/x-python',
-  '.go': 'text/plain',
-  '.rs': 'text/plain',
-  '.java': 'text/plain',
-  '.c': 'text/plain',
-  '.h': 'text/plain',
-  '.cpp': 'text/plain',
-  '.hpp': 'text/plain',
-  '.cs': 'text/plain',
-  '.sh': 'text/x-shellscript',
-  '.ps1': 'text/plain',
-  '.sql': 'text/plain',
-  '.csv': 'text/csv',
-  '.log': 'text/plain',
-  '.ini': 'text/plain',
-  '.cfg': 'text/plain',
-  '.env': 'text/plain',
 };
 
 /** 转为标准 RFC 8089 `file://` URI（Windows 下为 `file:///C:/...`）。 */
@@ -69,7 +36,7 @@ function detectAttachmentMime(filePath: string): string {
   const img = mimeFromPath(filePath);
   if (img) return img;
   const ext = extname(filePath).toLowerCase();
-  return EXTRA_MIME_BY_EXT[ext] ?? 'application/octet-stream';
+  return MEDIA_MIME_BY_EXT[ext] ?? 'application/octet-stream';
 }
 
 function isBinaryBuffer(buf: Buffer): boolean {
@@ -151,12 +118,11 @@ export function buildAcpPromptBlocks(opts: {
     if (buf.byteLength <= ACP_TEXT_RESOURCE_MAX_BYTES) {
       const textContent = tryDecodeUtf8Text(buf);
       if (textContent !== undefined) {
-        const resourceMime = mime === 'application/octet-stream' ? 'text/plain' : mime;
         blocks.push({
           type: 'resource',
           resource: {
             uri,
-            mimeType: resourceMime,
+            mimeType: 'text/plain',
             text: textContent,
           },
         });

@@ -178,7 +178,6 @@ describe('Antigravity ACP 引擎（minisd 全链路集成）', () => {
     const loginRes = (await h.client.call('antigravity.login', {})).result;
     expect(loginRes.ok).toBe(true);
     expect(loginRes.loggedIn).toBe(true);
-    expect(loginRes.status.account).toBe('veron@example.com');
     const authRpc = h.readLogs().find(e => e.type === 'rpc' && e.method === 'authenticate');
     expect(authRpc?.params).toEqual({ methodId: 'oauth-personal' });
 
@@ -243,6 +242,12 @@ describe('Antigravity ACP 引擎（minisd 全链路集成）', () => {
     await waitFor('第二轮 turnEnd', () => eventsOf(h.client, sid).slice(turn2StartIdx).some(e => e.kind === 'turnEnd'));
     const reply2 = eventsOf(h.client, sid).slice(turn2StartIdx).filter(e => e.kind === 'textDelta').map(e => e.text).join('');
     expect(reply2).toContain('mode=plan;model=claude-sonnet-4;thought=high');
+
+    // 状态接口带上最近一次会话给出的模型、思考档列表与斜杠命令（给任务包 2 的设置页和模型按钮）
+    const status = (await h.client.call('antigravity.status', {})).result;
+    expect(status.commands).toEqual([{ name: 'usage', description: '查看用量' }]);
+    expect(status.configOptions.find((o: any) => o.id === 'model')?.options.length).toBeGreaterThan(1);
+    expect(status.configOptions.some((o: any) => o.id === 'thought_level')).toBe(true);
   });
 
   it('tool_call / plan 持久落库、中途切回普通 provider 历史合法可回放且首句标题兜底不发取标题请求', async () => {
@@ -304,6 +309,18 @@ describe('Antigravity ACP 引擎（minisd 全链路集成）', () => {
     const reqMessages = llm.hits[0].messages;
     expect(reqMessages.some((m: any) => m.role === 'tool')).toBe(true);
     expect(reqMessages.some((m: any) => m.role === 'assistant' && Array.isArray(m.tool_calls))).toBe(true);
+
+    // 再换回 Antigravity：不接旧的 AGY 会话（它没见过普通模型那几轮），开新会话并带上 Deskminis 的记录
+    await h.client.call('chat.sessions.setModelBinding', { sessionId: sid, binding: 'agent:antigravity' });
+    const turn3Start = eventsOf(h.client, sid).length;
+    const rpcBefore = h.readLogs().filter(e => e.type === 'rpc').length;
+    await h.client.call('chat.prompt', { sessionId: sid, text: '换回来了' });
+    await waitFor('换回 Antigravity 的回合结束', () => eventsOf(h.client, sid).slice(turn3Start).some(e => e.kind === 'turnEnd'));
+    const methods = h.readLogs().filter(e => e.type === 'rpc').slice(rpcBefore).map(e => e.method);
+    expect(methods).toContain('session/new');
+    expect(methods).not.toContain('session/resume');
+    const lastPrompt = h.readLogs().filter(e => e.type === 'rpc' && e.method === 'session/prompt').at(-1);
+    expect(JSON.stringify(lastPrompt.params.prompt)).toContain('[NORMAL_SWITCH] 请继续总结上面结果');
   });
 
   it('权限四档：allow-once / allow-session（绝不发 allow_always）/ deny / 超时 reject_once / full 自动放行与 MCP 识别', async () => {
@@ -516,6 +533,9 @@ describe('Antigravity ACP 引擎（minisd 全链路集成）', () => {
 
     const replyText = eventsOf(h3.client, sid).filter(e => e.kind === 'textDelta').map(e => e.text).join('');
     expect(replyText).toContain('BLUE_BIRD');
+    // Windows 上库文件被开着的引擎占着时删不掉：先关第三代再删
+    h3.client.close();
+    await h3.handle.close({ graceMs: 1_500 });
     rmSync(h1.root, { recursive: true, force: true });
   });
 

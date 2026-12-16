@@ -10,6 +10,7 @@ import {
   ANTIGRAVITY_NOT_LOGGED_IN_MESSAGE,
   ANTIGRAVITY_PATH_SETTING_KEY,
   ANTIGRAVITY_RESUMED_WITH_HISTORY_NOTICE,
+  type AcpCommandView,
   type AcpConfigOptionView,
   type AntigravityLoginResult,
   type AntigravitySetConfigParams,
@@ -27,7 +28,7 @@ import type { PermissionGateway } from '../tools/types';
 import { AcpClient } from './client';
 import { AgyStatusProber, type AcpTestOverrides } from './env';
 import { buildAcpPromptBlocks, buildHistoryPrefix } from './prompt-content';
-import { AcpError, AcpRpcError, parseConfigOptions, presetToAgyMode, translateAcpError } from './protocol';
+import { AcpError, AcpRpcError, parseAvailableCommands, parseConfigOptions, presetToAgyMode, translateAcpError } from './protocol';
 import type { AcpRequestPermissionOutcome, AcpRequestPermissionParams, AcpSessionUpdatePayload } from './protocol-types';
 import type { AntigravitySessionStore } from './store';
 import { runAcpTurn, type AcpLoopEvent, type AcpTurnSteerApi } from './turn';
@@ -103,12 +104,21 @@ export class AcpSessionManager {
     });
   }
 
+  /** 最近一次会话给出的配置项（模型、思考档、模式）与斜杠命令，给设置页和模型按钮用（任务包 2）。 */
+  private lastConfigOptions: AcpConfigOptionView[] = [];
+  private lastCommands: AcpCommandView[] = [];
+
+  private rememberConfig(sessionId: string, options: AcpConfigOptionView[]): void {
+    this.configCache.set(sessionId, options);
+    this.lastConfigOptions = options;
+  }
+
   getUsage(sessionId: string): { used: number; size: number } | undefined {
     return this.live.get(sessionId)?.usage ?? this.usageCache.get(sessionId);
   }
 
   async status(force = false): Promise<AntigravityStatusResult> {
-    return this.prober.probe(force);
+    return { ...await this.prober.probe(force), configOptions: this.lastConfigOptions, commands: this.lastCommands };
   }
 
   async setPath(cliPath: string): Promise<AntigravitySetPathResult> {
@@ -122,7 +132,6 @@ export class AcpSessionManager {
 
   async login(): Promise<AntigravityLoginResult> {
     const client = new AcpClient({
-      sessionId: 'antigravity-auth',
       cwd: process.cwd(),
       configuredPath: this.deps.settings.get(ANTIGRAVITY_PATH_SETTING_KEY),
       procOpts: this.deps.getProcOpts(),
@@ -149,7 +158,7 @@ export class AcpSessionManager {
 
     const patch: { selectedModel?: string; thoughtLevel?: string; lastMode?: string } = {};
     if (configId === 'model') patch.selectedModel = value;
-    else if (configId === 'thought_level' || configId === 'thinking') patch.thoughtLevel = value;
+    else if (configId === 'thought_level') patch.thoughtLevel = value;
     else if (configId === 'mode') patch.lastMode = value;
 
     const liveEntry = this.live.get(sessionId);
@@ -157,7 +166,7 @@ export class AcpSessionManager {
       const updated = await liveEntry.client.setConfigOption(liveEntry.agySessionId, configId, value);
       if (updated.length > 0) {
         liveEntry.configOptions = updated;
-        this.configCache.set(sessionId, updated);
+        this.rememberConfig(sessionId, updated);
       }
       if (Object.keys(patch).length > 0) this.deps.store.upsert(sessionId, patch);
       return { ok: true, configOptions: liveEntry.configOptions };
@@ -177,7 +186,7 @@ export class AcpSessionManager {
           updated => {
             if (updated.length > 0) {
               entry.configOptions = updated;
-              this.configCache.set(entry.sessionId, updated);
+              this.rememberConfig(entry.sessionId, updated);
             }
             this.deps.store.upsert(entry.sessionId, { lastMode: targetMode });
           },
@@ -194,7 +203,16 @@ export class AcpSessionManager {
     this.live.get(sessionId)?.turnHooks?.onSteerArrived();
   }
 
-  async closeSession(sessionId: string, _reason = 'closed', opts?: { force?: boolean; timeoutMs?: number }): Promise<void> {
+  /**
+   * 这个会话接下来不经 AGY（换绑到普通模型、或这一条显式指定了别的模型）：关掉进程并丢掉 AGY 会话 id。
+   * 不丢的话再换回来会接上旧的 AGY 会话，中间普通模型那几轮它看不到；丢了就开新会话、带上 Deskminis 的记录。
+   */
+  async detach(sessionId: string): Promise<void> {
+    this.deps.store.clearAgySessionId(sessionId);
+    await this.closeSession(sessionId);
+  }
+
+  async closeSession(sessionId: string, opts?: { force?: boolean; timeoutMs?: number }): Promise<void> {
     const entry = this.live.get(sessionId);
     if (!entry) return;
     this.live.delete(sessionId);
@@ -202,7 +220,7 @@ export class AcpSessionManager {
   }
 
   async deleteSession(sessionId: string): Promise<void> {
-    await this.closeSession(sessionId, 'session-deleted');
+    await this.closeSession(sessionId);
     this.deps.store.delete(sessionId);
     this.configCache.delete(sessionId);
     this.usageCache.delete(sessionId);
@@ -244,7 +262,7 @@ export class AcpSessionManager {
     }
 
     // 3. 显式锁定 thought_level
-    const thoughtOpt = findConfigOption(options, ['thought_level', 'thinking']);
+    const thoughtOpt = findConfigOption(options, ['thought_level']);
     const desiredThought = saved?.thoughtLevel && thoughtOpt && optionHasValue(thoughtOpt, saved.thoughtLevel)
       ? saved.thoughtLevel
       : (thoughtOpt?.currentValue || thoughtOpt?.options[0]?.value);
@@ -276,7 +294,7 @@ export class AcpSessionManager {
         const updated = await existing.client.setConfigOption(existing.agySessionId, 'mode', targetMode);
         if (updated.length > 0) {
           existing.configOptions = updated;
-          this.configCache.set(sessionId, updated);
+          this.rememberConfig(sessionId, updated);
         }
         this.deps.store.upsert(sessionId, { lastMode: targetMode });
       }
@@ -302,8 +320,11 @@ export class AcpSessionManager {
             const parsed = parseConfigOptions((u as { configOptions?: unknown[] }).configOptions);
             if (parsed.length > 0) {
               liveEntry.configOptions = parsed;
-              this.configCache.set(sessionId, parsed);
+              this.rememberConfig(sessionId, parsed);
             }
+          }
+          if (u.sessionUpdate === 'available_commands_update') {
+            this.lastCommands = parseAvailableCommands((u as { availableCommands?: unknown }).availableCommands);
           }
           if (u.sessionUpdate === 'usage_update') {
             const us = u as { used?: unknown; size?: unknown };
@@ -364,7 +385,7 @@ export class AcpSessionManager {
       }
 
       configOptions = await this.applyInitialConfigOptions(client, agySessionId, sessionId, configOptions);
-      this.configCache.set(sessionId, configOptions);
+      this.rememberConfig(sessionId, configOptions);
 
       liveEntry = {
         sessionId,
@@ -431,7 +452,7 @@ export class AcpSessionManager {
       checkpointStore: this.deps.checkpointStore,
       signal: args.signal,
       cancelTimeoutMs: this.deps.overrides?.cancelTimeoutMs,
-      forceCloseClient: () => this.closeSession(args.sessionId, 'cancel-timeout', { force: true }),
+      forceCloseClient: () => this.closeSession(args.sessionId, { force: true }),
       onUsage: u => {
         liveSession.usage = u;
         this.usageCache.set(args.sessionId, u);
@@ -440,7 +461,7 @@ export class AcpSessionManager {
         const parsed = parseConfigOptions(raw);
         if (parsed.length > 0) {
           liveSession.configOptions = parsed;
-          this.configCache.set(args.sessionId, parsed);
+          this.rememberConfig(args.sessionId, parsed);
         }
       },
       onSessionTitleChanged: title => this.deps.onSessionTitleChanged?.(args.sessionId, title),

@@ -234,7 +234,7 @@ describe('附件映射、file:// URI 与 16k 历史拼接', () => {
     expect(blocks[2]).toMatchObject({ type: 'image', mimeType: 'image/png' });
     expect(blocks[3]).toMatchObject({ type: 'resource', resource: { mimeType: 'application/pdf' } });
     expect((blocks[3] as any).resource.blob).toBe(Buffer.from('%PDF-1.4\n', 'utf8').toString('base64'));
-    expect(blocks[4]).toMatchObject({ type: 'resource', resource: { mimeType: 'text/markdown', text: '# hello 中文\n' } });
+    expect(blocks[4]).toMatchObject({ type: 'resource', resource: { mimeType: 'text/plain', text: '# hello 中文\n' } });
     expect(blocks[5]).toMatchObject({ type: 'text' });
     expect((blocks[5] as any).text).toContain('huge.txt');
     expect(blocks[6]).toMatchObject({ type: 'text' });

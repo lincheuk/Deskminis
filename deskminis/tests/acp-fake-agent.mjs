@@ -523,6 +523,7 @@ function handleMessage(msg) {
         configOptions: makeConfigOptions(cfg),
       },
     });
+    sendUpdate(sessionId, { sessionUpdate: 'available_commands_update', availableCommands: [{ name: 'usage', description: '查看用量' }] });
     return;
   }
 
@@ -556,7 +557,7 @@ function handleMessage(msg) {
     const cfg = liveSessions.get(sessionId) || { mode: 'auto', model: 'gemini-2.5-pro', thoughtLevel: 'medium' };
     if (params.configId === 'mode') cfg.mode = params.value;
     else if (params.configId === 'model') cfg.model = params.value;
-    else if (params.configId === 'thought_level' || params.configId === 'thinking') cfg.thoughtLevel = params.value;
+    else if (params.configId === 'thought_level') cfg.thoughtLevel = params.value;
     liveSessions.set(sessionId, cfg);
     const st = readState();
     if (st.sessions && st.sessions[sessionId]) {
