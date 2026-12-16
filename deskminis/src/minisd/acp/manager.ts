@@ -284,7 +284,9 @@ export class AcpSessionManager {
     resumedFromMissingNotice: boolean;
   }> {
     const existing = this.live.get(sessionId);
-    if (existing && existing.client.isAlive) {
+    // 会话换了工作区：关掉旧进程，下面用新目录 resume（agy 的 cwd 只在起进程和 session/new、resume 时给）
+    if (existing && existing.client.isAlive && existing.cwd !== cwd) await this.closeSession(sessionId);
+    else if (existing && existing.client.isAlive) {
       const targetMode = presetToAgyMode(this.deps.getPreset());
       const saved = this.deps.store.get(sessionId);
       if (saved?.lastMode !== targetMode) {
@@ -447,6 +449,7 @@ export class AcpSessionManager {
       recorder: args.recorder,
       gateway: this.deps.gateway,
       checkpointStore: this.deps.checkpointStore,
+      cwd: liveSession.cwd,
       signal: args.signal,
       cancelTimeoutMs: this.deps.overrides?.cancelTimeoutMs,
       forceCloseClient: () => this.closeSession(args.sessionId, { force: true }),

@@ -150,6 +150,11 @@ export interface ExtractedDiff {
   newText: string;
 }
 
+/** agy 1.5.31 在 Windows 上报的 diff 路径是 `/C:/Users/...`（真机实测），去掉开头的斜杠才是本机路径；locations 的路径同样过一遍。 */
+export function agyPathToLocal(p: string, platform: string = process.platform): string {
+  return platform === 'win32' && /^\/[A-Za-z]:[\\/]/.test(p) ? p.slice(1) : p;
+}
+
 export function extractToolDiffs(content: unknown): ExtractedDiff[] {
   if (!Array.isArray(content)) return [];
   const diffs: ExtractedDiff[] = [];
@@ -161,7 +166,7 @@ export function extractToolDiffs(content: unknown): ExtractedDiff[] {
     const oldText = typeof o.oldText === 'string'
       ? o.oldText
       : o.oldText === null || o.oldText === undefined ? null : String(o.oldText);
-    diffs.push({ path: o.path, oldText, newText: o.newText });
+    diffs.push({ path: agyPathToLocal(o.path), oldText, newText: o.newText });
   }
   return diffs;
 }
@@ -222,7 +227,7 @@ export function mapAcpPermissionRequest(
   const acpKind = typeof tc.kind === 'string' ? tc.kind.trim().toLowerCase() : 'other';
   const title = typeof tc.title === 'string' && tc.title.trim() ? tc.title.trim() : (rawName || acpKind);
   const firstLocation = Array.isArray(tc.locations) && typeof tc.locations[0]?.path === 'string'
-    ? tc.locations[0].path
+    ? agyPathToLocal(tc.locations[0].path)
     : undefined;
   const diffs = extractToolDiffs(tc.content);
   const firstDiff = diffs[0];

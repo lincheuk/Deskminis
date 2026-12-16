@@ -539,23 +539,46 @@ describe('Antigravity ACP 引擎（minisd 全链路集成）', () => {
     rmSync(h1.root, { recursive: true, force: true });
   });
 
+  it('会话换了工作区：关掉旧 agy 进程，用新目录 resume 同一个 AGY 会话', async () => {
+    const h = await setupMinisdWithFakeAgy();
+    const sid = await createAntigravitySession(h.client, h.workspace);
+    await h.client.call('chat.prompt', { sessionId: sid, text: '第一轮' });
+    await waitFor('第一轮结束', () => eventsOf(h.client, sid).filter(e => e.kind === 'turnEnd').length === 1);
+
+    const ws2 = join(h.root, 'workspace2');
+    mkdirSync(ws2, { recursive: true });
+    expect((await h.client.call('workspace.set', { sessionId: sid, root: ws2 })).error).toBeUndefined();
+    await h.client.call('chat.prompt', { sessionId: sid, text: '第二轮' });
+    await waitFor('第二轮结束', () => eventsOf(h.client, sid).filter(e => e.kind === 'turnEnd').length === 2);
+
+    const logs = h.readLogs();
+    expect(logs.filter(e => e.type === 'spawn' && e.argv.includes('acp'))).toHaveLength(2);
+    const agySid = readDb<{ agy_session_id: string }>(h.root, 'SELECT agy_session_id FROM antigravity_sessions WHERE session_id=?', sid)[0]?.agy_session_id;
+    const resume = logs.find(e => e.type === 'rpc' && e.method === 'session/resume');
+    expect(resume?.params).toEqual({ sessionId: agySid, cwd: ws2, mcpServers: [] });
+    expect(logs.filter(e => e.type === 'rpc' && e.method === 'session/new')).toHaveLength(1);
+  });
+
   it('ACP completed diff（修改 CRLF 文件 + 新建文件）自动进 file_checkpoints 并支持一键回滚恢复', async () => {
     const h = await setupMinisdWithFakeAgy();
     const sid = await createAntigravitySession(h.client, h.workspace);
     const modPath = join(h.workspace, 'existing.txt');
     const newPath = join(h.workspace, 'created.txt');
+    const outsidePath = join(h.root, 'agy-own-plan.md');
     const originalContent = '第一行\r\n第二行原文\r\n';
     writeFileSync(modPath, originalContent, 'utf8');
 
     await h.client.call('chat.prompt', {
       sessionId: sid,
-      text: `[CHECKPOINT_DIFF] target=${modPath} created=${newPath}`,
+      text: `[CHECKPOINT_DIFF] target=${modPath} created=${newPath} outside=${outsidePath}`,
     });
     await waitFor('写 diff 回合完成', () => eventsOf(h.client, sid).some(e => e.kind === 'turnEnd'));
 
     expect(readFileSync(modPath, 'utf8')).toContain('edited-by-agy');
     expect(readFileSync(newPath, 'utf8')).toBe('brand-new-file\n');
+    expect(existsSync(outsidePath)).toBe(true);
 
+    // 工作区外的写入（agy 自己的计划文件）不进改动记录；Windows 上假代理按真 agy 的 /C:/... 写法报路径
     const listRes = (await h.client.call('checkpoints.list', { sessionId: sid })).result as { groups: { changes: any[] }[] };
     const listed = listRes.groups.flatMap(g => g.changes);
     expect(listed.length).toBe(2);

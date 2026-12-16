@@ -15,6 +15,7 @@ import { AntigravitySessionStore } from '../src/minisd/acp/store';
 import { buildAgyEnv, resolveAgyBinary, STRIPPED_GOOGLE_ENV_KEYS } from '../src/minisd/acp/env';
 import {
   AcpRpcError,
+  agyPathToLocal,
   mapAcpPermissionRequest,
   parseConfigOptions,
   pickAcpPermissionOutcome,
@@ -172,6 +173,14 @@ describe('ACP 协议映射、配置项兼容与权限桥', () => {
     const err = translateAcpError(new AcpRpcError(-32000, 'Authentication required'));
     expect(err.code).toBe(ANTIGRAVITY_ERROR_CODES.authRequired);
     expect(err.message).toBe(ANTIGRAVITY_NOT_LOGGED_IN_MESSAGE);
+  });
+
+  it('agyPathToLocal 只在 Windows 上去掉 agy 报的 /C:/ 开头的斜杠', () => {
+    expect(agyPathToLocal('/C:/Users/a/b.txt', 'win32')).toBe('C:/Users/a/b.txt');
+    expect(agyPathToLocal('/d:\\x\\y.txt', 'win32')).toBe('d:\\x\\y.txt');
+    expect(agyPathToLocal('C:\\Users\\a.txt', 'win32')).toBe('C:\\Users\\a.txt');
+    expect(agyPathToLocal('/C:/Users/a/b.txt', 'linux')).toBe('/C:/Users/a/b.txt');
+    expect(agyPathToLocal('/home/a/b.txt', 'linux')).toBe('/home/a/b.txt');
   });
 
   it('presetToAgyMode 仅在 plan 档传 plan，其余传 default', () => {

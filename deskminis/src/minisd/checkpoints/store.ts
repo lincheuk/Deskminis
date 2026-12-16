@@ -697,6 +697,9 @@ export class CheckpointStore implements FileCheckpointer {
     try {
       const real = realPathOf(p.requestedPath, this.opts.path);
       const pathKey = pathKeyOf(real, this.opts.path);
+      // 只记工作区里的文件：agy 每轮还会往它自己的目录写计划之类的文件，记进来就成了用户能「撤销」的改动
+      const wsKey = pathKeyOf(realPathOf(p.workspace, this.opts.path), this.opts.path);
+      if (pathKey !== wsKey && !pathKey.startsWith(wsKey.endsWith('/') ? wsKey : `${wsKey}/`)) return undefined;
       const st = this.io.lstat(real);
       if (st === undefined || st.kind !== 'file' || Number(st.sig.size) > this.maxFileBytes) return undefined;
       const read = this.io.readStable(real);
@@ -763,6 +766,8 @@ export interface ExternalCheckpointWrite {
   executionId?: string;
   toolUseId?: string;
   toolName: string;
+  /** agy 这个会话的工作目录；不在它下面的写入不记。 */
+  workspace: string;
   requestedPath: string;
   oldText: string | null | undefined;
   newText: string;

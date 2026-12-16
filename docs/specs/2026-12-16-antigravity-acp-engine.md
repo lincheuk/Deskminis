@@ -19,7 +19,7 @@
 
 - `initialize`:`protocolVersion: 1`,`clientInfo` 报 Deskminis 的名字和版本(版本取主进程传下来的 `DESKMINIS_APP_VERSION`),不声明文件、终端和提问能力。`agentInfo.version` 低于 1.5.31 就拒绝并提示升级。
 - 会话方法回 `-32000` 时报「没有登录 Antigravity」(错误码 `ANTIGRAVITY_AUTH_REQUIRED`)。`antigravity.login` 起一个临时的 `agy acp`,发 `authenticate`(`oauth-personal`),agy 自己开浏览器,Deskminis 只等结果。
-- 有存下的 AGY 会话 id 就 `session/resume`(重传 `cwd` 与 `mcpServers: []`)。回 `-32000` 时保留 id、报没登录(登录后还能接上原会话);回别的错误(实测找不到会话是 `-32603`)就丢掉 id、`session/new`,把 Deskminis 的记录按约 16k token(留最新的)拼在这条消息前面,并在对话里提示「原来的 Antigravity 会话已经不在,已用 Deskminis 的记录接上」。没有 id 时直接 `session/new`,有记录就带上。
+- 有存下的 AGY 会话 id 就 `session/resume`(重传 `cwd` 与 `mcpServers: []`)。回 `-32000` 时保留 id、报没登录(登录后还能接上原会话);回别的错误(实测找不到会话是 `-32603`)就丢掉 id、`session/new`,把 Deskminis 的记录按约 16k token(留最新的)拼在这条消息前面,并在对话里提示「原来的 Antigravity 会话已经不在,已用 Deskminis 的记录接上」。没有 id 时直接 `session/new`,有记录就带上。会话换了工作区时关掉旧进程,用新目录 resume 同一个 AGY 会话。
 - 每次建好或接上会话,用 `session/set_config_option` 依次对齐 `mode`(规划档 `plan`,其余 `default`)、`model`、`thought_level`(按这个会话存下的选择,没有就用当前值),之后以 `config_option_update` 刷新。会话中途换档位就再切一次 `mode`。配置项的字段名认 ACP v1(`id` / `group`)和 v2 草案(`configId` / `groupId`)两种,模型选项扁平和分组都能解析。
 
 ## 事件与落库对照
@@ -58,7 +58,7 @@
 
 ## 改动记录
 
-`status` 为 completed、带 `type: "diff"` 的 `tool_call_update`(实测是整份文件的改前改后)经 `CheckpointStore.recordExternalWrite` 记成一条已应用的检查点:读磁盘上的当前内容,和 `newText` 对得上才记(只差换行符也算);磁盘是 CRLF、diff 是 LF 时改前内容按 CRLF 存;`oldText` 为 null 记为新建(恢复即删除)。内容存储、大小上限、恢复前的核对都复用现有的,右栏「改动」清单和恢复照常用。`run_command` 造成的改动没有 diff,不在内。
+`status` 为 completed、带 `type: "diff"` 的 `tool_call_update`(实测是整份文件的改前改后)经 `CheckpointStore.recordExternalWrite` 记成一条已应用的检查点:读磁盘上的当前内容,和 `newText` 对得上才记(只差换行符也算);磁盘是 CRLF、diff 是 LF 时改前内容按 CRLF 存;`oldText` 为 null 记为新建(恢复即删除)。只记工作区里的文件:agy 每轮还会往它自己的目录(`~/.gemini/antigravity-cli/brain/…`)写计划之类的文件,那些不算用户的改动。agy 1.5.31 在 Windows 上报的路径是 `/C:/Users/…`,先去掉开头的斜杠。内容存储、大小上限、恢复前的核对都复用现有的,右栏「改动」清单和恢复照常用。`run_command` 造成的改动没有 diff,不在内。
 
 ## 给界面用的接口(任务包 2 接)
 

@@ -315,6 +315,9 @@ async function handlePrompt(rpcId, params) {
     if (joinedText.includes('[CHECKPOINT_DIFF]')) {
       const targetMatch = /target=([^\s\n]+)/.exec(joinedText);
       const newMatch = /created=([^\s\n]+)/.exec(joinedText);
+      const outsideMatch = /outside=([^\s\n]+)/.exec(joinedText);
+      // 真 agy 在 Windows 上报的路径是 /C:/Users/... 这种写法
+      const agyPath = (p) => (process.platform === 'win32' ? `/${p.replace(/\\/g, '/')}` : p);
       if (targetMatch && newMatch) {
         const modPath = targetMatch[1];
         const newPath = newMatch[1];
@@ -330,7 +333,7 @@ async function handlePrompt(rpcId, params) {
           title: '编辑既有文件',
           kind: 'edit',
           status: 'in_progress',
-          locations: [{ path: modPath }],
+          locations: [{ path: agyPath(modPath) }],
           rawInput: { path: modPath },
         });
         sendUpdate(sessionId, {
@@ -340,7 +343,7 @@ async function handlePrompt(rpcId, params) {
           // 刻意传 LF diff 来测试对磁盘 CRLF 原文的对齐能力
           content: [{
             type: 'diff',
-            path: modPath,
+            path: agyPath(modPath),
             oldText: oldDisk.replace(/\r\n/g, '\n'),
             newText: nextDisk.replace(/\r\n/g, '\n'),
           }],
@@ -353,7 +356,7 @@ async function handlePrompt(rpcId, params) {
           title: '新建文件',
           kind: 'edit',
           status: 'in_progress',
-          locations: [{ path: newPath }],
+          locations: [{ path: agyPath(newPath) }],
           rawInput: { path: newPath },
         });
         sendUpdate(sessionId, {
@@ -362,11 +365,22 @@ async function handlePrompt(rpcId, params) {
           status: 'completed',
           content: [{
             type: 'diff',
-            path: newPath,
+            path: agyPath(newPath),
             oldText: null,
             newText: 'brand-new-file\n',
           }],
         });
+        if (outsideMatch) {
+          // 工作区外的写入（agy 自己的计划文件之类）
+          writeFileSync(outsideMatch[1], 'agy-own-plan\n', 'utf8');
+          sendUpdate(sessionId, { sessionUpdate: 'tool_call', toolCallId: 'tc-diff-3', name: 'write_file', title: '写计划', kind: 'edit', status: 'in_progress' });
+          sendUpdate(sessionId, {
+            sessionUpdate: 'tool_call_update',
+            toolCallId: 'tc-diff-3',
+            status: 'completed',
+            content: [{ type: 'diff', path: agyPath(outsideMatch[1]), oldText: null, newText: 'agy-own-plan\n' }],
+          });
+        }
       }
       sendUpdate(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '文件修改完成。' } });
       send({ jsonrpc: '2.0', id: rpcId, result: { stopReason: 'end_turn' } });

@@ -38,7 +38,6 @@ import type {
   AcpStopReason,
   AcpToolCallContent,
   AcpToolCallEvent,
-  AcpToolCallLocation,
 } from './protocol-types';
 
 const DEFAULT_TITLE = '新会话';
@@ -52,7 +51,6 @@ interface TrackedToolCall {
   rawOutput: unknown;
   inputJson: string;
   content: AcpToolCallContent[];
-  locations: AcpToolCallLocation[];
   status: 'pending' | 'in_progress' | 'completed' | 'failed';
   startedMs: number;
   messageId?: string;
@@ -94,6 +92,8 @@ export interface AcpTurnOptions {
   recorder: RunRecorder;
   gateway: PermissionGateway;
   checkpointStore?: CheckpointStore;
+  /** agy 这个会话的工作目录（改动记录只收它下面的文件）。 */
+  cwd: string;
   signal: AbortSignal;
   cancelTimeoutMs?: number;
   forceCloseClient: () => Promise<void>;
@@ -324,6 +324,7 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
           executionId: call.executionId,
           toolUseId: call.toolCallId,
           toolName: call.name,
+          workspace: opts.cwd,
           requestedPath: d.path,
           oldText: d.oldText,
           newText: d.newText,
@@ -483,7 +484,6 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
         rawOutput: ev.rawOutput,
         inputJson: serializeToolInput(ev.rawInput, title),
         content: Array.isArray(ev.content) ? [...ev.content] : [],
-        locations: Array.isArray(ev.locations) ? [...ev.locations] : [],
         status: ev.status ?? 'pending',
         startedMs: Date.now(),
         startedEmitted: false,
@@ -498,7 +498,6 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
       if (ev.rawInput !== undefined) call.rawInput = ev.rawInput;
       if (ev.rawOutput !== undefined) call.rawOutput = ev.rawOutput;
       if (Array.isArray(ev.content) && ev.content.length > 0) call.content = [...ev.content];
-      if (Array.isArray(ev.locations) && ev.locations.length > 0) call.locations = [...ev.locations];
       if (ev.status) call.status = ev.status;
       if (!call.startedEmitted) {
         call.inputJson = serializeToolInput(call.rawInput, call.title);
