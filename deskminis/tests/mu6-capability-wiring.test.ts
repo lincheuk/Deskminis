@@ -252,6 +252,10 @@ describe('本清单自守：别把清单写成一句空话', () => {
  *  注释里的方法名不算引用，.vue 只取 script / script setup；跨目录搬家不影响结论。
  *  动态方法和刻意没有 UI 的接口无法用这类静态集合证明，逐条记在下面并反向检查。 */
 const RPC_WITHOUT_LITERAL_UI: Record<string, string> = {
+  'antigravity.login': '任务包 1 引擎侧预留的 OAuth 登录启动接口，设置页按钮将在任务包 2 接入。',
+  'antigravity.session.setConfig': '任务包 1 引擎侧预留的会话模型与思考深度配置接口，输入栏控件将在任务包 2 接入。',
+  'antigravity.setPath': '任务包 1 引擎侧预留的手工指定 agy 路径接口，设置页表单将在任务包 2 接入。',
+  'antigravity.status': '任务包 1 引擎侧预留的 CLI 安装与登录态只读检查接口，设置页卡片将在任务包 2 接入。',
   'chat.input.cancel': 'InputQueue.vue 调 chat.changeInput，方法由 chat.input.${action} 动态组成；cancel 是合法 action。',
   // InputQueue.vue 取消编辑经 chat.resumeQueueInput 字面调用 chat.input.resume，无需动态例外。
   'modelgroup.get': '设置页由 modelgroup.list 取得完整组（id/name/memberIds），SecModelGroups.startEdit 直接从列表取组，无需另取单组。',

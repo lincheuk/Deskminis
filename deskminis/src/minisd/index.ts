@@ -117,6 +117,10 @@ import { ProcSupervisor } from './proc/owned';
 import { ProcLedger } from './store/proc-ledger';
 import { muteBrokenStdio, watchParent } from './proc/parent-watch';
 import { FilesService } from './files';
+import { isAgentBinding, isAntigravityBinding } from '../shared/antigravity';
+import { AntigravitySessionStore } from './acp/store';
+import { AcpSessionManager } from './acp/manager';
+import type { AcpTestOverrides } from './acp/env';
 
 export { SYSTEM_PROMPT } from './agent/system-prompt';
 
@@ -391,6 +395,7 @@ export type StartMinisdOpts = {
   reapWaitMs?: number; proc?: ProcOpts; toolLockWaitTimeoutMs?: number; checkpointIo?: FileIo;
   now?: () => number; tombstoneSeenTtlS?: number;
   eventRetention?: { maxEvents?: number; maxChars?: number };
+  acp?: AcpTestOverrides;
 };
 /** F11B：墓碑里的消息 id 列表保留多久（90 天）。到期只压掉列表，墓碑行与条数、摘要永远留着（ChatStore.compactTombstones）。 */
 export const TOMBSTONE_SEEN_TTL_S = 90 * 86400;
@@ -948,6 +953,20 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
   const reapWaitMs = opts?.reapWaitMs ?? REAP_WAIT_MS;
   /** 关停已开始（W1b-5）：close() 的第一步置真，此后 chat.prompt 与定时任务一律拒绝——
    *  否则 close 正在等旧 run 收尾时又起一个新 run，它不在等待名单里，会在关库之后照写不误。 */
+  const antigravityStore = new AntigravitySessionStore(db, opts?.now ? () => opts.now!() / 1000 : undefined);
+  const acpManager = new AcpSessionManager({
+    store: antigravityStore,
+    settings,
+    chat,
+    checkpointStore,
+    gateway,
+    getPreset: () => settings.get(PERMISSION_PRESET_KEY) ?? 'ask',
+    getProcOpts: () => procOpts,
+    overrides: opts?.acp,
+    onSessionTitleChanged: () => rpc.broadcast('chat.sessions.changed', {}),
+    warn: (msg, e) => console.warn(msg, e),
+  });
+
   let closing = false;
   const inputController = createInputController({
     inbox: inputQueue, chat, ledger: runLedger, sessionId: assertSessionId,
@@ -955,6 +974,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
     launch: (p, claim) => rawChatPrompt(p, undefined, undefined, claim),
     broadcast: (method, params) => rpc.broadcast(method, params),
     validateAttachments: p => assertAttachments(paths.sessionBucket(p.sessionId, 'attachments'), p.attachments ?? []),
+    onSteer: sid => acpManager.notifySteer(sid),
   });
   /** 停下一个会话的 run 并等它收尾（W1b-4）：先把它挂着的权限卡了结，再 abort，再等收尾 promise 与超时赛跑。
    *  返回 true = 已停下（或本来就没在跑）；false = 超时仍未收尾。删除用它，close() 以后复用（W1b-5）。 */
@@ -1206,6 +1226,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       terminals.dispose(sessionId);
       // 会话的 agent shell 连同子进程树一起回收（W1b-1 的 dispose(sessionId)），否则删了会话它还在后台开着
       shells.dispose(sessionId);
+      void acpManager.deleteSession(sessionId);
       liveRecovery.delete(sessionId); // F03：恢复说明随会话清掉
       chat.deleteSession(sessionId);
       // 别的窗口靠这条广播重拉左栏
@@ -1227,6 +1248,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       chat.purgeRetained(sessionId);
       terminals.dispose(sessionId);
       shells.dispose(sessionId);
+      void acpManager.deleteSession(sessionId);
       return { ok: true };
     },
     // 显式恢复：产生更高的偶数版本并同步出去，其它设备按版本接受（普通旧副本不带版本，仍被拒收）。
@@ -1258,7 +1280,9 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
     },
     'chat.sessions.setModelBinding': (p: { sessionId: string; binding?: string }) => {
       const sessionId = assertSessionId(p.sessionId);
+      const prev = chat.getSession(sessionId)?.modelBinding;
       chat.setModelBinding(sessionId, p.binding);
+      if (isAntigravityBinding(prev) && !isAntigravityBinding(p.binding)) void acpManager.detach(sessionId);
       return { ok: true };
     },
     // ── H1 文本选区注释（免批：本地会话数据操作，与 rename 同级；变更广播供多窗口一致）──
@@ -1371,40 +1395,46 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       if (!inputClaim && inputQueue.hasUnconsumed(sessionId)) throw Error('会话有待发送输入，请先继续或取消队列');
       if (inFlight.has(sessionId)) throw new Error('该会话正在运行中，请等待完成或取消');
 
-      // ── 链式解析 provider + fallbackChain（F01：每个槽位带上它配置实例的运行时规格）──
-      let provider!: AgentProvider;
+      // ── 识别智能体绑定（agent:*）或链式解析 provider + fallbackChain（F01）──
+      const session = chat.getSession(sessionId);
+      const binding = session?.modelBinding;
+      const useAntigravity = !p.modelGroupId && !p.providerId && isAntigravityBinding(binding);
+      if (!p.modelGroupId && !p.providerId && !useAntigravity && isAgentBinding(binding)) {
+        throw new Error(`未识别的智能体绑定: ${binding}`);
+      }
+      // 绑定是 Antigravity、这一条却显式指定了别的模型：这几轮 AGY 看不到，下次走 AGY 时开新会话带记录
+      if (!useAntigravity && isAntigravityBinding(binding)) void acpManager.detach(sessionId);
+
+      let provider: AgentProvider | undefined;
       let fallbackChain: (ProviderSlot & { instanceId?: string })[] = [];
       let primaryLabel: string | undefined; // 首个 slot 的真名：进 fallback 事件与能力提示
-      let primaryRuntime!: RuntimeModel;
-      const useGroup = (gid: string): void => {
-        const members = providers.resolveGroupMembers(gid);
-        if (members.length === 0) throw new Error('模型组无可用成员');
-        provider = fakeEnabled ? new FakeProvider() : members[0].instantiate();
-        primaryLabel = slotLabel(members[0].instance);
-        primaryRuntime = runtimeOf(members[0].instance);
-        fallbackChain = members.slice(1).map(m => ({
-          provider: fakeEnabled ? new FakeProvider() : m.instantiate(), label: slotLabel(m.instance), instanceId: m.instance.id, runtime: runtimeOf(m.instance),
-        }));
-      };
-      const useProvider = (pid: string): void => {
-        if (fakeEnabled && pid === '__fake__') { provider = new FakeProvider(); primaryRuntime = fakeRuntime(); return; }
-        provider = providers.instantiate(pid); // 查无 / 缺密钥照旧当场抛错
-        const inst = providers.get(pid)!;
-        primaryLabel = slotLabel(inst);
-        primaryRuntime = runtimeOf(inst);
-      };
+      let primaryRuntime: RuntimeModel | undefined;
+      if (!useAntigravity) {
+        const useGroup = (gid: string): void => {
+          const members = providers.resolveGroupMembers(gid);
+          if (members.length === 0) throw new Error('模型组无可用成员');
+          provider = fakeEnabled ? new FakeProvider() : members[0].instantiate();
+          primaryLabel = slotLabel(members[0].instance);
+          primaryRuntime = runtimeOf(members[0].instance);
+          fallbackChain = members.slice(1).map(m => ({
+            provider: fakeEnabled ? new FakeProvider() : m.instantiate(), label: slotLabel(m.instance), instanceId: m.instance.id, runtime: runtimeOf(m.instance),
+          }));
+        };
+        const useProvider = (pid: string): void => {
+          if (fakeEnabled && pid === '__fake__') { provider = new FakeProvider(); primaryRuntime = fakeRuntime(); return; }
+          provider = providers.instantiate(pid); // 查无 / 缺密钥照旧当场抛错
+          const inst = providers.get(pid)!;
+          primaryLabel = slotLabel(inst);
+          primaryRuntime = runtimeOf(inst);
+        };
 
-      if (p.modelGroupId) {
-        // 显式指定模型组
-        useGroup(p.modelGroupId);
-      } else if (p.providerId) {
-        // 显式指定单 provider（M1 既有行为）
-        useProvider(p.providerId);
-      } else {
-        // 从会话绑定解析
-        const session = chat.getSession(sessionId);
-        const binding = session?.modelBinding;
-        if (binding?.startsWith('group:')) {
+        if (p.modelGroupId) {
+          // 显式指定模型组
+          useGroup(p.modelGroupId);
+        } else if (p.providerId) {
+          // 显式指定单 provider（M1 既有行为）
+          useProvider(p.providerId);
+        } else if (binding?.startsWith('group:')) {
           useGroup(binding.slice('group:'.length));
         } else if (binding?.startsWith('provider:')) {
           useProvider(binding.slice('provider:'.length));
@@ -1423,34 +1453,39 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
           if (!defaultId) throw new Error('尚未配置任何模型 provider，请先在设置中添加');
           useProvider(defaultId);
         }
-      }
 
-      // F01 发送前检查：这条消息至少要有一个槽位接得住（输出文本；本条带图片时收图片）。都接不了就当场拒绝——
-      // 用户消息还没落库、一次请求都没发，渲染端把草稿交还给输入框；不会把图片悄悄丢掉再发。
-      // 主槽位接不了而组里后面有接得住的：放行，循环开头按能力切过去（fallback cause:'capability'，不改绑会话）。
-      const chain = [{ label: primaryLabel ?? `当前模型(${provider.modelId})`, runtime: primaryRuntime }, ...fallbackChain.map(s => ({ label: s.label, runtime: s.runtime! }))];
-      // 只数图片：其它文件不进请求（循环把它们换成一句指路的文字），不收图片的模型照样接得住
-      const currentImages = attachments.filter(rel => mimeFromPath(rel) !== undefined).length;
-      const blocks = chain.map(s => planSlot(s.runtime, 'off', { currentImages, historyImages: 0 }, s.label).blocked);
-      if (blocks.every(b => b !== undefined)) {
-        const noText = chain.every(s => planSlot(s.runtime, 'off', { currentImages: 0, historyImages: 0 }, s.label).blocked !== undefined);
-        const hint = noText
-          ? '请改用能输出文本的对话模型'
-          : '可以移除图片后重发、改用支持图片输入的模型；如确认该接入能收图片，可在「设置 → 模型 → 编辑 → 手动修正」把图片输入标为支持';
-        throw new Error(`${blocks.length === 1 ? blocks[0] : `模型组里没有能接这条消息的模型：${blocks.join('；')}`}。消息未发送，${hint}`);
+        // F01 发送前检查：这条消息至少要有一个槽位接得住（输出文本；本条带图片时收图片）。都接不了就当场拒绝——
+        // 用户消息还没落库、一次请求都没发，渲染端把草稿交还给输入框；不会把图片悄悄丢掉再发。
+        // 主槽位接不了而组里后面有接得住的：放行，循环开头按能力切过去（fallback cause:'capability'，不改绑会话）。
+        const chain = [{ label: primaryLabel ?? `当前模型(${provider!.modelId})`, runtime: primaryRuntime! }, ...fallbackChain.map(s => ({ label: s.label, runtime: s.runtime! }))];
+        // 只数图片：其它文件不进请求（循环把它们换成一句指路的文字），不收图片的模型照样接得住
+        const currentImages = attachments.filter(rel => mimeFromPath(rel) !== undefined).length;
+        const blocks = chain.map(s => planSlot(s.runtime, 'off', { currentImages, historyImages: 0 }, s.label).blocked);
+        if (blocks.every(b => b !== undefined)) {
+          const noText = chain.every(s => planSlot(s.runtime, 'off', { currentImages: 0, historyImages: 0 }, s.label).blocked !== undefined);
+          const hint = noText
+            ? '请改用能输出文本的对话模型'
+            : '可以移除图片后重发、改用支持图片输入的模型；如确认该接入能收图片，可在「设置 → 模型 → 编辑 → 手动修正」把图片输入标为支持';
+          throw new Error(`${blocks.length === 1 ? blocks[0] : `模型组里没有能接这条消息的模型：${blocks.join('；')}`}。消息未发送，${hint}`);
+        }
       }
 
       // F01：推理档位交给循环按每个槽位各自钳制 / 映射（降级后不沿用主模型的参数）；这里只认四个合法值，其余按关处理
       // （旧实现把任意字符串原样传下去，档位表查不到时预算算成 NaN）
       const requestedThinking: ThinkingLevel = p.thinkingLevel === 'low' || p.thinkingLevel === 'medium' || p.thinkingLevel === 'high' || p.thinkingLevel === 'xhigh' || p.thinkingLevel === 'max' ? p.thinkingLevel : 'off';
 
-      // 记忆注入（设计 §3.4：每轮系统提示注入 GLOBAL/SOUL/日志）+ 工具过滤（memory_enabled=false 时排除记忆工具）
-      const session = chat.getSession(sessionId);
       // M4 Task 2：systemPrompt 是工厂函数（决策点 3 方案 a）——每轮用当前 activeSlot.provider.modelId 调工厂。
       // F02：工厂提成 promptFactoryFor（chat.contextInfo 共用），返回稳定段与动态段两段
       const memoryEnabled = session?.memoryEnabled ?? true;
       const promptFactory = promptFactoryFor(sessionId);
       let excludedToolNames = memoryEnabled ? undefined : new Set<string>(MEMORY_TOOL_NAMES);
+
+      // Antigravity 分支在本轮 user 消息落库前取一份有效历史与首轮判定，用于 resume 失效或切换会话时接续上下文
+      const existingMessagesForAcp = useAntigravity ? chat.listMessages(sessionId) : [];
+      const isFirstTurnForAcp = existingMessagesForAcp.length === 0;
+      const historyBeforeUser = useAntigravity
+        ? compactEngine.buildEffectiveHistory(existingMessagesForAcp, chat.getLatestCompactMarker(sessionId))
+        : [];
 
       // 从这里到 IIFE 启动之间除 ensureForRun 外没有 await：占位原子性靠守卫到 add 之间
       // 全同步保证（并发第二发在守卫处被拒，不会双跑）；ensureForRun 不抛（单台失败内部消化）。
@@ -1529,14 +1564,15 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       };
       const cancelledEnd = (detail?: string): RunEnd => ({ state: 'cancelled', reason: cancelCauseOf(controller.signal), detail });
       try {
-        // D5 MCP 接线：run 开始连接 enabled server（已连接/未 stale 的台秒回），工具动态进注册表。
-        // 会话禁用的 MCP 台：工具表剔除第一层（第二层是调用层硬执行——工具若因竞态仍在表内也会被拒）。
-        await mcpManager.ensureForRun();
-        // 连 MCP 期间被删除 / 取消了：不落 user 消息（会话可能正等着被删，落了就是孤儿行），直接收尾
-        if (controller.signal.aborted) throw new Error('会话已取消');
-        const mcpExcluded = mcpManager.excludedToolNames(sessionId);
-        if (mcpExcluded.size > 0) {
-          excludedToolNames = excludedToolNames ? new Set([...excludedToolNames, ...mcpExcluded]) : mcpExcluded;
+        // D5 MCP 接线：仅普通模型走本地 MCP；Antigravity 分支的 MCP 在任务包 3 接入，目前传 mcpServers: []
+        if (!useAntigravity) {
+          await mcpManager.ensureForRun();
+          // 连 MCP 期间被删除 / 取消了：不落 user 消息（会话可能正等着被删，落了就是孤儿行），直接收尾
+          if (controller.signal.aborted) throw new Error('会话已取消');
+          const mcpExcluded = mcpManager.excludedToolNames(sessionId);
+          if (mcpExcluded.size > 0) {
+            excludedToolNames = excludedToolNames ? new Set([...excludedToolNames, ...mcpExcluded]) : mcpExcluded;
+          }
         }
         // 落库 user 消息：文本非空才落 text part（空文本+附件时不产空 text block），
         // 每个附件一枚 mediaRef part（文件本体留在附件桶，永不落库）。请求侧由 loop 处理：图片合成 base64，
@@ -1582,13 +1618,25 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
         // 与 pendingRebind 分开记：那个只认第一次降级（绑定只改一次），这个得跟到最后一跳。
         let activeProvider = provider;
         let activeCatalogProviderId = primaryRuntime?.endpoint.catalogProviderId;
-        // 子代理从父链里这次运行没因故障离开过的槽位起跑（见 childSlots）
-        const forChild = childSlots({ provider, primaryRuntime, primaryLabel, fallbackChain });
+        // 子代理从父链里这次运行没因故障离开过的槽位起跑（见 childSlots）；Antigravity 分支暂不接子代理
+        const forChild = !useAntigravity && provider
+          ? childSlots({ provider, primaryRuntime, primaryLabel, fallbackChain })
+          : undefined;
         // 执行隔离：开了命令隔离时，文件工具读写沙箱之外的位置每次都问（完全访问也问），「不许读」的位置由这里给。子代理用同一个
         const sandboxNoRead = (): readonly string[] | undefined => shells.sandboxed ? wantedSensitive(sensitiveListing(), true) : undefined;
-        try {
-          for await (const event of runAgentLoop(chat, {
-            sessionId, provider, tools,
+        const recorder = createRunRecorder(runLedger, run.ref, { signal: controller.signal, offload: offloadEngine });
+        const steerApi = {
+          admit: (append: (text: string) => { id: string }) => {
+            const inputs = inputQueue.admitSteers(sessionId, run.ref.runId, input => append(input.text));
+            if (inputs.length) inputController.changed(sessionId);
+            return inputs;
+          },
+          hasPending: () => inputQueue.pendingSteers(sessionId, run.ref.runId),
+          delivered: (ids: ReadonlySet<string>) => { if (inputQueue.delivered(sessionId, ids)) inputController.changed(sessionId); },
+        };
+        const startNormalLoop = () => {
+          return runAgentLoop(chat, {
+            sessionId, provider: provider!, tools,
             toolContext: {
               sessionId, paths, permissions: gateway,
               // F08：写前检查点的保存方。内置文件 / Office 写入在落盘之前先经它存下原始字节；存不下就不写
@@ -1605,7 +1653,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
               runSubagent: call => runSubagent({
                 store: chat, sessionId, paths, permissions: gateway, sandboxNoRead, signal: controller.signal,
                 systemPrompt: ctx => subagentSystemPrompt(buildDisciplineBlock(ctx.modelId, providers.getPromptConfig().discipline ?? {}), buildAssistantBlock(assistantOf(sessionId))),
-                loop: { ...forChild.current(), tools, scheduler: toolScheduler, thinkingLevel: requestedThinking, contextPolicy, compactEngine, offloadEngine },
+                loop: { ...forChild!.current(), tools, scheduler: toolScheduler, thinkingLevel: requestedThinking, contextPolicy, compactEngine, offloadEngine },
                 emit: frame => emitRunEvent(run.ref, frame),
               }, call),
             },
@@ -1619,22 +1667,36 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
             fallbackChain, primaryLabel,
             contextPolicy, compactEngine, offloadEngine, excludedToolNames,
             scheduler: toolScheduler,
-            inputQueue: {
-              admit: append => {
-                const inputs = inputQueue.admitSteers(sessionId, run.ref.runId, input => append(input.text));
-                if (inputs.length) inputController.changed(sessionId);
-                return inputs;
-              },
-              hasPending: () => inputQueue.pendingSteers(sessionId, run.ref.runId),
-              delivered: ids => { if (inputQueue.delivered(sessionId, ids)) inputController.changed(sessionId); },
-            },
+            inputQueue: steerApi,
             // F02：单次请求实际发出的 max_tokens 由循环按预算定（偏好、模型上限、剩余空间三者的最小值）；
             // 每次发请求前把那份预算交出来，运行中的上下文条显示的就是它
             ...(outputPreference !== undefined ? { outputPreference } : {}),
             onRequestBudget: b => { liveBudgets.set(sessionId, b); auditCompaction(b); },
             // F05：运行记录器——执行意图先落账再调工具，结果在调用落定时提交，结果消息与「已交付」同一事务
-            recorder: createRunRecorder(runLedger, run.ref, { signal: controller.signal, offload: offloadEngine }),
-          })) {
+            recorder,
+          });
+        };
+        const eventSource = useAntigravity
+          ? acpManager.runTurn({
+              sessionId,
+              runId: run.ref.runId,
+              cwd: paths.workspaceOf(sessionId),
+              attachmentsDir: paths.sessionBucket(sessionId, 'attachments'),
+              text,
+              attachments,
+              attachmentNames,
+              firstAttachmentName: attachments.length > 0
+                ? (attachmentNames?.[attachments[0]] ?? localAttachmentNameOf(attachments[0]))
+                : undefined,
+              historyBeforeUser,
+              isFirstTurn: isFirstTurnForAcp,
+              recorder,
+              signal: controller.signal,
+              steer: steerApi,
+            })
+          : startNormalLoop();
+        try {
+          for await (const event of eventSource) {
             // fallback 事件：记下候选 instanceId，但不立即改写——等该 slot 真正跑通（turnEnd）才落库。
             // F01：因能力不符换槽位（cause:'capability'，比如这一轮带图片而主模型不收图片）不是故障，不改绑——
             // 下一条不带图片的消息仍该先给主模型。F01R：只排除那一条事件不够——按能力换到的成员随后故障降级时，
@@ -1653,7 +1715,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
               if (target?.instanceId) pendingRebind = target.instanceId;
             }
             if (event.kind === 'fallback') {
-              forChild.fallback(event);
+              forChild?.fallback(event);
               const at = fallbackChain.findIndex(s => s.label === event.to);
               if (at >= 0) {
                 const slot = fallbackChain[at];
@@ -1670,8 +1732,10 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
               // 那次广播顺手掩盖，第二回合起的降级才露馅。
               rpc.broadcast('chat.sessions.changed', {});
             }
-            // 首回合结束即取名（内部自查标题是否仍是默认值，多轮会话不会重复发请求）
-            if (event.kind === 'turnEnd') void autoTitle(sessionId, p.text, activeProvider, activeCatalogProviderId);
+            // 首回合结束即取名（Antigravity 由引擎自身 session_info_update 或首句截断处理，不发取标题请求）
+            if (event.kind === 'turnEnd' && !useAntigravity && activeProvider) {
+              void autoTitle(sessionId, p.text, activeProvider, activeCatalogProviderId);
+            }
             // W1b-4（cross.md corrections / missing）：loop 失败是 yield error 事件后正常返回，不 throw——
             // 下面的 catch 对 provider 失败、「已取消」「所有模型均不可用」都不触发，runErr 恒为 undefined，
             // 定时任务就把失败的运行记成 ok。loop 的每个 error 事件之后都立即 return，记最后一个即终态。
@@ -1976,9 +2040,23 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       const prev = settings.get(PERMISSION_PRESET_KEY) ?? 'ask';
       gateway.applyPreset(preset);
       settings.set(PERMISSION_PRESET_KEY, preset);
+      void acpManager.onPermissionPresetChanged(preset);
       // 审计带新旧值：切到「完全访问」是高风险动作，未来排查「谁放行了什么」要有据可查
       audit.append('permission.preset', { preset, prev });
       return { ok: true, preset };
+    },
+    // ---- Antigravity ACP 引擎只读状态、路径配置、OAuth 登录与会话参数（供任务包 2 前端使用）----
+    'antigravity.status': (p?: { force?: boolean }) => acpManager.status(p?.force === true),
+    'antigravity.setPath': (p: { path: unknown }) => {
+      if (typeof p?.path !== 'string') throw new Error('path 必须是字符串');
+      return acpManager.setPath(p.path);
+    },
+    'antigravity.login': () => acpManager.login(),
+    'antigravity.session.setConfig': (p: { sessionId: unknown; configId: unknown; value: unknown }) => {
+      const sessionId = assertSessionId(p?.sessionId);
+      if (typeof p?.configId !== 'string' || !p.configId.trim()) throw new Error('configId 不能为空');
+      if (typeof p?.value !== 'string') throw new Error('value 必须是字符串');
+      return acpManager.setSessionConfig({ sessionId, configId: p.configId, value: p.value });
     },
     // ---- M2d: terminal.* + files.* + chat.contextInfo（水位条小型 RPC）----
     // F09：进程树的只读快照（本代未结束的树 + 最近结束的）。只有 PID、会话 id、服务器名与状态，没有命令文本与环境
@@ -2005,7 +2083,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
     //  修剪保留最近若干条，这两处循环都把正在发送的那条算在内，推算时垫一条占位的下一条用户消息来对齐。
     //  两者之差只有：还没发的那条用户消息本身（推算按不带图的文字算）、运行期的临时内容（续写提示、空响应提醒、推理预算加成）、
     //  MCP 是否已连接，以及压缩——付费的摘要请求不在推算里模拟，循环真压缩了的话实际请求只会更小。
-    'chat.contextInfo': (p: { sessionId: string }): ContextInfo => {
+    'chat.contextInfo': (p: { sessionId: string }): ContextInfo | null => {
       const sid = assertSessionId(p.sessionId);
       const history = chat.listMessages(sid);
       // F11B: retained copies remain hidden until explicit restoration.
@@ -2021,6 +2099,15 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
       };
       let slot: { runtime: RuntimeModel; label: string } | undefined;
       const binding = chat.getSession(sid)?.modelBinding;
+      if (isAntigravityBinding(binding)) {
+        const usage = acpManager.getUsage(sid);
+        if (!usage || !Number.isFinite(usage.size) || usage.size <= 0) return null;
+        return {
+          windowTokens: usage.size,
+          usedTokens: usage.used,
+          remaining: Math.max(0, usage.size - usage.used),
+        };
+      }
       if (binding?.startsWith('group:')) {
         const members = providers.resolveGroupMembers(binding.slice('group:'.length));
         slot = members[0] ? { runtime: runtimeOf(members[0].instance), label: slotLabel(members[0].instance) } : undefined;
@@ -2286,6 +2373,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
     }
     terminals.dispose(sessionId);
     shells.dispose(sessionId);
+    void acpManager.deleteSession(sessionId);
     return chat.applyTombstone(sessionId, t, { fromPeer });
   }
 
@@ -2522,6 +2610,7 @@ async function assembleMinisd(root: string, lock: DataRootLock, opts?: StartMini
         ['销毁 shell', () => shells.disposeAll()],
         ['停止命令解析进程', () => { psParser?.dispose(); }],
         ['断开 MCP', () => mcpManager.disposeAll()],
+        ['关闭 Antigravity 会话', () => acpManager.disposeAll(Math.min(800, reapWaitMs))],
       ], reapWaitMs);
       await shutdownStepAsync('关桥', () => bridge?.close());
       await shutdownStepAsync('关 rpc', () => rpc.close());

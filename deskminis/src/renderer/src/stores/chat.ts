@@ -1962,11 +1962,16 @@ export const useChat = defineStore('chat', {
       // 请求在途时换了会话，或发了新消息（send 里把序号往前拨了一格），这份应答说的就是别的会话、或上一次运行的事了
       const seq = ++contextInfoSeq;
       try {
-        const info = await rpc.call('chat.contextInfo', { sessionId: activeId }) as ContextInfo;
+        const info = await rpc.call('chat.contextInfo', { sessionId: activeId }) as ContextInfo | null;
         // 整条丢弃（做法同 refreshAttachments / refreshAnnotations）。恢复说明是「当前为空才写」的：晚到的应答把上一个会话
         // （或上一次运行）的说明写进来之后，之后的应答不带这一项就换不掉它，那张卡会一直挂到下一次发送
         if (this.activeId !== activeId) return;
         if (seq !== contextInfoSeq) return;
+        if (!info) {
+          this.contextInfo = null;
+          this.compactionDetail = null;
+          return;
+        }
         this.contextInfo = info;
         // F03：压缩记录的摘录来自库（重开会话、重启后仍在），以应答为准——这个会话没有压缩记录时清掉；
         // 恢复说明来自引擎内存里最近的一份。

@@ -10,6 +10,7 @@ export function createInputController(o:{
   validateAttachments:(p:InputSend)=>void;
   launch:(p:InputSend,claim:QueueClaim)=>Promise<unknown>;
   broadcast:(method:string,params:unknown)=>void;
+  onSteer?:(sessionId:string,runId:string)=>void;
 }){
   const visible=(s:unknown):string=>{
     const id=o.sessionId(s);if(o.closing())throw Error('引擎正在关闭');
@@ -44,7 +45,7 @@ export function createInputController(o:{
         const run=active(sid);if(!run||run.runId!==p.runId||!o.busy(sid))throw Error('运行已结束或已更换，补充指示没有发送');
       }
       o.validateAttachments(p);
-      const result=o.inbox.send(p);changed(sid);if(p.mode==='queue')kick(sid);
+      const result=o.inbox.send(p);changed(sid);if(p.mode==='queue')kick(sid);else if(p.mode==='steer'&&p.runId)o.onSteer?.(sid,p.runId);
       return {...result,input:o.inbox.get(sid,p.messageId)??result.input};
     },
     'chat.input.list':(p:{sessionId:string})=>{const sid=visible(p.sessionId);return {sessionId:sid,inputs:o.inbox.list(sid)};},

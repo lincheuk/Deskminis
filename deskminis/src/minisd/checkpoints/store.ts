@@ -686,4 +686,89 @@ export class CheckpointStore implements FileCheckpointer {
     return (this.db.prepare(`SELECT DISTINCT path FROM file_checkpoints WHERE session_id=? AND state IN ('pending','applied','unknown') AND pruned_at IS NULL ORDER BY path`)
       .all(sessionId) as { path: string }[]).map(r => r.path);
   }
+
+  /**
+   * 记录外部代理（如 Antigravity ACP）已完成的文件修改 diff。
+   * 与内置工具预准备+commit 流程不同，此时文件已落盘：直接以磁盘实际字节计算 after_hash 与 file_id，
+   * 必要时对 LF diff 做 CRLF 对齐后写入 before_blob，直接以 'applied' 入账；任何一步不匹配或超限只记 warn 并返回 undefined。
+   */
+  recordExternalWrite(p: ExternalCheckpointWrite): { id: string } | undefined {
+    if (!this.available) return undefined;
+    try {
+      const real = realPathOf(p.requestedPath, this.opts.path);
+      const pathKey = pathKeyOf(real, this.opts.path);
+      // 只记工作区里的文件：agy 每轮还会往它自己的目录写计划之类的文件，记进来就成了用户能「撤销」的改动
+      const wsKey = pathKeyOf(realPathOf(p.workspace, this.opts.path), this.opts.path);
+      if (pathKey !== wsKey && !pathKey.startsWith(wsKey.endsWith('/') ? wsKey : `${wsKey}/`)) return undefined;
+      const st = this.io.lstat(real);
+      if (st === undefined || st.kind !== 'file' || Number(st.sig.size) > this.maxFileBytes) return undefined;
+      const read = this.io.readStable(real);
+      const afterBytes = read.bytes;
+      if (afterBytes.length > this.maxFileBytes) return undefined;
+      const afterHash = sha256Hex(afterBytes);
+      const fileId = fileIdOf(read.sig);
+
+      const toLf = (s: string): string => s.replace(/\r\n/g, '\n');
+      const toCrlf = (s: string): string => s.replace(/\r?\n/g, '\r\n');
+      const diskUtf8 = afterBytes.toString('utf8');
+      if (diskUtf8 !== p.newText && toLf(diskUtf8) !== toLf(p.newText)) {
+        return undefined;
+      }
+
+      const isCreate = p.oldText === null || p.oldText === undefined;
+      let before: { hash: string; bytes: Buffer } | undefined;
+      if (!isCreate) {
+        const useCrlf = diskUtf8.includes('\r\n') && !p.newText.includes('\r\n') && toCrlf(toLf(p.newText)) === diskUtf8;
+        const oldStr = useCrlf && !p.oldText!.includes('\r\n') ? toCrlf(toLf(p.oldText!)) : p.oldText!;
+        const beforeBytes = Buffer.from(oldStr, 'utf8');
+        if (beforeBytes.length > this.maxFileBytes) return undefined;
+        const beforeHash = sha256Hex(beforeBytes);
+        if (beforeHash === afterHash) return undefined;
+        const need0 = this.registered(beforeHash) ? 0 : beforeBytes.length;
+        this.prune(need0, beforeHash);
+        const need = this.registered(beforeHash) ? 0 : beforeBytes.length;
+        const quota = this.quota();
+        if (this.usedBytes() + need > quota) return undefined;
+        this.ensureBlob(beforeHash, beforeBytes);
+        before = { hash: beforeHash, bytes: beforeBytes };
+      } else {
+        this.prune(0);
+      }
+
+      const id = this.newId();
+      const at = this.now();
+      this.commit(() => {
+        if (before) this.db.prepare('INSERT OR IGNORE INTO checkpoint_blobs (hash, size, created_at) VALUES (?,?,?)').run(before.hash, before.bytes.length, at);
+        const ordinal = p.executionId === undefined ? 0
+          : (this.db.prepare('SELECT COUNT(*) AS n FROM file_checkpoints WHERE execution_id=?').get(p.executionId) as { n: number }).n;
+        this.db.prepare(`INSERT INTO file_checkpoints
+          (id, session_id, run_id, execution_id, tool_use_id, tool_name, ordinal, requested_path, path, path_key, state,
+           before_exists, before_hash, before_size, before_mode, before_blob, after_hash, after_size, file_dev, file_ino, created_at, applied_at, updated_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,'applied',?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+          id, p.sessionId, p.runId ?? null, p.executionId ?? null, p.toolUseId ?? null, p.toolName, ordinal,
+          p.requestedPath, real, pathKey,
+          before ? 1 : 0, before?.hash ?? null, before?.bytes.length ?? null, null, before?.hash ?? null,
+          afterHash, afterBytes.length, fileId?.dev ?? null, fileId?.ino ?? null, at, at, at,
+        );
+      });
+      this.changed(p.sessionId);
+      return { id };
+    } catch (e) {
+      this.warn('文件检查点：记录外部写入失败（跳过）:', e);
+      return undefined;
+    }
+  }
+}
+
+export interface ExternalCheckpointWrite {
+  sessionId: string;
+  runId?: string;
+  executionId?: string;
+  toolUseId?: string;
+  toolName: string;
+  /** agy 这个会话的工作目录；不在它下面的写入不记。 */
+  workspace: string;
+  requestedPath: string;
+  oldText: string | null | undefined;
+  newText: string;
 }

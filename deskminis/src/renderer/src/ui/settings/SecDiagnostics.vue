@@ -40,7 +40,7 @@ const ownershipText = computed(() => {
 });
 const STATUS_TEXT = { ready: '就绪', warning: '需留意', blocked: '未就绪' };
 const PROTECTION_TEXT = { pending: '等待归属', job: '已托管', none: '未托管' };
-const KIND_TEXT = { shell: 'Agent shell', terminal: '终端', mcp: 'MCP' };
+const KIND_TEXT = { shell: 'Agent shell', terminal: '终端', mcp: 'MCP', acp: 'Antigravity' };
 const checks = computed(() => {
   const c = selfCheck.data?.checks;
   if (!c) return [];

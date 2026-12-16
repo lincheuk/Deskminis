@@ -31,9 +31,25 @@ describe('normalizeBinding', () => {
   it('带前缀的原样返回', () => {
     expect(normalizeBinding('provider:P1')).toBe('provider:P1');
     expect(normalizeBinding('group:G1')).toBe('group:G1');
+    expect(normalizeBinding('agent:antigravity')).toBe('agent:antigravity');
+    expect(normalizeBinding('agent:future')).toBe('agent:future');
   });
   it('裸 id（J2 之前的存量）补 provider: 前缀——不补就会错显成「跟随默认」', () => {
     expect(normalizeBinding('P2')).toBe('provider:P2');
+  });
+});
+
+describe('describeBinding agent', () => {
+  it('agent:antigravity 识别为 kind: agent，即使 providers/groups 为空也不报缺失或回落默认', () => {
+    const v = describeBinding('agent:antigravity', [], [], '');
+    expect(v.kind).toBe('agent');
+    expect(v.label).toBe('Antigravity');
+    expect(v.short).toBe('Antigravity');
+    expect(v.missing).toBe(false);
+
+    const unknown = describeBinding('agent:other', [], [], '');
+    expect(unknown.kind).toBe('agent');
+    expect(unknown.missing).toBe(true);
   });
 });
 

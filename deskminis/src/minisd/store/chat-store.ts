@@ -385,6 +385,7 @@ export class ChatStore {
       .run(this.nowEpoch(), id);
     // F09：进程账本里按会话归属的行（shell、终端的进程树）同样随会话删除。之后迟到的关账改到 0 行，不报错
     this.db.prepare('DELETE FROM process_trees WHERE session_id=?').run(id);
+    this.db.prepare('DELETE FROM antigravity_sessions WHERE session_id=?').run(id);
     this.db.prepare('DELETE FROM sessions WHERE id=?').run(id);
   }
 
@@ -418,6 +419,7 @@ export class ChatStore {
         // 那时会话一定已有消息，不会落到这个分支
         // F09：同理，这个 id 名下可能只剩进程账本行（对着没有会话行的 id 打开过终端）；只在本机，照样清掉
         this.db.prepare('DELETE FROM process_trees WHERE session_id=?').run(id);
+        this.db.prepare('DELETE FROM antigravity_sessions WHERE session_id=?').run(id);
         return { kind: 'absent' };
       }
       const cur = this.getLifecycle(id);
