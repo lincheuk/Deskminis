@@ -54,7 +54,7 @@
 | kind `fetch` | `web-fetch` | 网址 |
 | 其余 | `mcp` | 工具名 |
 
-允许(一次或本会话)都回 `allow_once`,不回 `allow_always`(免得写进用户的 agy 配置);拒绝、超时回 `reject_once`;回合被停止回 `cancelled`;卡上没有对应选项也回 `cancelled`。真机实测:default 模式下 agy 写工作区文件、读工作区外的文件不来问,跑命令和调 MCP 会问,所以 Deskminis 不能承诺 AGY 写文件前一定弹卡,改动记录是兜底。
+完全访问档由网关直接放行,不弹卡,和 stdio MCP 一样(agy 也是跑在 Deskminis 低完整性沙箱外的独立进程,Deskminis 管不到它内部怎么执行)。允许(一次或本会话)都回 `allow_once`,不回 `allow_always`(免得写进用户的 agy 配置);拒绝、超时回 `reject_once`;回合被停止回 `cancelled`;卡上没有对应选项也回 `cancelled`。真机实测:default 模式下 agy 写工作区文件、读工作区外的文件不来问,跑命令和调 MCP 会问,所以 Deskminis 不能承诺 AGY 写文件前一定弹卡,改动记录是兜底。
 
 ## 改动记录
 

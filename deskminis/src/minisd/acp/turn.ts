@@ -577,11 +577,11 @@ export async function* runAcpTurn(opts: AcpTurnOptions): AsyncGenerator<AcpLoopE
 
   const sendPrompt = (blocks: AcpContentBlock[], steerIds?: ReadonlySet<string>): void => {
     const p = opts.client.prompt(opts.agySessionId, blocks);
-    if (steerIds && steerIds.size > 0) {
-      p.then(res => {
-        if (res.stopReason !== 'cancelled' && !opts.signal.aborted) opts.steer.delivered(steerIds);
-      }, () => { /* 失败由等这条 prompt 的回合收口 */ });
-    }
+    p.then(res => {
+      if (steerIds && steerIds.size > 0 && res.stopReason !== 'cancelled' && !opts.signal.aborted) opts.steer.delivered(steerIds);
+    }, () => {
+      // 失败由等最近一条 prompt 的回合收口；被后来的插话换掉、没人再等的那条在这里接住，免得成为未处理的拒绝
+    });
     inflight = p;
   };
 
