@@ -18,7 +18,7 @@
 ## 握手、登录与会话
 
 - `initialize`:`protocolVersion: 1`,`clientInfo` 报 Deskminis 的名字和版本(版本取主进程传下来的 `DESKMINIS_APP_VERSION`),不声明文件、终端和提问能力。`agentInfo.version` 低于 1.5.31 就拒绝并提示升级。
-- 会话方法回 `-32000` 时报「没有登录 Antigravity」(错误码 `ANTIGRAVITY_AUTH_REQUIRED`)。`antigravity.login` 起一个临时的 `agy acp`,发 `authenticate`(`oauth-personal`),agy 自己开浏览器,Deskminis 只等结果。
+- 会话方法回 `-32000` 时报「没有登录 Antigravity」(错误码 `ANTIGRAVITY_AUTH_REQUIRED`)。`antigravity.login` 起一个临时的 `agy acp`,发 `authenticate`(`oauth-personal`),agy 自己开浏览器,Deskminis 最多等 5 分钟(真机一次约 50 秒)。给 agy 的环境去掉 `ELECTRON_RUN_AS_NODE` 与 `CHROME_CRASHPAD_PIPE_NAME`:真机上无界面运行的引擎带着 `ELECTRON_RUN_AS_NODE=1`,agy 继承后登录页出不来,`authenticate` 一直等到超时。
 - 有存下的 AGY 会话 id 就 `session/resume`(重传 `cwd` 与 `mcpServers: []`)。回 `-32000` 时保留 id、报没登录(登录后还能接上原会话);回别的错误(实测找不到会话是 `-32603`)就丢掉 id、`session/new`,把 Deskminis 的记录按约 16k token(留最新的)拼在这条消息前面,并在对话里提示「原来的 Antigravity 会话已经不在,已用 Deskminis 的记录接上」。没有 id 时直接 `session/new`,有记录就带上。会话换了工作区时关掉旧进程,用新目录 resume 同一个 AGY 会话。
 - 每次建好或接上会话,用 `session/set_config_option` 依次对齐 `mode`(规划档 `plan`,其余 `default`)、`model`、`thought_level`(按这个会话存下的选择,没有就用当前值),之后以 `config_option_update` 刷新。会话中途换档位就再切一次 `mode`。配置项的字段名认 ACP v1(`id` / `group`)和 v2 草案(`configId` / `groupId`)两种,模型选项扁平和分组都能解析。
 
@@ -71,8 +71,12 @@
 
 界面与提问卡(任务包 2,建会话时不声明提问能力,agy 会把问题写在正文里);Deskminis MCP 服务器(任务包 3,`mcpServers` 先传空);AGY 子代理(任务包 4);客户端的文件与终端能力(agy 不调);额度显示;卡死超时(1.5.31 修了回合卡住,真卡住按停止);托管安装 agy;多账号;读 agy 的私有文件;钩子;`run_command` 造成的改动进改动记录。
 
-## 已知限制与留到真机上验的
+## 已知限制
 
 - 引擎退出时关 agy 和别的回收共用 1 秒的预算(`REAP_WAIT_MS`),agy 没在这之内退出,引擎退出时会随作业被结束。探针实测 `session/close` 加关 stdin 后 0.3 到 0.8 秒退出,一般来得及。
 - 换绑只在本机生效:另一台设备上接着聊了、再回到这台用 Antigravity,这台仍会接上旧的 AGY 会话。
-- 真机上要验:插话时 agy 的实际回包;Windows 上 agy 报的 diff 是不是 LF(决定换行符那条处理对不对);新建文件时 `oldText` 是 null 还是空串(空串会被当成「改了一个空文件」,恢复时写回空文件而不是删除)。
+- agy 打不开浏览器时会往 stdout 打一行登录链接(第三方客户端的做法里见到过,本机没碰上),现在这一行和别的非 JSON 行一样被跳过,用户拿不到链接。要兜底的话由设置页(任务包 2)接。
+
+## 真机验收(Windows,agy 1.5.31)
+
+工具跑着时插话:一轮结束、补充落在工具结果之后、照补充做。改 CRLF 文件:改后仍是 CRLF,撤销还原原字节;新建文件撤销即删除(`oldText` 为 null)。登出后发消息报没登录、AGY 会话 id 保留;经 `antigravity.login` 登录约 50 秒完成。另有状态、首轮 mode、命令卡允许与拒绝、两种停止、规划档、重启续接、删会话与进程不残留,共 12 项。

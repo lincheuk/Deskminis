@@ -240,8 +240,9 @@ export class AcpClient {
     return res;
   }
 
+  /** 等用户在浏览器里登录完；超时后进程被关，agy 本地的登录回调也跟着没了，所以给足 5 分钟（真机一次约 50 秒）。 */
   async authenticate(methodId = 'oauth-personal'): Promise<void> {
-    await this.request('authenticate', { methodId }, 120_000);
+    await this.request('authenticate', { methodId }, 300_000);
   }
 
   async newSession(cwd: string): Promise<AcpSessionStartResult> {

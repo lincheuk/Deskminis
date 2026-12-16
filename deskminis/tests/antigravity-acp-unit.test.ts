@@ -54,7 +54,7 @@ describe('Antigravity 版本解析与环境隔离', () => {
     expect(formatAgyVersionTooLowMessage('1.5.30')).toContain('1.5.31');
   });
 
-  it('buildAgyEnv 剥离全部 DESKMINIS_* 与 6 个 Google/Vertex 变量并禁用自动更新', () => {
+  it('buildAgyEnv 剥离全部 DESKMINIS_*、6 个 Google/Vertex 变量与 Electron 的两个变量并禁用自动更新', () => {
     const env = buildAgyEnv({
       PATH: '/usr/bin',
       DESKMINIS_AUTH_TOKEN: 'secret-token',
@@ -65,8 +65,13 @@ describe('Antigravity 版本解析与环境隔离', () => {
       GOOGLE_GENAI_USE_VERTEXAI: 'true',
       GOOGLE_CLOUD_PROJECT: 'proj',
       GOOGLE_CLOUD_LOCATION: 'us-central1',
+      ELECTRON_RUN_AS_NODE: '1',
+      CHROME_CRASHPAD_PIPE_NAME: '\\\\.\\pipe\\crashpad_1',
     });
     expect(Object.keys(env).some(k => k.toUpperCase().startsWith('DESKMINIS_'))).toBe(false);
+    // 不然 agy 拉起的 Antigravity 桌面应用会以 Node 模式启动、登录窗口出不来
+    expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
+    expect(env.CHROME_CRASHPAD_PIPE_NAME).toBeUndefined();
     for (const k of STRIPPED_GOOGLE_ENV_KEYS) {
       expect(env[k]).toBeUndefined();
     }

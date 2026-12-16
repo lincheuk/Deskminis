@@ -50,11 +50,16 @@ export interface BinaryResolution {
   reason?: string;
 }
 
-/** 构造传给 agy 子进程的干净环境：先去 DESKMINIS_*，再去 6 个 Google/Vertex 变量，再禁自动更新。 */
+/** Electron 给自己子进程用的变量。agy 登录时会拉起 Antigravity 桌面应用（也是 Electron），继承了 ELECTRON_RUN_AS_NODE
+ *  就以 Node 模式启动、立刻退出，登录窗口出不来（真机实测：无界面运行的引擎带着它，authenticate 一直等到超时）。 */
+const STRIPPED_ELECTRON_SET = new Set<string>(['ELECTRON_RUN_AS_NODE', 'CHROME_CRASHPAD_PIPE_NAME']);
+
+/** 构造传给 agy 子进程的干净环境：先去 DESKMINIS_*，再去 6 个 Google/Vertex 变量与 Electron 的两个变量，再禁自动更新。 */
 export function buildAgyEnv(base: NodeJS.ProcessEnv, extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const cleaned = childEnv(base);
   for (const k of Object.keys(cleaned)) {
-    if (STRIPPED_GOOGLE_SET.has(k.toUpperCase())) delete cleaned[k];
+    const upper = k.toUpperCase();
+    if (STRIPPED_GOOGLE_SET.has(upper) || STRIPPED_ELECTRON_SET.has(upper)) delete cleaned[k];
   }
   if (extra) {
     for (const [k, v] of Object.entries(extra)) {
