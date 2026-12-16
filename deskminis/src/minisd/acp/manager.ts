@@ -122,10 +122,7 @@ export class AcpSessionManager {
   }
 
   async setPath(cliPath: string): Promise<AntigravitySetPathResult> {
-    const trimmed = cliPath.trim();
-    if (trimmed) this.deps.settings.set(ANTIGRAVITY_PATH_SETTING_KEY, trimmed);
-    else this.deps.settings.set(ANTIGRAVITY_PATH_SETTING_KEY, '');
-    this.prober.invalidate();
+    this.deps.settings.set(ANTIGRAVITY_PATH_SETTING_KEY, cliPath.trim());
     const status = await this.prober.probe(true);
     return { ok: true, status };
   }
@@ -145,7 +142,6 @@ export class AcpSessionManager {
     } finally {
       await client.close(undefined, { timeoutMs: 2_000 });
     }
-    this.prober.invalidate();
     const status = await this.prober.probe(true);
     return { ok: status.loggedIn, loggedIn: status.loggedIn, status };
   }
@@ -219,11 +215,12 @@ export class AcpSessionManager {
     await entry.client.close(entry.agySessionId, opts);
   }
 
+  /** 会话被删：关掉它的 agy 进程、清内存缓存。映射行由 chat-store 删会话时在同一个事务里删掉，这里不碰库
+   *  （调用方不等这一步，等它关完进程时库可能已经关了）。 */
   async deleteSession(sessionId: string): Promise<void> {
-    await this.closeSession(sessionId);
-    this.deps.store.delete(sessionId);
     this.configCache.delete(sessionId);
     this.usageCache.delete(sessionId);
+    await this.closeSession(sessionId);
   }
 
   async disposeAll(timeoutMs?: number): Promise<void> {

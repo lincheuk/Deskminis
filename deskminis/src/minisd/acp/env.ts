@@ -242,10 +242,6 @@ export class AgyStatusProber {
     now?: () => number;
   }) {}
 
-  invalidate(): void {
-    this.cached = undefined;
-  }
-
   async probe(force = false): Promise<AntigravityStatusResult> {
     const nowMs = this.deps.now ?? Date.now;
     if (!force && this.cached && nowMs() - this.cached.checkedAt < ACP_STATUS_CACHE_TTL_MS) {

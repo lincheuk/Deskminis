@@ -81,8 +81,4 @@ export class AntigravitySessionStore {
     this.db.prepare('UPDATE antigravity_sessions SET agy_session_id = NULL, updated_at = ? WHERE session_id = ?')
       .run(this.now(), sessionId);
   }
-
-  delete(sessionId: string): void {
-    this.db.prepare('DELETE FROM antigravity_sessions WHERE session_id = ?').run(sessionId);
-  }
 }

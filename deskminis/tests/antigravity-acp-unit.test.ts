@@ -255,7 +255,7 @@ describe('附件映射、file:// URI 与 16k 历史拼接', () => {
 });
 
 describe('AntigravitySessionStore 与 AcpClient 低层行为', () => {
-  it('AntigravitySessionStore upsert / clearAgySessionId / delete 行为一致', () => {
+  it('AntigravitySessionStore upsert / clearAgySessionId 行为一致', () => {
     const db = new Database(':memory:');
     runMigrations(db);
     const store = new AntigravitySessionStore(db, () => 100);
@@ -268,8 +268,6 @@ describe('AntigravitySessionStore 与 AcpClient 低层行为', () => {
     expect(cleared?.selectedModel).toBe('gemini-2.5-pro');
     expect(cleared?.thoughtLevel).toBe('high');
 
-    store.delete('s1');
-    expect(store.get('s1')).toBeUndefined();
     db.close();
   });
 
